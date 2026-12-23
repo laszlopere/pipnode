@@ -1254,3 +1254,137 @@
              this click" vfunc, which is an ABI bump (see
              reference_node_class_vfunc_abi). That cost is why this is
              an entry to plan rather than a row to add.
+
+[ ] 94.  Inverter node (Filters/Gate): one input, sends the message on with
+         data.value 1 turned into 0 and 0 into 1 (any value over 0.5 counts
+         as 1), so a Threshold can switch a heater (on when cold) without a
+         Comparator and a setpoint Inject.
+
+[ ] 95.  Worksheet file compatibility with peth-nodes (~/peth-nodes, whose home
+         automation worksheets use this file format). All 100 example files
+         import there without loss, but a sheet exported from there often does
+         not open here. What peth-nodes has to change is item 85 in its own
+         TODO.txt.
+    [ ] 95.1.  Placeholder node for an unknown node type. Today one unknown
+               type fails the whole load (also paste and pipnode-run), so a
+               missing plugin or a peth-nodes-only node makes the file
+               unopenable. Load it as an inert node showing the type name,
+               with ports as its wires need, and save its JSON back
+               unchanged. The most valuable item of this list.
+    [ ] 95.2.  Keep unknown properties and unknown keys and write them back on
+               save; now they are dropped with a warning at most.
+    [ ] 95.3.  Tell the user what a load dropped. A wire on a port the node
+               does not have disappears without even a warning.
+    [ ] 95.4.  Check scalar types when loading a property: a number for a
+               string property becomes NULL, "7" for an integer becomes 0.
+               Convert where safe, else warn and keep the default.
+    [ ] 95.5.  Check "format" and "version" on load; neither is looked at now.
+               Warn on a version newer than ours.
+    [ ] 95.6.  Agree on the type names of the nodes only one side has: when
+               one is added here (98.1, 100.1, 94), use one name in both, or a
+               load alias for the Peth... name. PnZigbeeEvent exists only in
+               peth-nodes in spite of its Pn name.
+    [ ] 95.7.  Zigbee nodes: peth-nodes stores the device as "device" (IEEE
+               address), the plugin as "friendly-name". A Remote or Water Leak
+               from there silently listens to EVERY device here. Goes with
+               100.4. An exported sheet also has no Zigbee Source and Sink,
+               which the plugin's nodes need.
+    [ ] 95.9.  A short written description of the format, and a few shared
+               sample files that the tests of both projects load.
+
+[ ] 96.  Shell nodes: what the Script node of peth-nodes does better.
+    [ ] 96.1.  Timeout: after N seconds kill the whole process group and send
+               success false. Now a hung script stops its node for good, and
+               deleting the node waits for it. Share it with the other shell
+               nodes.
+    [ ] 96.2.  Shell Script: optional input, one run per message, with the
+               message as JSON on stdin and in MESSAGE_TOPIC, MESSAGE_VALUE,
+               MESSAGE_OUTPUT and MESSAGE_SUCCESS. Periodic stays the default
+               for existing files. Mind that a script from peth-nodes has no
+               "period" and would start running every 5 s here.
+    [ ] 96.3.  Exit status as data.value in text mode, which sets none now.
+    [ ] 96.4.  Limit the captured output (64 KiB per stream there), marking
+               where it was cut.
+
+[ ] 97.  Small fixes found while comparing with peth-nodes.
+    [ ] 97.1.  Filter: rules that are not valid JSON let every message
+               through. Pass nothing and show the node in error.
+    [ ] 97.2.  Dial: a first reading equal to the starting target (0 by
+               default) does not repaint, so the needle stays hidden. The
+               Analog Meter handles this already.
+    [ ] 97.3.  Inject with an empty text refuses to fire; let it send its
+               value, as a number-only setpoint needs no text.
+    [ ] 97.4.  Threshold, Comparator, LED and Numeric ignore a number that
+               arrives as a string ("21.5"); the Dial accepts it.
+    [ ] 97.5.  Comparator: name its inputs A and B instead of value1, value2.
+
+[ ] 98.  Control nodes: enhancements from peth-nodes.
+    [ ] 98.1.  Three-way switch, Off / Auto / On: Off and On send 0 or 1 and
+               block the input, Auto sends the last input again and then passes
+               everything on. The position is saved. For heating and lights
+               with a manual override; Switch and Mux do not cover it.
+    [ ] 98.2.  Threshold "invert" property: 0 at or above the threshold, 1
+               below, same hysteresis. Also a safety matter: an inverted
+               Threshold from peth-nodes runs un-inverted here, so a heater
+               would be on when it is hot. See also 94.
+    [ ] 98.3.  Inverter (94): change only data.value and drop messages without
+               a number; the Calculator workaround overwrites output and
+               success.
+    [ ] 98.4.  Knob "step" and "unit" properties. A wheel notch is always 1/24
+               of the range, so a 5..30 degree knob moves by 1.04. Step 0
+               keeps that.
+    [ ] 98.5.  Knob input: a number turns the knob and is sent on, unless the
+               knob stands there already, so a knob and a device can be wired
+               in a ring. Wires into a knob in a peth-nodes file are lost
+               without it.
+    [ ] 98.6.  Knob: turn by dragging, not only by the wheel, and show the
+               value while turning.
+    [ ] 98.7.  Inject "at-start": send once when the worksheet starts. There
+               is no one-shot constant source now.
+    [ ] 98.8.  Route on a text member of the message: a "path" property on
+               Topic Demux, "/topic" by default. Value Router takes numbers
+               only.
+    [ ] 98.9.  Numeric: "key" and "unit" properties, as the gauges have. An
+               odometer look (rolling drums) is a nice-to-have.
+
+[ ] 99.  Editor and runtime: enhancements from peth-nodes. The editor here is
+         well ahead otherwise (undo, copy and paste, D-Bus editing).
+    [ ] 99.1.  Error text on a node: pn_node_set_error (node, text), shown as
+               a tooltip, readable over D-Bus, printed by pipnode-run. The
+               error state is only a boolean now.
+    [ ] 99.2.  Show the loop guard on the node, using 99.1; now it is only a
+               g_warning in the terminal.
+    [ ] 99.3.  Undo and redo reload the whole document and rebuild every node.
+               Keep the nodes whose JSON did not change, so undoing a move does
+               not reconnect MQTT, drop delayed messages or empty graphs.
+               Check these effects first: read from the code, not tried.
+    [ ] 99.4.  Knob on the desktop layout; it cannot be placed there now.
+    [ ] 99.5.  Shift or Ctrl click adds a node to the selection or removes it.
+    [ ] 99.6.  Select a wire by clicking and delete it with Delete.
+    [ ] 99.7.  Double click or Enter in the palette adds the node at a free
+               spot.
+    [ ] 99.8.  Periodic recovery file for unsaved work, never overwriting the
+               user's document. peth-nodes saves every edit after a second.
+
+[ ] 100. Zigbee plugin (../pipnode-zigbee-plugin): enhancements from
+         peth-nodes. Keep the Source and Sink design.
+    [ ] 100.1. One generic Zigbee Sensor node (device, property, begin / end /
+               both, on change only) for motion, door, smoke, gas and
+               measurements, where peth-nodes has a node for each. Sends a
+               number in data.value, open door = 1, with the unit from the
+               device's exposes.
+    [ ] 100.2. Offline alarm: a device silent for N hours (25 by default)
+               raises one alarm, and one message when it is back. Watchdog is
+               limited to an hour, repeats, and never reports recovery.
+    [ ] 100.3. Switch: show an error when the device does not confirm a
+               command within about 3 seconds.
+    [ ] 100.4. Match a device by IEEE address as well as by name, so renaming
+               it does not break the sheet, and accept "device" from
+               peth-nodes files (95.7).
+    [ ] 100.5. Switch: accept a plain data.value, with a value / toggle input
+               mode, so an Inject or a button can drive it directly. Not from
+               zigbee2mqtt/ topics, to keep the loop protection.
+    [ ] 100.6. Remote and Button: set data.device and data.action.
+    [ ] 100.7. Water Leak: option to report a leak already active at start. It
+               is deliberately silent now, so a leak that began while pipnode
+               was closed is never reported.
