@@ -39,7 +39,8 @@
 #include "pn-wire.h"
 #include "pn-wire-store.h"
 
-/* TRUE iff the document's JSON currently mentions @needle. */
+/* TRUE iff the document's JSON currently mentions @needle.  The JSON holds
+ * random UUIDs too: a needle of hexadecimal digits only may be in one. */
 static gboolean
 flow_has (PnFlow *flow, const gchar *needle)
 {
@@ -134,19 +135,19 @@ test_freeze_collapses_to_one_step (void)
     PnNode    *node = pn_node_store_get_node (pn_flow_get_nodes (flow), 0);
 
     pn_history_freeze (h);
-    g_object_set (node, "text", "aaa", NULL);
-    g_object_set (node, "text", "bbb", NULL);
-    g_object_set (node, "text", "ccc", NULL);
+    g_object_set (node, "text", "first", NULL);
+    g_object_set (node, "text", "second", NULL);
+    g_object_set (node, "text", "third", NULL);
     pn_history_thaw (h);
 
     /* Exactly one step: a single undo returns to the clean baseline. */
     PN_CHECK (pn_history_can_undo (h));
     pn_history_undo (h);
     PN_CHECK_FALSE (pn_history_can_undo (h));
-    PN_CHECK_FALSE (flow_has (flow, "ccc"));
+    PN_CHECK_FALSE (flow_has (flow, "third"));
 
     /* An empty frozen span (a drag that went nowhere) records nothing. */
-    pn_history_redo (h);            /* back to "ccc" */
+    pn_history_redo (h);            /* back to "third" */
     PN_CHECK_FALSE (pn_history_can_redo (h));
     pn_history_freeze (h);
     pn_history_thaw (h);

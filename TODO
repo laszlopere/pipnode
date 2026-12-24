@@ -1492,7 +1492,7 @@
                Add it to the shared LDADD.
     [x] 106.2.  test_dbus_editor_interface.py always fails: it expects the D-Bus
                API version 1.2, and the code has 1.3.
-    [ ] 106.3.  test-pn-history.c fails about once in 200 runs: it looks for
+    [x] 106.3.  test-pn-history.c fails about once in 200 runs: it looks for
                "ccc" in the whole JSON, which a random UUID may contain. Use
                a marker that is not hexadecimal.
     [ ] 106.4.  run-unit-tests.sh cannot build a fresh checkout, though it says
