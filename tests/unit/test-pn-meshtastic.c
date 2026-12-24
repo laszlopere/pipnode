@@ -36,7 +36,10 @@
  *     channel_name / packet_id / rx_time / hop_limit / hop_start /
  *     broadcast), sender + channel names resolve from the live session
  *     and fall back to the hex id / absent member when unknown, and a
- *     non-text packet is dropped.
+ *     non-text packet is dropped;
+ *   - malformed input: length prefixes that run past the frame, up to
+ *     ones that would wrap the read position, end the parse of both the
+ *     live and the handshake frame handler at every nesting level.
  *
  * worker_on_frame() emits through the default main context (the worker
  * normally runs off-thread), so each receive case drives a bounded
@@ -51,6 +54,7 @@
 #endif
 
 #include <string.h>
+#include <unistd.h>    /* alarm */
 
 #include "pntest.h"
 
@@ -398,6 +402,160 @@ test_rx_non_text_dropped (void)
     g_object_unref (self);
 }
 
+/* ------------------------------------------------------------------ */
+/*  Malformed length prefixes                                          */
+/* ------------------------------------------------------------------ */
+
+/* Append a length-delimited tag for @field announcing @claimed bytes,
+ * with no payload behind it. */
+static void
+append_claimed_len (GByteArray *out, guint field, guint64 claimed)
+{
+    pb_encode_tag    (out, field, PN_MESH_PB_WIRE_LEN);
+    pb_encode_varint (out, claimed);
+}
+
+/* Lengths that all run past the frame.  The ones near 2^64 wrap a
+ * position + length sum: -11 takes an 11-byte frame's position back to
+ * exactly 0. */
+static const guint64 bad_lengths[] = {
+    1,
+    G_MAXUINT32,
+    G_MAXINT64,
+    G_MAXUINT64 - 10,       /* -11 */
+    G_MAXUINT64 - 1,
+    G_MAXUINT64,
+};
+
+/* Field paths from FromRadio down to a length-delimited field, 0-ended:
+ * every field the node reads, and unknown ones it skips. */
+static const guint bad_paths[][5] = {
+    { 2 },                  /* packet                                  */
+    { 2, 4 },               /* packet.decoded                          */
+    { 2, 4, 2 },            /* packet.decoded.payload                  */
+    { 2, 4, 15 },           /* packet.decoded, unknown field           */
+    { 2, 14 },              /* packet, unknown field                   */
+    { 3 },                  /* my_info                                 */
+    { 3, 14 },              /* my_info, unknown field                  */
+    { 4 },                  /* node_info                               */
+    { 4, 2 },               /* node_info.user                          */
+    { 4, 2, 2 },            /* node_info.user.long_name                */
+    { 4, 2, 14 },           /* node_info.user, unknown field           */
+    { 4, 14 },              /* node_info, unknown field                */
+    { 10 },                 /* channel                                 */
+    { 10, 2 },              /* channel.settings                        */
+    { 10, 2, 3 },           /* channel.settings.name                   */
+    { 10, 2, 14 },          /* channel.settings, unknown field         */
+    { 10, 14 },             /* channel, unknown field                  */
+    { 14 },                 /* FromRadio, unknown field                */
+};
+
+/* A frame whose innermost field on @path claims @claimed bytes; the
+ * messages around it carry their true length. */
+static GBytes *
+make_bad_length_frame (const guint *path, guint64 claimed)
+{
+    GByteArray *msg   = g_byte_array_new ();
+    guint       depth = 0;
+
+    while (path[depth] != 0)
+        depth++;
+
+    append_claimed_len (msg, path[--depth], claimed);
+    while (depth > 0)
+    {
+        GByteArray *outer = g_byte_array_new ();
+        pb_encode_len_field (outer, path[--depth], msg->data, msg->len);
+        g_byte_array_free (msg, TRUE);
+        msg = outer;
+    }
+    return g_byte_array_free_to_bytes (msg);
+}
+
+/* No oversized length, at any level, may hang, crash or surface
+ * anything -- neither while connected nor during the handshake. */
+static void
+test_rx_bad_lengths (void)
+{
+    PnMeshtastic *self = pn_meshtastic_new ();
+    PnMeshSession session;
+
+    mesh_session_init (&session);
+    reset_capture ();
+    g_signal_connect (self, "message", G_CALLBACK (on_message), NULL);
+
+    /* A parser that loops forever must fail the test, not hang it. */
+    alarm (30);
+
+    for (gsize i = 0; i < G_N_ELEMENTS (bad_paths); i++)
+        for (gsize j = 0; j < G_N_ELEMENTS (bad_lengths); j++)
+        {
+            GBytes        *fr  = make_bad_length_frame (bad_paths[i],
+                                                        bad_lengths[j]);
+            PnHandshakeCtx hs  = { &session };
+            gsize          len;
+            const guint8  *data = g_bytes_get_data (fr, &len);
+
+            deliver_frame (self, &session, fr);
+            handshake_on_frame (data, len, &hs);
+            g_bytes_unref (fr);
+        }
+
+    alarm (0);
+
+    PN_CHECK_CMPINT (g_emits, ==, 0);
+    PN_CHECK_CMPINT (g_hash_table_size (session.node_names), ==, 0);
+    PN_CHECK_CMPINT (session.channels->len, ==, 0);
+    PN_CHECK_FALSE  (session.config_complete);
+
+    reset_capture ();
+    mesh_session_clear (&session);
+    g_object_unref (self);
+}
+
+/* The handshake handler collects the node number, hardware model, node
+ * name and channel from well-formed frames. */
+static void
+test_handshake_collects (void)
+{
+    static const guint8 frame[] = {
+        0x1A, 0x02, 0x08, 0x07,             /* my_info { num = 7 }      */
+        0x22, 0x0B,                         /* node_info                */
+            0x08, 0x07,                     /*   num = 7                */
+            0x12, 0x07,                     /*   user                   */
+                0x12, 0x03, 'B', 'o', 'b',  /*     long_name            */
+                0x28, 0x2B,                 /*     hw_model = 43        */
+        0x52, 0x0A,                         /* channel                  */
+            0x08, 0x01,                     /*   index = 1              */
+            0x12, 0x04,                     /*   settings               */
+                0x1A, 0x02, 'L', 'F',       /*     name                 */
+            0x18, 0x02,                     /*   role = 2               */
+        0x38, 0x01,                         /* config_complete_id = 1   */
+    };
+    PnMeshSession  session;
+    PnHandshakeCtx hs = { &session };
+
+    mesh_session_init (&session);
+    handshake_on_frame (frame, sizeof frame, &hs);
+
+    PN_CHECK_CMPINT (session.my_node_num, ==, 7);
+    PN_CHECK_CMPINT (session.my_hw_model, ==, 43);
+    PN_CHECK_CMPSTR (g_hash_table_lookup (session.node_names,
+                                          GUINT_TO_POINTER (7)), ==, "Bob");
+    PN_CHECK_CMPINT (session.channels->len, ==, 1);
+    if (session.channels->len == 1)
+    {
+        PnMeshChannel *ch = &g_array_index (session.channels,
+                                            PnMeshChannel, 0);
+        PN_CHECK_CMPINT (ch->index, ==, 1);
+        PN_CHECK_CMPSTR (ch->name,  ==, "LF");
+        PN_CHECK_CMPINT (ch->role,  ==, 2);
+    }
+    PN_CHECK (session.config_complete);
+
+    mesh_session_clear (&session);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -415,6 +573,10 @@ main (int argc, char **argv)
     pn_test_add ("rx_text_message_bag",    test_rx_text_message_bag);
     pn_test_add ("rx_fallback_no_session", test_rx_fallback_no_session);
     pn_test_add ("rx_non_text_dropped",    test_rx_non_text_dropped);
+
+    /* Handshake frames + malformed length prefixes */
+    pn_test_add ("handshake_collects",     test_handshake_collects);
+    pn_test_add ("rx_bad_lengths",         test_rx_bad_lengths);
 
     return pn_test_run ();
 }

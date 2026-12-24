@@ -19,6 +19,7 @@
 
 #include "pn-meshtastic.h"
 #include "pn-message.h"
+#include "pn-mesh-pb.h"         /* shared protobuf reader + wire types */
 #include "pn-mesh-serial.h"     /* shared transport: open + frame reader/writer */
 #include "pn-mesh-discover.h"   /* shared USB scan: pn_mesh_discover_sync */
 
@@ -46,12 +47,6 @@
 /*  copy of the magic/length codec in favour of PnMeshFrameReader on    */
 /*  the RX side and pn_mesh_serial_write_frame on the TX side.          */
 /* ------------------------------------------------------------------ */
-
-/* Wire types per the protobuf spec. */
-#define PN_PB_WT_VARINT  0
-#define PN_PB_WT_FIXED64 1
-#define PN_PB_WT_LEN     2
-#define PN_PB_WT_FIXED32 5
 
 /* Meshtastic portnum we care about (from PortNum.proto). */
 #define PN_MESH_PORT_TEXT 1
@@ -231,14 +226,14 @@ pb_encode_fixed32 (GByteArray *out, guint32 value)
 static void
 pb_encode_varint_field (GByteArray *out, guint field, guint64 value)
 {
-    pb_encode_tag    (out, field, PN_PB_WT_VARINT);
+    pb_encode_tag    (out, field, PN_MESH_PB_WIRE_VARINT);
     pb_encode_varint (out, value);
 }
 
 static void
 pb_encode_fixed32_field (GByteArray *out, guint field, guint32 value)
 {
-    pb_encode_tag     (out, field, PN_PB_WT_FIXED32);
+    pb_encode_tag     (out, field, PN_MESH_PB_WIRE_FIXED32);
     pb_encode_fixed32 (out, value);
 }
 
@@ -248,93 +243,10 @@ pb_encode_len_field (GByteArray   *out,
                      const guint8 *data,
                      gsize         len)
 {
-    pb_encode_tag    (out, field, PN_PB_WT_LEN);
+    pb_encode_tag    (out, field, PN_MESH_PB_WIRE_LEN);
     pb_encode_varint (out, len);
     if (len > 0)
         g_byte_array_append (out, data, len);
-}
-
-/* ------------------------------------------------------------------ */
-/*  Protobuf decoder                                                   */
-/*                                                                     */
-/*  All decoders advance *pos and return %TRUE on success, %FALSE on   */
-/*  truncation.  Callers cope with truncation by abandoning the rest  */
-/*  of the message — Meshtastic frames are short and self-contained,  */
-/*  a half-decoded one is just ignored.                                */
-/* ------------------------------------------------------------------ */
-
-static gboolean
-pb_decode_varint (const guint8 *buf,
-                  gsize         len,
-                  gsize        *pos,
-                  guint64      *out)
-{
-    guint64 v = 0;
-    gint    shift = 0;
-    gsize   p = *pos;
-
-    while (p < len)
-    {
-        guint8 b = buf[p++];
-        v |= ((guint64) (b & 0x7Fu)) << shift;
-        if ((b & 0x80u) == 0)
-        {
-            *pos = p;
-            *out = v;
-            return TRUE;
-        }
-        shift += 7;
-        if (shift > 63)
-            return FALSE;
-    }
-    return FALSE;
-}
-
-static gboolean
-pb_decode_fixed32 (const guint8 *buf,
-                   gsize         len,
-                   gsize        *pos,
-                   guint32      *out)
-{
-    if (*pos + 4 > len)
-        return FALSE;
-    *out = ((guint32) buf[*pos    ])
-         | ((guint32) buf[*pos + 1] <<  8)
-         | ((guint32) buf[*pos + 2] << 16)
-         | ((guint32) buf[*pos + 3] << 24);
-    *pos += 4;
-    return TRUE;
-}
-
-/** Skip an unknown field of @wire_type starting at *pos, advancing
- *  past its payload.  Returns %FALSE on truncation. */
-static gboolean
-pb_skip_field (const guint8 *buf,
-               gsize         len,
-               gsize        *pos,
-               guint         wire_type)
-{
-    guint64 v;
-    switch (wire_type)
-    {
-    case PN_PB_WT_VARINT:
-        return pb_decode_varint (buf, len, pos, &v);
-    case PN_PB_WT_FIXED64:
-        if (*pos + 8 > len) return FALSE;
-        *pos += 8;
-        return TRUE;
-    case PN_PB_WT_LEN:
-        if (!pb_decode_varint (buf, len, pos, &v)) return FALSE;
-        if (*pos + v > len) return FALSE;
-        *pos += v;
-        return TRUE;
-    case PN_PB_WT_FIXED32:
-        if (*pos + 4 > len) return FALSE;
-        *pos += 4;
-        return TRUE;
-    default:
-        return FALSE;
-    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -403,6 +315,12 @@ build_heartbeat_payload (void)
 
 /* ------------------------------------------------------------------ */
 /*  FromRadio parsing                                                  */
+/*                                                                     */
+/*  Decoding goes through the shared PnMeshPbReader, which refuses a   */
+/*  length that runs past the buffer.  A parser that meets truncated   */
+/*  or malformed input abandons the rest of the message: Meshtastic    */
+/*  frames are short and self-contained, so what was decoded up to     */
+/*  that point is kept and the rest is ignored.                        */
 /* ------------------------------------------------------------------ */
 
 typedef struct
@@ -451,32 +369,32 @@ parse_user (const guint8 *buf,
             gchar       **out_long,
             guint32      *out_hw_model)
 {
-    gsize p = 0;
+    PnMeshPbReader r;
+    guint32        field, wt;
+
     *out_long     = NULL;
     *out_hw_model = 0;
-    while (p < len)
+    pn_mesh_pb_reader_init (&r, buf, len);
+    while (pn_mesh_pb_read_tag (&r, &field, &wt))
     {
-        guint64 tag, v;
-        if (!pb_decode_varint (buf, len, &p, &tag))
-            return;
-        guint field = (guint) (tag >> 3);
-        guint wt    = (guint) (tag & 0x7u);
-        if (field == 2 && wt == PN_PB_WT_LEN)
+        const guint8 *sub;
+        gsize         sub_len;
+        guint64       v;
+
+        if (field == 2 && wt == PN_MESH_PB_WIRE_LEN)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) return;
-            if (p + v > len) return;
+            if (!pn_mesh_pb_read_length (&r, &sub, &sub_len)) return;
             g_free (*out_long);
-            *out_long = g_strndup ((const gchar *) (buf + p), v);
-            p += v;
+            *out_long = g_strndup ((const gchar *) sub, sub_len);
         }
-        else if (field == 5 && wt == PN_PB_WT_VARINT)
+        else if (field == 5 && wt == PN_MESH_PB_WIRE_VARINT)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) return;
+            if (!pn_mesh_pb_read_varint (&r, &v)) return;
             *out_hw_model = (guint32) v;
         }
         else
         {
-            if (!pb_skip_field (buf, len, &p, wt)) return;
+            if (!pn_mesh_pb_skip_field (&r, wt)) return;
         }
     }
 }
@@ -484,34 +402,32 @@ parse_user (const guint8 *buf,
 static void
 parse_node_info (PnMeshSession *s, const guint8 *buf, gsize len)
 {
-    gsize    p = 0;
-    guint32  num = 0;
-    guint32  hw_model = 0;
-    gchar   *long_name = NULL;
+    PnMeshPbReader r;
+    guint32        field, wt;
+    guint32        num = 0;
+    guint32        hw_model = 0;
+    gchar         *long_name = NULL;
 
-    while (p < len)
+    pn_mesh_pb_reader_init (&r, buf, len);
+    while (pn_mesh_pb_read_tag (&r, &field, &wt))
     {
-        guint64 tag, v;
-        if (!pb_decode_varint (buf, len, &p, &tag))
-            goto done;
-        guint field = (guint) (tag >> 3);
-        guint wt    = (guint) (tag & 0x7u);
+        const guint8 *sub;
+        gsize         sub_len;
+        guint64       v;
 
-        if (field == 1 && wt == PN_PB_WT_VARINT)
+        if (field == 1 && wt == PN_MESH_PB_WIRE_VARINT)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) goto done;
+            if (!pn_mesh_pb_read_varint (&r, &v)) goto done;
             num = (guint32) v;
         }
-        else if (field == 2 && wt == PN_PB_WT_LEN)
+        else if (field == 2 && wt == PN_MESH_PB_WIRE_LEN)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) goto done;
-            if (p + v > len) goto done;
-            parse_user (buf + p, v, &long_name, &hw_model);
-            p += v;
+            if (!pn_mesh_pb_read_length (&r, &sub, &sub_len)) goto done;
+            parse_user (sub, sub_len, &long_name, &hw_model);
         }
         else
         {
-            if (!pb_skip_field (buf, len, &p, wt)) goto done;
+            if (!pn_mesh_pb_skip_field (&r, wt)) goto done;
         }
     }
 
@@ -538,26 +454,25 @@ done:
 static void
 parse_channel_settings (const guint8 *buf, gsize len, gchar **out_name)
 {
-    gsize p = 0;
+    PnMeshPbReader r;
+    guint32        field, wt;
+
     *out_name = NULL;
-    while (p < len)
+    pn_mesh_pb_reader_init (&r, buf, len);
+    while (pn_mesh_pb_read_tag (&r, &field, &wt))
     {
-        guint64 tag, v;
-        if (!pb_decode_varint (buf, len, &p, &tag))
-            return;
-        guint field = (guint) (tag >> 3);
-        guint wt    = (guint) (tag & 0x7u);
-        if (field == 3 && wt == PN_PB_WT_LEN)
+        const guint8 *sub;
+        gsize         sub_len;
+
+        if (field == 3 && wt == PN_MESH_PB_WIRE_LEN)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) return;
-            if (p + v > len) return;
+            if (!pn_mesh_pb_read_length (&r, &sub, &sub_len)) return;
             g_free (*out_name);
-            *out_name = g_strndup ((const gchar *) (buf + p), v);
-            p += v;
+            *out_name = g_strndup ((const gchar *) sub, sub_len);
         }
         else
         {
-            if (!pb_skip_field (buf, len, &p, wt)) return;
+            if (!pn_mesh_pb_skip_field (&r, wt)) return;
         }
     }
 }
@@ -565,37 +480,35 @@ parse_channel_settings (const guint8 *buf, gsize len, gchar **out_name)
 static void
 parse_channel (PnMeshSession *s, const guint8 *buf, gsize len)
 {
-    gsize          p = 0;
+    PnMeshPbReader r;
+    guint32        field, wt;
     PnMeshChannel  ch = { 0, NULL, 0 };
 
-    while (p < len)
+    pn_mesh_pb_reader_init (&r, buf, len);
+    while (pn_mesh_pb_read_tag (&r, &field, &wt))
     {
-        guint64 tag, v;
-        if (!pb_decode_varint (buf, len, &p, &tag))
-            goto done;
-        guint field = (guint) (tag >> 3);
-        guint wt    = (guint) (tag & 0x7u);
+        const guint8 *sub;
+        gsize         sub_len;
+        guint64       v;
 
-        if (field == 1 && wt == PN_PB_WT_VARINT)
+        if (field == 1 && wt == PN_MESH_PB_WIRE_VARINT)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) goto done;
+            if (!pn_mesh_pb_read_varint (&r, &v)) goto done;
             ch.index = (gint) v;
         }
-        else if (field == 2 && wt == PN_PB_WT_LEN)
+        else if (field == 2 && wt == PN_MESH_PB_WIRE_LEN)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) goto done;
-            if (p + v > len) goto done;
-            parse_channel_settings (buf + p, v, &ch.name);
-            p += v;
+            if (!pn_mesh_pb_read_length (&r, &sub, &sub_len)) goto done;
+            parse_channel_settings (sub, sub_len, &ch.name);
         }
-        else if (field == 3 && wt == PN_PB_WT_VARINT)
+        else if (field == 3 && wt == PN_MESH_PB_WIRE_VARINT)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) goto done;
+            if (!pn_mesh_pb_read_varint (&r, &v)) goto done;
             ch.role = (gint) v;
         }
         else
         {
-            if (!pb_skip_field (buf, len, &p, wt)) goto done;
+            if (!pn_mesh_pb_skip_field (&r, wt)) goto done;
         }
     }
 
@@ -613,22 +526,22 @@ done:
 static void
 parse_my_node_info (PnMeshSession *s, const guint8 *buf, gsize len)
 {
-    gsize p = 0;
-    while (p < len)
+    PnMeshPbReader r;
+    guint32        field, wt;
+
+    pn_mesh_pb_reader_init (&r, buf, len);
+    while (pn_mesh_pb_read_tag (&r, &field, &wt))
     {
-        guint64 tag, v;
-        if (!pb_decode_varint (buf, len, &p, &tag))
-            return;
-        guint field = (guint) (tag >> 3);
-        guint wt    = (guint) (tag & 0x7u);
-        if (field == 1 && wt == PN_PB_WT_VARINT)
+        guint64 v;
+
+        if (field == 1 && wt == PN_MESH_PB_WIRE_VARINT)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) return;
+            if (!pn_mesh_pb_read_varint (&r, &v)) return;
             s->my_node_num = (guint32) v;
         }
         else
         {
-            if (!pb_skip_field (buf, len, &p, wt)) return;
+            if (!pn_mesh_pb_skip_field (&r, wt)) return;
         }
     }
 }
@@ -650,34 +563,32 @@ typedef struct
 static void
 parse_data (const guint8 *buf, gsize len, PnMeshDecodedText *out)
 {
-    gsize    p = 0;
-    guint32  portnum = 0;
-    gchar   *payload = NULL;
+    PnMeshPbReader r;
+    guint32        field, wt;
+    guint32        portnum = 0;
+    gchar         *payload = NULL;
 
-    while (p < len)
+    pn_mesh_pb_reader_init (&r, buf, len);
+    while (pn_mesh_pb_read_tag (&r, &field, &wt))
     {
-        guint64 tag, v;
-        if (!pb_decode_varint (buf, len, &p, &tag))
-            goto done;
-        guint field = (guint) (tag >> 3);
-        guint wt    = (guint) (tag & 0x7u);
+        const guint8 *sub;
+        gsize         sub_len;
+        guint64       v;
 
-        if (field == 1 && wt == PN_PB_WT_VARINT)
+        if (field == 1 && wt == PN_MESH_PB_WIRE_VARINT)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) goto done;
+            if (!pn_mesh_pb_read_varint (&r, &v)) goto done;
             portnum = (guint32) v;
         }
-        else if (field == 2 && wt == PN_PB_WT_LEN)
+        else if (field == 2 && wt == PN_MESH_PB_WIRE_LEN)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) goto done;
-            if (p + v > len) goto done;
+            if (!pn_mesh_pb_read_length (&r, &sub, &sub_len)) goto done;
             g_free (payload);
-            payload = g_strndup ((const gchar *) (buf + p), v);
-            p += v;
+            payload = g_strndup ((const gchar *) sub, sub_len);
         }
         else
         {
-            if (!pb_skip_field (buf, len, &p, wt)) goto done;
+            if (!pn_mesh_pb_skip_field (&r, wt)) goto done;
         }
     }
 
@@ -698,63 +609,62 @@ done:
 static void
 parse_mesh_packet (const guint8 *buf, gsize len, PnMeshDecodedText *out)
 {
-    gsize p = 0;
+    PnMeshPbReader r;
+    guint32        field, wt;
+
     memset (out, 0, sizeof *out);
 
-    while (p < len)
+    pn_mesh_pb_reader_init (&r, buf, len);
+    while (pn_mesh_pb_read_tag (&r, &field, &wt))
     {
-        guint64 tag, v;
-        guint32 v32;
-        if (!pb_decode_varint (buf, len, &p, &tag))
-            return;
-        guint field = (guint) (tag >> 3);
-        guint wt    = (guint) (tag & 0x7u);
+        const guint8 *sub;
+        gsize         sub_len;
+        guint64       v;
+        guint32       v32;
 
-        if (field == 1 && wt == PN_PB_WT_FIXED32)
+        if (field == 1 && wt == PN_MESH_PB_WIRE_FIXED32)
         {
-            if (!pb_decode_fixed32 (buf, len, &p, &v32)) return;
+            if (!pn_mesh_pb_read_fixed32 (&r, &v32)) return;
             out->from = v32;
         }
-        else if (field == 2 && wt == PN_PB_WT_FIXED32)
+        else if (field == 2 && wt == PN_MESH_PB_WIRE_FIXED32)
         {
-            if (!pb_decode_fixed32 (buf, len, &p, &v32)) return;
+            if (!pn_mesh_pb_read_fixed32 (&r, &v32)) return;
             out->to = v32;
         }
-        else if (field == 3 && wt == PN_PB_WT_VARINT)
+        else if (field == 3 && wt == PN_MESH_PB_WIRE_VARINT)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) return;
+            if (!pn_mesh_pb_read_varint (&r, &v)) return;
             out->channel = (guint32) v;
         }
-        else if (field == 4 && wt == PN_PB_WT_LEN)
+        else if (field == 4 && wt == PN_MESH_PB_WIRE_LEN)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) return;
-            if (p + v > len) return;
-            parse_data (buf + p, v, out);
-            p += v;
+            if (!pn_mesh_pb_read_length (&r, &sub, &sub_len)) return;
+            parse_data (sub, sub_len, out);
         }
-        else if (field == 6 && wt == PN_PB_WT_FIXED32)
+        else if (field == 6 && wt == PN_MESH_PB_WIRE_FIXED32)
         {
-            if (!pb_decode_fixed32 (buf, len, &p, &v32)) return;
+            if (!pn_mesh_pb_read_fixed32 (&r, &v32)) return;
             out->packet_id = v32;
         }
-        else if (field == 7 && wt == PN_PB_WT_FIXED32)
+        else if (field == 7 && wt == PN_MESH_PB_WIRE_FIXED32)
         {
-            if (!pb_decode_fixed32 (buf, len, &p, &v32)) return;
+            if (!pn_mesh_pb_read_fixed32 (&r, &v32)) return;
             out->rx_time = v32;
         }
-        else if (field == 10 && wt == PN_PB_WT_VARINT)
+        else if (field == 10 && wt == PN_MESH_PB_WIRE_VARINT)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) return;
+            if (!pn_mesh_pb_read_varint (&r, &v)) return;
             out->hop_limit = (guint32) v;
         }
-        else if (field == 13 && wt == PN_PB_WT_VARINT)
+        else if (field == 13 && wt == PN_MESH_PB_WIRE_VARINT)
         {
-            if (!pb_decode_varint (buf, len, &p, &v)) return;
+            if (!pn_mesh_pb_read_varint (&r, &v)) return;
             out->hop_start = (guint32) v;
         }
         else
         {
-            if (!pb_skip_field (buf, len, &p, wt)) return;
+            if (!pn_mesh_pb_skip_field (&r, wt)) return;
         }
     }
 }
@@ -833,45 +743,39 @@ handshake_on_frame (const guint8 *payload, gsize len, gpointer ud)
 {
     PnHandshakeCtx *ctx = ud;
     PnMeshSession  *s   = ctx->session;
-    gsize           p   = 0;
+    PnMeshPbReader r;
+    guint32        field, wt;
 
-    while (p < len)
+    pn_mesh_pb_reader_init (&r, payload, len);
+    while (pn_mesh_pb_read_tag (&r, &field, &wt))
     {
-        guint64 tag, v;
-        if (!pb_decode_varint (payload, len, &p, &tag))
-            return;
-        guint field = (guint) (tag >> 3);
-        guint wt    = (guint) (tag & 0x7u);
+        const guint8 *sub;
+        gsize         sub_len;
+        guint64       v;
 
-        if (field == 3 && wt == PN_PB_WT_LEN)              /* my_info */
+        if (field == 3 && wt == PN_MESH_PB_WIRE_LEN)  /* my_info */
         {
-            if (!pb_decode_varint (payload, len, &p, &v)) return;
-            if (p + v > len) return;
-            parse_my_node_info (s, payload + p, v);
-            p += v;
+            if (!pn_mesh_pb_read_length (&r, &sub, &sub_len)) return;
+            parse_my_node_info (s, sub, sub_len);
         }
-        else if (field == 4 && wt == PN_PB_WT_LEN)         /* node_info */
+        else if (field == 4 && wt == PN_MESH_PB_WIRE_LEN)  /* node_info */
         {
-            if (!pb_decode_varint (payload, len, &p, &v)) return;
-            if (p + v > len) return;
-            parse_node_info (s, payload + p, v);
-            p += v;
+            if (!pn_mesh_pb_read_length (&r, &sub, &sub_len)) return;
+            parse_node_info (s, sub, sub_len);
         }
-        else if (field == 7 && wt == PN_PB_WT_VARINT)      /* config_complete */
+        else if (field == 7 && wt == PN_MESH_PB_WIRE_VARINT)  /* config_complete */
         {
-            if (!pb_decode_varint (payload, len, &p, &v)) return;
+            if (!pn_mesh_pb_read_varint (&r, &v)) return;
             s->config_complete = TRUE;
         }
-        else if (field == 10 && wt == PN_PB_WT_LEN)        /* channel */
+        else if (field == 10 && wt == PN_MESH_PB_WIRE_LEN)  /* channel */
         {
-            if (!pb_decode_varint (payload, len, &p, &v)) return;
-            if (p + v > len) return;
-            parse_channel (s, payload + p, v);
-            p += v;
+            if (!pn_mesh_pb_read_length (&r, &sub, &sub_len)) return;
+            parse_channel (s, sub, sub_len);
         }
         else
         {
-            if (!pb_skip_field (payload, len, &p, wt)) return;
+            if (!pn_mesh_pb_skip_field (&r, wt)) return;
         }
     }
 }
@@ -1357,22 +1261,19 @@ worker_on_frame (const guint8 *payload, gsize len, gpointer ud)
     /* Top level of FromRadio: pull either field 2 (mesh_packet) or
      * field 4 (node_info — keeps the name cache live as new nodes
      * announce themselves on air). */
-    gsize p = 0;
-    while (p < len)
+    PnMeshPbReader r;
+    guint32        field, wt;
+    pn_mesh_pb_reader_init (&r, payload, len);
+    while (pn_mesh_pb_read_tag (&r, &field, &wt))
     {
-        guint64 tag, v;
-        if (!pb_decode_varint (payload, len, &p, &tag))
-            return;
-        guint field = (guint) (tag >> 3);
-        guint wt    = (guint) (tag & 0x7u);
+        const guint8 *sub;
+        gsize         sub_len;
 
-        if (field == 2 && wt == PN_PB_WT_LEN)
+        if (field == 2 && wt == PN_MESH_PB_WIRE_LEN)
         {
-            if (!pb_decode_varint (payload, len, &p, &v)) return;
-            if (p + v > len) return;
+            if (!pn_mesh_pb_read_length (&r, &sub, &sub_len)) return;
             PnMeshDecodedText d;
-            parse_mesh_packet (payload + p, v, &d);
-            p += v;
+            parse_mesh_packet (sub, sub_len, &d);
             if (!d.has_text)
                 continue;
 
@@ -1403,16 +1304,14 @@ worker_on_frame (const guint8 *payload, gsize len, gpointer ud)
             emit_message_on_main (self, msg);
             g_free (d.text);
         }
-        else if (field == 4 && wt == PN_PB_WT_LEN)
+        else if (field == 4 && wt == PN_MESH_PB_WIRE_LEN)
         {
-            if (!pb_decode_varint (payload, len, &p, &v)) return;
-            if (p + v > len) return;
-            parse_node_info (session, payload + p, v);
-            p += v;
+            if (!pn_mesh_pb_read_length (&r, &sub, &sub_len)) return;
+            parse_node_info (session, sub, sub_len);
         }
         else
         {
-            if (!pb_skip_field (payload, len, &p, wt)) return;
+            if (!pn_mesh_pb_skip_field (&r, wt)) return;
         }
     }
 }

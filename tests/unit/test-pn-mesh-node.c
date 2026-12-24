@@ -40,8 +40,8 @@
  *                       table are pinned by test-pn-mesh-discover).
  *
  * What remains the node's own code, still pinned here: the protobuf
- * primitives, the outbound ToRadio builders, and the end-to-end
- * list_devices contract.
+ * encoder (decoding goes through the shared pn-mesh-pb reader), the
+ * outbound ToRadio builders, and the end-to-end list_devices contract.
  *
  * The functions under test are static, so we compile the node's
  * translation unit straight into the test (the shell- and
@@ -173,8 +173,9 @@ test_heartbeat_payload_bytes (void)
 /*  Protobuf primitives                                                */
 /* ================================================================== */
 
-/* The varint encoder/decoder are the spine of every frame above; pin a
- * multi-byte value both ways. */
+/* The varint encoder is the spine of every frame above; pin multi-byte
+ * values, and that the shared reader the node decodes with reads them
+ * back. */
 static void
 test_pb_varint_roundtrip (void)
 {
@@ -195,11 +196,12 @@ test_pb_varint_roundtrip (void)
         if (out->len == vec[i].len)
             PN_CHECK (memcmp (out->data, vec[i].bytes, vec[i].len) == 0);
 
-        gsize   pos = 0;
-        guint64 got = 0;
-        PN_CHECK (pb_decode_varint (out->data, out->len, &pos, &got));
+        PnMeshPbReader r;
+        guint64        got = 0;
+        pn_mesh_pb_reader_init (&r, out->data, out->len);
+        PN_CHECK (pn_mesh_pb_read_varint (&r, &got));
         PN_CHECK (got == vec[i].value);
-        PN_CHECK_CMPINT (pos, ==, vec[i].len);
+        PN_CHECK_CMPINT (r.pos, ==, vec[i].len);
 
         g_byte_array_free (out, TRUE);
     }
@@ -216,11 +218,12 @@ test_pb_fixed32_roundtrip (void)
     PN_CHECK_CMPINT (out->len, ==, 4);
     PN_CHECK (memcmp (out->data, expect, 4) == 0);
 
-    gsize   pos = 0;
-    guint32 got = 0;
-    PN_CHECK (pb_decode_fixed32 (out->data, out->len, &pos, &got));
+    PnMeshPbReader r;
+    guint32        got = 0;
+    pn_mesh_pb_reader_init (&r, out->data, out->len);
+    PN_CHECK (pn_mesh_pb_read_fixed32 (&r, &got));
     PN_CHECK (got == 0x01020304u);
-    PN_CHECK_CMPINT (pos, ==, 4);
+    PN_CHECK_CMPINT (r.pos, ==, 4);
 
     g_byte_array_free (out, TRUE);
 }

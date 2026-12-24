@@ -1319,7 +1319,7 @@
     [ ] 101.3.  The Meshtastic node reads hop_limit from field 10 and hop_start
                from 13; they are 9 and 15. Its unit test builds the packet
                with the same wrong numbers, so fix the test as well.
-    [ ] 101.4.  The node's private protobuf decoder overflows on a huge length:
+    [x] 101.4.  The node's private protobuf decoder overflows on a huge length:
                an 11-byte frame loops forever, another aborts the process.
                Delete it and use pn-mesh-pb, which checks this correctly.
     [ ] 101.5.  Sending more than about 8 KB of text crashes the process:
