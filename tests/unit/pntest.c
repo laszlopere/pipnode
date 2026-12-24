@@ -57,6 +57,12 @@ pn_test_init (int *argc, char ***argv, const gchar *suite)
                 verbose = TRUE;
     }
 
+    /* Nodes follow the primary credentials of the vault, so the ones of
+     * whoever runs the tests would change what is tested, up to logging in
+     * to their servers.  A suite that needs a vault sets its own first. */
+    g_setenv ("PIPNODE_CREDENTIALS_FILE", "/nonexistent/credentials.json",
+              FALSE);
+
     if (suite != NULL)
         suite_name = suite;
 }

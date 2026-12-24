@@ -205,6 +205,7 @@ pn_shell_command_trigger (PnAutoTrigger *trigger)
     const gchar        *base_argv[4];
     gchar             **argv;
     PnSshLogin          login       = { 0 };
+    const gchar        *target;
 
     /* Skip work entirely while the node is in its "configuration
      * required" state.  The visual marker on the canvas already tells
@@ -221,13 +222,19 @@ pn_shell_command_trigger (PnAutoTrigger *trigger)
     command = pn_node_expand_vars (node, command_raw);
     g_free (command_raw);
 
+    /* Lift the resolved login snapshot for the worker.  A credential that
+     * names a host decides where the command runs, whatever the node's own
+     * host says. */
+    pn_ssh_login_dup_locked (&self->mutex, &self->ssh_login, &login);
+    target = pn_ssh_login_effective_host (&login, host);
+
     /* Local: spawn /bin/sh -c <command> directly so pipes, redirections
      * and variable expansion work without us tokenising the one-liner
      * ourselves.  Remote: hand the command string to ssh as a single
      * argv element so the remote login shell (not us) does the
      * interpretation, and so embedded spaces survive sshd's
      * argv-join-with-spaces behaviour intact. */
-    if (pn_shell_host_is_local (host))
+    if (pn_shell_host_is_local (target))
     {
         base_argv[0] = "/bin/sh";
         base_argv[1] = "-c";
@@ -240,10 +247,7 @@ pn_shell_command_trigger (PnAutoTrigger *trigger)
         base_argv[1] = NULL;
     }
 
-    /* Lift the resolved login snapshot for the worker (no-op for a local
-     * host, where wrap_argv ignores it). */
-    pn_ssh_login_dup_locked (&self->mutex, &self->ssh_login, &login);
-    argv = pn_shell_wrap_argv (host, &login, base_argv);
+    argv = pn_shell_wrap_argv (target, &login, base_argv);
 
     g_mutex_lock (&self->mutex);
     timeout_s = self->timeout_s;
@@ -421,7 +425,7 @@ pn_shell_command_class_init (PnShellCommandClass *klass)
     pn_param_spec_set_hostname_hint (props[PROP_HOST]);
 
     /* Optional SSH Login credential picker (item 47.4); sits next to the
-     * host field — host says WHERE, this says HOW to log in. */
+     * host field, and wins over it when it names a host itself. */
     props[PROP_AUTH_PROFILE] = pn_ssh_auth_profile_param_spec ();
 
     props[PROP_OUTPUT_FORMAT] = g_param_spec_enum (

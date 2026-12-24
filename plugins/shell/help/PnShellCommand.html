@@ -85,9 +85,10 @@ a different account, on a non-standard port, with a specific identity file,
 or under a stricter host-key policy, attach an
 <a href="SshProfile.html"><em>SSH&nbsp;Login</em></a> credential from the
 node's <em>SSH&nbsp;Login</em> picker (the <code>auth-profile</code>
-property). The credential says <em>how</em> to log in; the
-<code>host</code> field still says <em>where</em>. With none selected
-the node keeps the original passwordless-SSH behaviour.
+property). The host named in the credential is then the one the node
+connects to, also when its own <code>host</code> field is empty or names
+another one; the settings show it there, read-only. With no credential the
+<code>host</code> field decides.
 </p>
 <table>
   <tr><th>Property</th><th>Description</th></tr>
@@ -130,8 +131,9 @@ the node keeps the original passwordless-SSH behaviour.
           host-key policy. Empty (the default) follows the primary
           SSH&nbsp;Login profile, or &mdash; when none is configured &mdash;
           the node's ambient-key behaviour. Stored in the host vault, never
-          in the worksheet file. Separate from <code>host</code>, which
-          still selects <em>where</em> to connect.</td></tr>
+          in the worksheet file. The host it names replaces
+          <code>host</code>; pick <em>No&nbsp;credentials</em> to use
+          <code>host</code>, or to run on the local machine.</td></tr>
 </table>
 
 </body>

@@ -477,6 +477,7 @@ shell_run_script (PnShellScript *self, PnScriptInput *input)
     gchar             **argv;
     gchar             **envp        = NULL;
     PnSshLogin          login       = { 0 };
+    const gchar        *target;
 
     /* Skip work entirely while the node is in its "configuration
      * required" state.  The visual marker on the canvas already tells
@@ -493,13 +494,19 @@ shell_run_script (PnShellScript *self, PnScriptInput *input)
     script = pn_node_expand_vars (node, script_raw);
     g_free (script_raw);
 
+    /* Lift the resolved login snapshot for the worker.  A credential that
+     * names a host decides where the script runs, whatever the node's own
+     * host says. */
+    pn_ssh_login_dup_locked (&self->mutex, &self->ssh_login, &login);
+    target = pn_ssh_login_effective_host (&login, host);
+
     /* Local: spawn /bin/sh -c <script> directly so the whole script —
      * pipes, redirections, loops, here-docs and variable expansion —
      * runs as one shell program without us tokenising it.  Remote: hand
      * the script string to ssh as a single argv element so the remote
      * login shell (not us) interprets it, and so embedded spaces and
      * newlines survive sshd's argv-join-with-spaces behaviour intact. */
-    if (pn_shell_host_is_local (host))
+    if (pn_shell_host_is_local (target))
     {
         base_argv[0] = "/bin/sh";
         base_argv[1] = "-c";
@@ -521,10 +528,7 @@ shell_run_script (PnShellScript *self, PnScriptInput *input)
         base_argv[1] = NULL;
     }
 
-    /* Lift the resolved login snapshot for the worker (no-op for a local
-     * host, where wrap_argv ignores it). */
-    pn_ssh_login_dup_locked (&self->mutex, &self->ssh_login, &login);
-    argv = pn_shell_wrap_argv (host, &login, base_argv);
+    argv = pn_shell_wrap_argv (target, &login, base_argv);
 
     g_mutex_lock (&self->mutex);
     timeout_s = self->timeout_s;
@@ -751,7 +755,7 @@ pn_shell_script_class_init (PnShellScriptClass *klass)
     pn_param_spec_set_hostname_hint (props[PROP_HOST]);
 
     /* Optional SSH Login credential picker (item 47.4); sits next to the
-     * host field — host says WHERE, this says HOW to log in. */
+     * host field, and wins over it when it names a host itself. */
     props[PROP_AUTH_PROFILE] = pn_ssh_auth_profile_param_spec ();
 
     props[PROP_OUTPUT_FORMAT] = g_param_spec_enum (

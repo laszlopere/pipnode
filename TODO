@@ -1425,7 +1425,7 @@
 [ ] 104. Bundled plugins: wrong target host, an open receiver, image errors, and
          hardly any test of what the nodes do. From the unit test review of
          2026-12-24.
-    [ ] 104.1.  Shell nodes run on the local machine when only the SSH Login
+    [x] 104.1.  Shell nodes run on the local machine when only the SSH Login
                credential names a host and the node's own host is empty. The
                dialog shows the credential's host, and the host monitoring
                nodes do use it (pn_ssh_login_effective_host). Until fixed,

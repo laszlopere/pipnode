@@ -46,7 +46,10 @@ G_BEGIN_DECLS
 gboolean pn_shell_host_is_local (const gchar *host);
 
 /** Build a NULL-terminated argv suitable for `g_spawn_sync` that runs
- *  @base_argv either locally or on @host via ssh.
+ *  @base_argv either locally or on @host via ssh.  When @login names a
+ *  host, that one is used in place of @host, also to tell local from
+ *  remote (see pn_ssh_login_effective_host).  A caller whose @base_argv
+ *  differs between the two must ask about that same host.
  *
  *  Local: returns `g_strdupv (base_argv)`.
  *

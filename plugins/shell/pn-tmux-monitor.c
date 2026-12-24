@@ -405,15 +405,17 @@ enum_worker (gpointer data)
     };
     gchar            **argv;
     PnSshLogin         login       = { 0 };
+    const gchar       *target;
 
     host = tm_dup_host_locked (self);
     pn_ssh_login_dup_locked (&self->mutex, &self->ssh_login, &login);
-    argv = tm_build_argv (host, &login, base_argv);
+    target = pn_ssh_login_effective_host (&login, host);
+    argv = tm_build_argv (target, &login, base_argv);
 
     pn_shell_run (argv, NULL, NULL, PN_SHELL_TIMEOUT_DEFAULT,
                   PN_SHELL_OUTPUT_MAX, NULL, &result);
 
-    r->error = classify_enum_failure (host,
+    r->error = classify_enum_failure (target,
                                       result.end != PN_SHELL_RUN_NOT_STARTED,
                                       result.stderr_text,
                                       pn_shell_result_success (&result),
@@ -557,6 +559,43 @@ tm_set_host (PnTmuxMonitor *self, const gchar *host)
          * be empty — we'd otherwise subtract the prior host's pane
          * from the new host's pane and emit gibberish for the first
          * tick on the new host. */
+        tm_reset_prev_output (self);
+        tm_kick_enumerator   (self);
+    }
+}
+
+/* Resolve the credential again after the "auth-profile" property or the
+ * vault changed.  When that makes the node reach another tmux server, what
+ * is known of the old one is dropped and the sessions are listed anew.
+ *
+ * The selected session stays, unlike on a change of the host: a credential
+ * edited in the vault must not alter the worksheet, and in a worksheet file
+ * the credential may come after the session. */
+static void
+tm_refresh_login (PnTmuxMonitor *self)
+{
+    PnSshLogin old = { 0 };
+    gboolean   changed;
+
+    pn_ssh_login_dup_locked (&self->mutex, &self->ssh_login, &old);
+    pn_ssh_login_refresh (PN_NODE (self), "auth-profile",
+                          &self->mutex, &self->ssh_login);
+
+    g_mutex_lock (&self->mutex);
+    changed = g_strcmp0 (pn_ssh_login_effective_host (&old, self->host),
+                         pn_ssh_login_effective_host (&self->ssh_login,
+                                                      self->host)) != 0 ||
+              g_strcmp0 (old.username, self->ssh_login.username) != 0 ||
+              old.port != self->ssh_login.port;
+    if (changed)
+        g_clear_pointer (&self->sessions_cache, g_strfreev);
+    g_mutex_unlock (&self->mutex);
+
+    pn_ssh_login_clear (&old);
+
+    if (changed)
+    {
+        g_object_notify_by_pspec (G_OBJECT (self), props[PROP_SESSIONS]);
         tm_reset_prev_output (self);
         tm_kick_enumerator   (self);
     }
@@ -821,6 +860,7 @@ pn_tmux_monitor_trigger (PnAutoTrigger *trigger)
     const gchar     *base_argv[9];
     gchar          **argv;
     PnSshLogin       login       = { 0 };
+    const gchar     *target;
 
     /* Keep hunting for sessions while the host has none yet, so one
      * the user starts after this node was created appears in the combo
@@ -859,7 +899,8 @@ pn_tmux_monitor_trigger (PnAutoTrigger *trigger)
     base_argv[8] = NULL;
 
     pn_ssh_login_dup_locked (&self->mutex, &self->ssh_login, &login);
-    argv = tm_build_argv (host, &login, base_argv);
+    target = pn_ssh_login_effective_host (&login, host);
+    argv = tm_build_argv (target, &login, base_argv);
 
     g_mutex_lock (&self->mutex);
     timeout_s = self->timeout_s;
@@ -929,15 +970,15 @@ pn_tmux_monitor_trigger (PnAutoTrigger *trigger)
 
         if (emit)
         {
-            /* An empty host means "local machine"; report its real name
+            /* An empty target means "local machine"; report its real name
              * in the message rather than an empty string, matching the
              * local monitoring nodes (PnCpu, PnMemory, …). */
             msg = pn_message_new (node, NULL);
             pn_message_set_boolean (msg, "success", success);
             pn_message_set_string  (msg, "output",  delta);
             pn_message_set_string  (msg, "host",
-                                    pn_shell_host_is_local (host)
-                                    ? g_get_host_name () : host);
+                                    pn_shell_host_is_local (target)
+                                    ? g_get_host_name () : target);
             pn_message_set_string  (msg, "session", session);
 
             pn_auto_trigger_emit_on_main (trigger, msg);
@@ -1058,8 +1099,7 @@ pn_tmux_monitor_set_property (
     case PROP_AUTH_PROFILE:
         g_free (self->auth_profile);
         self->auth_profile = g_value_dup_string (value);
-        pn_ssh_login_refresh (PN_NODE (self), "auth-profile",
-                              &self->mutex, &self->ssh_login);
+        tm_refresh_login (self);
         break;
     case PROP_TIMEOUT_S:
         g_mutex_lock (&self->mutex);
@@ -1079,8 +1119,7 @@ pn_tmux_monitor_set_property (
 static void
 on_vault_changed (PnTmuxMonitor *self)
 {
-    pn_ssh_login_refresh (PN_NODE (self), "auth-profile",
-                          &self->mutex, &self->ssh_login);
+    tm_refresh_login (self);
 }
 
 static void

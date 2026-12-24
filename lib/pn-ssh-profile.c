@@ -301,8 +301,8 @@ pn_ssh_auth_profile_param_spec (void)
             "configured, keeps the node's ambient-key behaviour); pick another "
             "to use a different username / identity / port / host-key policy. "
             "The credentials live in the host vault, not in the workflow file. "
-            "The in-node host field stays separate — it says WHERE, the "
-            "profile says HOW to log in.",
+            "When the profile names a host, the node connects to that host "
+            "and its own host field is not used.",
             "",
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 

@@ -190,6 +190,7 @@ check_PROGRAMS = \
 	test-pn-shell-command \
 	test-pn-shell-script \
 	test-pn-shell-output \
+	test-pn-shell-host \
 	test-pn-shell-run \
 	test-pn-tmux-monitor \
 	test-pn-sci-fi-sound \
@@ -489,6 +490,18 @@ test_pn_shell_run_SOURCES     = test-pn-shell-run.c     pntest.c pntest.h \
 test_pn_shell_output_SOURCES  = test-pn-shell-output.c  pntest.c pntest.h \
 	$(top_srcdir)/plugins/shell/pn-shell-output.c \
 	$(top_srcdir)/plugins/shell/pn-shell-command.c \
+	$(top_srcdir)/plugins/shell/pn-shell-run.c \
+	$(top_srcdir)/plugins/shell/pn-shell-host.c
+# where the six shell nodes run their commands; ssh and the commands are
+# stand-ins the test writes.
+test_pn_shell_host_SOURCES    = test-pn-shell-host.c    pntest.c pntest.h \
+	$(top_srcdir)/plugins/shell/pn-df-command.c \
+	$(top_srcdir)/plugins/shell/pn-free-command.c \
+	$(top_srcdir)/plugins/shell/pn-lxc-ls-command.c \
+	$(top_srcdir)/plugins/shell/pn-shell-command.c \
+	$(top_srcdir)/plugins/shell/pn-shell-script.c \
+	$(top_srcdir)/plugins/shell/pn-tmux-monitor.c \
+	$(top_srcdir)/plugins/shell/pn-shell-output.c \
 	$(top_srcdir)/plugins/shell/pn-shell-run.c \
 	$(top_srcdir)/plugins/shell/pn-shell-host.c
 test_pn_tmux_monitor_SOURCES  = test-pn-tmux-monitor.c  pntest.c pntest.h \

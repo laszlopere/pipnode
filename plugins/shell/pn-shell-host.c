@@ -42,6 +42,10 @@ pn_shell_wrap_argv (const gchar        *host,
     if (base_argv == NULL || base_argv[0] == NULL)
         return g_new0 (gchar *, 1);
 
+    /* The credential's host decides, before the local test: a node with an
+     * empty host of its own must not run on this machine then. */
+    host = pn_ssh_login_effective_host (login, host);
+
     if (pn_shell_host_is_local (host))
         return g_strdupv ((gchar **) base_argv);
 
