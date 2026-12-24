@@ -34,6 +34,8 @@ import sys
 import tempfile
 import time
 
+import pnisolate  # noqa: F401  (before gi: sets the environment)
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from gi.repository import GLib  # noqa: E402

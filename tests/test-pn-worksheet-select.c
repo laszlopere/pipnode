@@ -35,6 +35,7 @@
 
 #include <gtk/gtk.h>
 
+#include "pnisolate.h"
 #include "unit/pntest.h"
 #include "pn-flow.h"
 #include "pn-inverter.h"
@@ -587,6 +588,7 @@ test_wire_painted (void)
 int
 main (int argc, char **argv)
 {
+    pn_isolate ();
     pn_test_init (&argc, &argv, "pn-worksheet-select");
     if (!gtk_init_check (&argc, &argv))
     {

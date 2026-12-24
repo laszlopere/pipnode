@@ -320,6 +320,9 @@ guint    pn_node_factory_load_plugins_in_dir (PnNodeFactory *self,
  *      (<literal>$pkglibdir/plugins</literal>, typically
  *      <literal>/usr/lib/pipnode/plugins</literal>).
  *
+ * With #PIPNODE_PLUGIN_PATH_ONLY set to anything but the empty string,
+ * only the directories of (1) are searched.
+ *
  * Returns the total number of plugins successfully loaded across
  * every directory.
  */

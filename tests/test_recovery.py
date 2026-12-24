@@ -23,6 +23,8 @@ import tempfile
 import time
 import warnings
 
+import pnisolate  # noqa: F401  (before gi: sets the environment)
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import gi  # noqa: E402

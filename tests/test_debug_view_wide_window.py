@@ -41,9 +41,10 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import tempfile
 import time
 import uuid
+
+import pnisolate  # noqa: F401  (before gi: sets the environment)
 
 import gi
 
@@ -235,10 +236,6 @@ def run_test() -> None:
         fail("no DISPLAY/WAYLAND_DISPLAY in the environment")
 
     env = os.environ.copy()
-    # Isolate the config dir so persisted UI geometry (debug-view open
-    # state / width, window size) from a previous run or another test
-    # cannot perturb the cold-reveal sizing this test asserts.
-    env["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="pipnode-test-cfg-")
     env.pop("NO_AT_BRIDGE", None)
     parts = [m for m in env.get("GTK_MODULES", "").split(":") if m]
     for m in ("gail", "atk-bridge"):

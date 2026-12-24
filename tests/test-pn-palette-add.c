@@ -30,6 +30,7 @@
 
 #include <gtk/gtk.h>
 
+#include "pnisolate.h"
 #include "unit/pntest.h"
 #include "pn-flow.h"
 #include "pn-node.h"
@@ -336,6 +337,7 @@ test_palette (void)
 int
 main (int argc, char **argv)
 {
+    pn_isolate ();
     pn_test_init (&argc, &argv, "pn-palette-add");
     if (!gtk_init_check (&argc, &argv))
     {

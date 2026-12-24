@@ -524,6 +524,11 @@ listed earlier override paths listed later.
      Useful for testing an in-development plugin against an
      installed pipnode without overwriting the installed copy.
 
+     With `PIPNODE_PLUGIN_PATH_ONLY=1` set as well, the search
+     ends here: the directories below are left out, so plugins
+     installed on the machine cannot get in.  The functional
+     tests run this way.
+
   2. `$XDG_DATA_HOME/pipnode/plugins/`, with the canonical
      XDG fallback to `$HOME/.local/share/pipnode/plugins/`.
      The right place for a per-user install: drop a `.so` in

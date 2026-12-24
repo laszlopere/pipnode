@@ -58,6 +58,11 @@ xvfb-run -a -s '-screen 0 1920x1080x24' \
 They need the Python bindings of GTK 3 and AT-SPI as well (`python3-gi`,
 `gir1.2-gtk-3.0`, `gir1.2-atspi-2.0` and `at-spi2-core` on Debian and Ubuntu).
 
+They use temporary XDG directories and the plugins of the source tree only, so
+your settings, credentials and installed plugins stay out of them. A new test in
+Python gets this from `import pnisolate`, placed before `import gi`; one in C
+calls `pn_isolate ()` first in `main ()`.
+
 Two configure options are meant for the tests. Use them in a separate clone, so
 that your normal build stays as it is:
 

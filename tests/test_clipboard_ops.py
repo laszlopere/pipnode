@@ -40,6 +40,8 @@ import sys
 import time
 import uuid
 
+import pnisolate  # noqa: F401  (before gi: sets the environment)
+
 import gi
 
 gi.require_version("Gtk",   "3.0")

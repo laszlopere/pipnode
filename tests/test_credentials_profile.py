@@ -24,6 +24,8 @@ import subprocess
 import sys
 import tempfile
 
+import pnisolate  # noqa: F401  (before gi: sets the environment)
+
 
 ROOT        = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PIPNODE_RUN = os.environ.get("PIPNODE_RUN",

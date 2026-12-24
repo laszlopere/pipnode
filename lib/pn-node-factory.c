@@ -1023,14 +1023,13 @@ pn_node_factory_load_plugins_in_dir (PnNodeFactory *self, const gchar *dir)
     return loaded;
 }
 
-guint
-pn_node_factory_load_plugins_default (PnNodeFactory *self)
+/** The directories plugins are looked for in, in order: the copy of a
+ *  plugin found first wins.  Free with g_ptr_array_unref(). */
+static GPtrArray *
+plugin_search_dirs (void)
 {
+    GPtrArray   *dirs = g_ptr_array_new_with_free_func (g_free);
     const gchar *env;
-    guint        loaded = 0;
-    gchar       *user_dir;
-
-    g_return_val_if_fail (PN_IS_NODE_FACTORY (self), 0);
 
     /* (1) PIPNODE_PLUGIN_PATH — colon-separated, front-to-back so
      * an in-tree plugin under test takes precedence over an older
@@ -1046,19 +1045,22 @@ pn_node_factory_load_plugins_default (PnNodeFactory *self)
         for (i = 0; parts[i] != NULL; i++)
         {
             if (*parts[i] != '\0')
-                loaded += pn_node_factory_load_plugins_in_dir (self,
-                                                               parts[i]);
+                g_ptr_array_add (dirs, g_strdup (parts[i]));
         }
         g_strfreev (parts);
     }
 
+    /* The tests set this, to run with the plugins of the source tree and
+     * without whatever else is installed on the machine. */
+    env = g_getenv ("PIPNODE_PLUGIN_PATH_ONLY");
+    if (env != NULL && *env != '\0')
+        return dirs;
+
     /* (2) Per-user directory.  GLib's g_get_user_data_dir() already
      * honours $XDG_DATA_HOME with the canonical fallback to
      * ~/.local/share, so we do not have to spell that out. */
-    user_dir = g_build_filename (g_get_user_data_dir (),
-                                 "pipnode", "plugins", NULL);
-    loaded += pn_node_factory_load_plugins_in_dir (self, user_dir);
-    g_free (user_dir);
+    g_ptr_array_add (dirs, g_build_filename (g_get_user_data_dir (),
+                                             "pipnode", "plugins", NULL));
 
     /* (3) System pkglibdir/plugins, baked in at build time.  The
      * macro is only set when the build system passed -DPKGLIBDIR=…;
@@ -1066,11 +1068,7 @@ pn_node_factory_load_plugins_default (PnNodeFactory *self)
      * that links libpipnode without using its Makefile) just skips
      * this directory. */
 #ifdef PKGLIBDIR
-    {
-        gchar *sys_dir = g_build_filename (PKGLIBDIR, "plugins", NULL);
-        loaded += pn_node_factory_load_plugins_in_dir (self, sys_dir);
-        g_free (sys_dir);
-    }
+    g_ptr_array_add (dirs, g_build_filename (PKGLIBDIR, "plugins", NULL));
 #endif
 
     /* (4) Build-tree fallback for the bundled plugins shipped with
@@ -1103,9 +1101,9 @@ pn_node_factory_load_plugins_default (PnNodeFactory *self)
                 gchar *libs = g_build_filename (plugins_root, child,
                                                 ".libs", NULL);
                 if (g_file_test (libs, G_FILE_TEST_IS_DIR))
-                    loaded += pn_node_factory_load_plugins_in_dir (
-                            self, libs);
-                g_free (libs);
+                    g_ptr_array_add (dirs, libs);
+                else
+                    g_free (libs);
             }
             g_dir_close (root_dir);
         }
@@ -1113,6 +1111,24 @@ pn_node_factory_load_plugins_default (PnNodeFactory *self)
         g_free (plugins_root);
     }
 #endif
+
+    return dirs;
+}
+
+guint
+pn_node_factory_load_plugins_default (PnNodeFactory *self)
+{
+    GPtrArray *dirs;
+    guint      loaded = 0;
+    guint      i;
+
+    g_return_val_if_fail (PN_IS_NODE_FACTORY (self), 0);
+
+    dirs = plugin_search_dirs ();
+    for (i = 0; i < dirs->len; i++)
+        loaded += pn_node_factory_load_plugins_in_dir (
+                self, g_ptr_array_index (dirs, i));
+    g_ptr_array_unref (dirs);
 
     return loaded;
 }
@@ -1202,64 +1218,19 @@ pn_node_factory_list_plugins (PnNodeFactory *self)
     GHashTableIter iter;
     gpointer     k, v;
     GList       *result = NULL;
-    const gchar *env;
-    gchar       *user_dir;
+    GPtrArray   *dirs;
+    guint        i;
 
     g_return_val_if_fail (PN_IS_NODE_FACTORY (self), NULL);
 
     map = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
 
-    /* Mirror the order of pn_node_factory_load_plugins_default() so
-     * the discovered path for each basename matches the .so the
-     * loader would have picked. */
-    env = g_getenv ("PIPNODE_PLUGIN_PATH");
-    if (env != NULL && *env != '\0')
-    {
-        gchar **parts = g_strsplit (env, G_SEARCHPATH_SEPARATOR_S, -1);
-        guint   i;
-        for (i = 0; parts[i] != NULL; i++)
-            if (*parts[i] != '\0')
-                discover_dir (parts[i], map);
-        g_strfreev (parts);
-    }
-
-    user_dir = g_build_filename (g_get_user_data_dir (),
-                                 "pipnode", "plugins", NULL);
-    discover_dir (user_dir, map);
-    g_free (user_dir);
-
-#ifdef PKGLIBDIR
-    {
-        gchar *sys_dir = g_build_filename (PKGLIBDIR, "plugins", NULL);
-        discover_dir (sys_dir, map);
-        g_free (sys_dir);
-    }
-#endif
-
-#ifdef ABS_TOP_BUILDDIR
-    {
-        gchar *plugins_root = g_build_filename (ABS_TOP_BUILDDIR,
-                                                "plugins", NULL);
-        GDir  *root_dir;
-
-        root_dir = g_dir_open (plugins_root, 0, NULL);
-        if (root_dir != NULL)
-        {
-            const gchar *child;
-            while ((child = g_dir_read_name (root_dir)) != NULL)
-            {
-                gchar *libs = g_build_filename (plugins_root, child,
-                                                ".libs", NULL);
-                if (g_file_test (libs, G_FILE_TEST_IS_DIR))
-                    discover_dir (libs, map);
-                g_free (libs);
-            }
-            g_dir_close (root_dir);
-        }
-
-        g_free (plugins_root);
-    }
-#endif
+    /* The directories the loader scans, in the same order, so the
+     * discovered path for each basename is the .so it would have picked. */
+    dirs = plugin_search_dirs ();
+    for (i = 0; i < dirs->len; i++)
+        discover_dir (g_ptr_array_index (dirs, i), map);
+    g_ptr_array_unref (dirs);
 
     /* Build a descriptor list from the map.  Stable order via sort on
      * basename so the dialog renders the same row order across opens. */

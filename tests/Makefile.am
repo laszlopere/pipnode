@@ -21,6 +21,7 @@ PYTHON_TESTS = \
 	test_debug_focus.py \
 	test_desktop_engine_run.py \
 	test_https_tunnel.py \
+	test_isolation.py \
 	test_multi_worksheet.py \
 	test_node_dialog_dial.py \
 	test_node_dialog_led.py \
@@ -65,6 +66,8 @@ LDADD = \
 
 test_pn_palette_add_SOURCES = \
 	test-pn-palette-add.c \
+	pnisolate.c \
+	pnisolate.h \
 	unit/pntest.c \
 	unit/pntest.h
 
@@ -75,15 +78,19 @@ test_pn_recovery_SOURCES = \
 
 test_pn_worksheet_select_SOURCES = \
 	test-pn-worksheet-select.c \
+	pnisolate.c \
+	pnisolate.h \
 	unit/pntest.c \
 	unit/pntest.h
 
-# pndbus.py is the shared reference client the D-Bus tests import, not a
-# test itself, so it ships in the tarball but is not in TESTS.
+# pndbus.py is the shared reference client the D-Bus tests import, and
+# pnisolate.py gives every test XDG directories of its own and the plugins
+# of the source tree.  Neither is a test itself, so they ship in the
+# tarball but are not in TESTS.
 #
 # data/ holds sheets the functional tests open: copies of examples, so
 # editing an example never breaks a test.
-EXTRA_DIST = $(PYTHON_TESTS) pndbus.py \
+EXTRA_DIST = $(PYTHON_TESTS) pndbus.py pnisolate.py \
 	data/figure-wheatstone-bridge.json \
 	data/figure-wheatstone-bridge-blocks.json
 
@@ -96,19 +103,16 @@ EXTRA_DIST = $(PYTHON_TESTS) pndbus.py \
 # tests independent of make's working directory and lets a developer
 # also drive them by hand with the same env vars set.
 #
-# PIPNODE_PLUGIN_PATH is the env var the host's plugin loader reads
-# at startup; we point it at the build-tree directories of the
-# bundled network plugin so a `make check` run
-# before `make install` still loads PnPing / PnDns the same
-# way an installed binary does.  Multiple paths are colon-separated.
-# The echo-plugin path is *not* added here because the dedicated
-# plugin test ships its own per-process PIPNODE_PLUGIN_PATH override.
-# So do the tests of the shell and sound-effects dialogs, each with the
-# directory of its plugin.
+# PIPNODE_BUILD_DIR tells pnisolate.py where the bundled plugins are built.
+# It puts them all on PIPNODE_PLUGIN_PATH, the variable the host's plugin
+# loader reads at startup, and keeps installed plugins out.  The echo
+# plugin is not among them, because the dedicated plugin tests set their
+# own PIPNODE_PLUGIN_PATH.  So do the tests of the shell and sound-effects
+# dialogs, each with the directory of its plugin.
 TESTS_ENVIRONMENT = \
 	PIPNODE='$(abs_top_builddir)/src/pipnode-editor' \
 	PIPNODE_RUN='$(abs_top_builddir)/src/pipnode-run' \
-	PIPNODE_PLUGIN_PATH='$(abs_top_builddir)/plugins/network/.libs' \
+	PIPNODE_BUILD_DIR='$(abs_top_builddir)' \
 	PIPNODE_PLUGIN_DIR='$(abs_top_builddir)/tests/plugins/echo/.libs' \
 	PIPNODE_SHELL_DIR='$(abs_top_builddir)/plugins/shell/.libs' \
 	PIPNODE_SOUND_EFFECTS_DIR='$(abs_top_builddir)/plugins/sound-effects/.libs'

@@ -52,6 +52,8 @@ import shutil
 import sys
 import tempfile
 
+import pnisolate  # noqa: F401  (before gi: sets the environment)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 

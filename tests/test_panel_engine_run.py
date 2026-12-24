@@ -33,6 +33,8 @@ import tempfile
 import time
 import uuid
 
+import pnisolate  # noqa: F401  (before gi: sets the environment)
+
 import gi
 
 gi.require_version("Gio", "2.0")

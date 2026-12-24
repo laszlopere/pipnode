@@ -35,8 +35,9 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import tempfile
 import time
+
+import pnisolate  # noqa: F401  (before gi: sets the environment)
 
 import gi
 
@@ -190,10 +191,6 @@ def run_test() -> None:
         fail("no DISPLAY/WAYLAND_DISPLAY in the environment")
 
     env = os.environ.copy()
-    # Isolate the config dir so persisted UI geometry (debug-view open
-    # state / width, window size) from a previous run or another test
-    # cannot change the startup state this test asserts.
-    env["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="pipnode-test-cfg-")
     # Make sure the AT-SPI bridge loads inside pipnode so we can
     # reach it over DBus.
     env.pop("NO_AT_BRIDGE", None)

@@ -28,6 +28,8 @@ from __future__ import annotations
 import os
 import sys
 
+import pnisolate  # noqa: F401  (before gi: sets the environment)
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from pndbus import PipnodeEditor, PipnodeError  # noqa: E402

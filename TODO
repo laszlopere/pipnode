@@ -1507,7 +1507,7 @@
                test_node_dialog_shell_companion.py and
                test_node_dialog_sound_effects_companion.py. Decide whether
                the two engine tests, now run by hand, can join them.
-    [ ] 106.8.  Isolate the functional tests: most use the user's own settings
+    [x] 106.8.  Isolate the functional tests: most use the user's own settings
                and credentials, and may load plugins of an old installation.
                Give each temporary XDG directories and the plugins of the
                source tree.
