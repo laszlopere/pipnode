@@ -1298,3 +1298,244 @@
                which the plugin's nodes need.
     [ ] 95.9.  A short written description of the format, and a few shared
                sample files that the tests of both projects load.
+
+[ ] 101. Meshtastic: wrong field numbers, crashes, and no tests of the code that
+         writes settings to a radio. From the unit test review of 2026-12-24.
+         Until 101.1 is fixed, do not press Apply on the Position or GPS page.
+    [ ] 101.1.  All 12 PositionConfig field numbers are wrong (POS_* in
+               pn-mesh-connection.c), for reading and writing. Applying the
+               page misconfigures the radio: "fixed position off" arrives as
+               on, a 900 s broadcast interval as 1 s, GPIO pins as others.
+               Right: broadcast_secs 1, smart_enabled 2, fixed_position 3,
+               gps_enabled 4, gps_update_interval 5, position_flags 7,
+               rx_gpio 8, tx_gpio 9, smart_minimum_distance 10,
+               smart_minimum_interval_secs 11, gps_en_gpio 12, gps_mode 13.
+    [ ] 101.2.  Writing the LoRa config sends 7 of its 18 fields. The others
+               (ignore_mqtt, config_ok_to_mqtt, override_frequency,
+               bandwidth, spread_factor, coding_rate, ...) are not even
+               parsed, and the radio probably resets them; not tried on a
+               device. Keep every field that was read, unknown ones too, and
+               check the other config pages for the same fault.
+    [ ] 101.3.  The Meshtastic node reads hop_limit from field 10 and hop_start
+               from 13; they are 9 and 15. Its unit test builds the packet
+               with the same wrong numbers, so fix the test as well.
+    [ ] 101.4.  The node's private protobuf decoder overflows on a huge length:
+               an 11-byte frame loops forever, another aborts the process.
+               Delete it and use pn-mesh-pb, which checks this correctly.
+    [ ] 101.5.  Sending more than about 8 KB of text crashes the process:
+               pn_mesh_serial_write_frame() fails without setting the error
+               that the worker then reads.
+    [ ] 101.6.  After the radio is unplugged the node stays dead: the worker
+               has ended, later messages are queued and nothing is reported.
+    [ ] 101.7.  Text from the radio that is not valid UTF-8 gets into
+               data.output and makes the message invalid JSON.
+    [ ] 101.8.  Unit tests of pn-mesh-connection (0% covered): golden bytes for
+               every config block, generated from the official protobufs and
+               never by our own encoder; read, write back unchanged, nothing
+               lost; every reply cut off at each byte; owner, channels,
+               handshake timeout. Include the .c and use a pty, as
+               test-pn-mesh-node.c does; the 0.5 s waits must be shortened.
+    [ ] 101.9.  Unit tests of the node itself: 101.3 - 101.7, wrong wire types,
+               stop during the handshake (may block the main thread for 4 s).
+               Also the board table in pn-mesh-formats.
+
+[ ] 102. Document core: data loss in saving, loading, undo and the credentials
+         file. From the unit test review of 2026-12-24.
+    [ ] 102.1.  Deleting a sheet leaves the wires of its nodes. They keep the
+               nodes alive, so an Auto Injector on a deleted sheet goes on
+               sending, and the dangling wires are saved to the file. Check
+               the sheet replacement over D-Bus as well.
+    [ ] 102.2.  A document global of NaN or infinity is saved as something the
+               loader cannot parse, so the file does not open again. Undo
+               snapshots and recovery copies use the same serialiser.
+    [ ] 102.3.  A credentials file that does not parse loads as empty, and the
+               next edit of a profile overwrites it: all credentials are
+               lost. Keep the broken file and tell the user.
+    [ ] 102.4.  Setting a global, and changing sheets or layouts, is not
+               recorded in the undo history: add a node, set a global, undo,
+               redo, and the global is gone; after a save in between the
+               document even counts as unmodified.
+    [ ] 102.5.  Wrong-typed parts of a file vanish without a report: "nodes" as
+               an object loads as an empty document, and saving then destroys
+               the original. Same for "connections", "properties" and an
+               integer global given as "7".
+    [ ] 102.6.  A message with a vector length of 2^61 crashes the process
+               (len * 8 overflows in vector_from_base64).
+    [ ] 102.7.  A huge index in a node's "input-names" exhausts the memory; only
+               placeholder nodes are capped.
+    [ ] 102.8.  A plugin with an empty name crashes the process: its node types
+               stay registered after the module is closed.
+    [ ] 102.9.  Saving replaces a symbolic link by a regular file and turns the
+               mode 0600 into 0664.
+    [ ] 102.10. A paste that fails leaves the nodes made before the failure.
+    [ ] 102.11. Undo history: a redo while an edit is not yet committed drops
+               that edit; a save during a drag and then an undo reports the
+               document as unmodified though the file differs.
+    [ ] 102.12. Unit tests that would have caught these: sheet remove, rename
+               and reorder (wires gone, nodes freed); undo of globals, sheets
+               and layouts through the main loop, without the explicit
+               commit_now() that hides 102.4; a table of malformed documents
+               and of malformed messages; a corrupt credentials file.
+    [ ] 102.13. More unit tests: pn-wire (has none: a target that changes its
+               message, rewiring, a wire removed during delivery); secrets
+               absent from the clipboard and the undo snapshots; the plugin
+               loader with small fixture plugins; order of the recovery files
+               and those locked by a running editor.
+
+[ ] 103. Computing nodes: crashes and wrong results on odd input. From the unit
+         test review of 2026-12-24.
+    [ ] 103.1.  Ramp aborts the process when N is NaN, e.g. from sqrt(-1).
+    [ ] 103.2.  Query with the expression "data" or "@" and the default result
+               field puts the data bag into itself, and serialising the
+               message crashes. With the result field empty or "data" the bag
+               is emptied instead. The input shares the live bag.
+    [ ] 103.3.  JMESPath: r[].i[] and r[*].i[] do not flatten; !a == b is read as
+               !(a == b); to_string() cuts numbers to 6 digits; length()
+               without argument and unknown functions give null without an
+               error; a huge slice step overflows; [::0] is accepted. Check
+               each against the specification.
+    [ ] 103.4.  Sunrise and sunset belong to the UTC day, not the local one: in
+               Auckland and Los Angeles 4 daylight hours fall outside them.
+    [ ] 103.5.  Very deep or long expressions overflow the stack: 60,000 "(" in
+               JMESPath, 100,000 terms of 1+1+... in the Calculator.
+    [ ] 103.6.  A non-ASCII letter in a faulty expression puts half a character
+               into data.error (Calculator and Query).
+    [ ] 103.7.  NaN: Deadline sends a meaningless value, the maximum in Reduce
+               depends on the order, Plot loses the range of a whole bucket.
+    [ ] 103.8.  Decide: a Filter rule with an unknown operator is skipped, so
+               every message passes if it is the only one. Broken JSON in the
+               rules blocks messages. Better to report an error?
+    [ ] 103.9.  Unit tests of JMESPath and Query: a table of expression, input
+               and expected result covering all 26 functions (21 have no
+               test), slices, precedence, projections and parse errors; the
+               message is serialised after every query.
+    [ ] 103.10. One test that sends NaN, infinity, huge numbers, invalid UTF-8,
+               null and empty vectors to every input of every pure node.
+    [ ] 103.11. Solar times: compare with published values for Berlin, Auckland,
+               Los Angeles and one southern place. Today's test passes even
+               without the equation of time.
+    [ ] 103.12. Time-driven behaviour, with a replaceable clock in the core:
+               Throttle reopening, Dedup expiry, Stats windows, LED flash,
+               Dial spring, Daily Timer over a DST change. Breaking the first
+               three on purpose fails no test today.
+    [ ] 103.13. Smaller tests: Rate with GeckoTerminal and with HTTP errors, the
+               distributions of Auto Random, the operators of Filter, the
+               time zone table.
+
+[ ] 104. Bundled plugins: wrong target host, an open receiver, image errors, and
+         hardly any test of what the nodes do. From the unit test review of
+         2026-12-24.
+    [ ] 104.1.  Shell nodes run on the local machine when only the SSH Login
+               credential names a host and the node's own host is empty. The
+               dialog shows the credential's host, and the host monitoring
+               nodes do use it (pn_ssh_login_effective_host). Until fixed,
+               fill in the host of every remote shell node.
+    [ ] 104.2.  The HTTPS receiver accepts requests from anyone when a user name
+               but no password is set, without a warning.
+    [ ] 104.3.  Deeply nested JSON sent to the HTTPS receiver crashes the
+               process (100,000 levels). Limit the depth and the body size,
+               which may be 64 MB today. A body of {"data": [1,2]} is
+               accepted but its content is lost.
+    [ ] 104.4.  Unsharp Mask reads the blurred image with the row size of the
+               source: wrong picture and invalid memory reads after a Crop.
+    [ ] 104.5.  Rotate adds a row or column at right angles: 640x480 by 90
+               degrees gives 481x640.
+    [ ] 104.6.  The remote script of the temperature and ambient nodes is not
+               quoted for ssh; it runs by luck, and the remote environment
+               gets into its output.
+    [ ] 104.7.  tmux monitor sends the whole pane again when the last line grew,
+               which is what typing does.
+    [ ] 104.8.  Disk I/O "all" counts dm-* and md* devices on top of the disks
+               below them, about 3 times the real figure.
+    [ ] 104.9.  CPU reports a failure without a reason when the counters were
+               reset or did not advance.
+    [ ] 104.10. One unit test for all 55 image filters, looping over the
+               registered types: tiny sizes, with and without alpha, padded
+               rows, properties at their limits; the source unchanged, the
+               file name kept, exact values for the simple filters.
+    [ ] 104.11. Unit tests of the shell nodes: local or remote, quoting of the
+               remote command, tmux differences.
+    [ ] 104.12. Unit tests of the HTTPS tunnel: login, partial login, empty,
+               cut-off and deep bodies, sender to receiver round trip.
+    [ ] 104.13. Unit tests of the host monitoring rates: split "sample, previous
+               sample, time -> message" out of each node; first sample,
+               counter reset, missing device.
+    [ ] 104.14. Unit tests of the ping, dns and ollama reply parsers. Also check
+               host names that start with "-": they reach ping and dig as
+               options.
+
+[ ] 105. Network nodes: failures that are not reported, and tests of replies and
+         reconnects. From the unit test review of 2026-12-24.
+    [ ] 105.1.  A subscription that the MQTT broker refuses looks healthy; there
+               is no callback for the broker's answer.
+    [ ] 105.2.  A refused connection or an invalid URL gives a failure message
+               with an empty "output" (default_emit_message in pn-http.c).
+               The Meshtastic node sets only "error", never "output".
+    [ ] 105.3.  Check HTTP bodies and pipe lines for invalid UTF-8, as MQTT
+               does.
+    [ ] 105.4.  Unit tests of pn-http and Weather with canned replies: refused
+               connection, 404, 429, empty, not JSON, invalid UTF-8.
+    [ ] 105.5.  Unit tests of the MQTT callbacks: stale connection, full queue,
+               dispose with messages pending, sink re-queue.
+    [ ] 105.6.  Decide on a separate test set with servers on the loopback
+               interface (MQTT, HTTP, WebSocket) for refused subscriptions,
+               reconnect, back-off and dispose in the middle of a handshake.
+               The unit tests stay without network.
+    [ ] 105.7.  Unit tests of Text to Speech (quoting of voice and sink, queue
+               limit, failed start), Chat text editing, Notify templates and
+               geocoder replies.
+
+[ ] 106. Test set-up: faulty tests, a lenient harness, and nothing that runs the
+         tests by itself. From the unit test review of 2026-12-24.
+    [ ] 106.1.  Three unit tests do not link without optimisation (-O0): knob,
+               plot and var-store use the math library and -lm is missing.
+               Add it to the shared LDADD.
+    [ ] 106.2.  test_dbus_editor_interface.py always fails: it expects the D-Bus
+               API version 1.2, and the code has 1.3.
+    [ ] 106.3.  test-pn-history.c fails about once in 200 runs: it looks for
+               "ccc" in the whole JSON, which a random UUID may contain. Use
+               a marker that is not hexadecimal.
+    [ ] 106.4.  run-unit-tests.sh cannot build a fresh checkout, though it says
+               so: it builds lib without panel-widgets.
+    [ ] 106.5.  Harness: fail a test case without checks, a program without test
+               cases, and any g_critical (G_DEBUG=fatal-criticals; all 168
+               unit tests already pass with it).
+    [ ] 106.6.  Configure options for sanitizers and for coverage, and a CI job
+               that runs the unit tests, and the GUI tests under Xvfb.
+               Mention the tests in CONTRIBUTING.md.
+    [ ] 106.7.  Add the two forgotten tests to tests/Makefile.am:
+               test_node_dialog_shell_companion.py and
+               test_node_dialog_sound_effects_companion.py. Decide whether
+               the two engine tests, now run by hand, can join them.
+    [ ] 106.8.  Isolate the functional tests: most use the user's own settings
+               and credentials, and may load plugins of an old installation.
+               Give each temporary XDG directories and the plugins of the
+               source tree.
+    [ ] 106.9.  Run the unit tests in a locale with a decimal comma as well; 8
+               programs fail there, mostly over display text. See 107.1.
+    [ ] 106.10. A test that loads every worksheet in examples/ without problems
+               (all 84 load today).
+    [ ] 106.11. Reword the rule "no filesystem" for unit tests: at least nine
+               use temporary files, which is fine.
+
+[ ] 107. Editor: two faults, and no tests of saving, undo, wires and sheet tabs.
+         From the unit test review of 2026-12-24.
+    [ ] 107.1.  ${data/ratio} gives "1,5" in a locale with a decimal comma, and
+               only 6 digits in any (%g in pn-subst.c). This goes out over
+               MQTT too, and pipnode-run may differ from the editor.
+    [ ] 107.2.  The expression parser leaks a little memory for every expression
+               it parses (the array of statements).
+    [ ] 107.3.  Tests of saving and of the save, discard or cancel question when
+               closing; the question needs a replaceable callback. Also a
+               failed save, which must keep the document modified.
+    [ ] 107.4.  Tests of wire dragging: forward, backward, and refusal of
+               duplicates, self-loops and wires between sheets. Extend
+               test-pn-worksheet-select.c.
+    [ ] 107.5.  Tests of undo from the menu, and that a drag, a resize or a
+               dialog edit is one step.
+    [ ] 107.6.  Tests of the Devices D-Bus interface (none of its 9 methods is
+               tested), with a made-up provider from a test plugin.
+    [ ] 107.7.  Tests of the sheet tabs: rename, move, delete, and refusing to
+               delete the last sheet.
+    [ ] 107.8.  After 107.4: move the hit tests and the search for a free spot
+               out of pn-worksheet.c, so that unit tests can reach them.
