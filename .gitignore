@@ -54,6 +54,7 @@ Makefile.in
 *.log
 *.trs
 tests/__pycache__/
+/tests/test-pn-palette-add
 /tests/test-pn-worksheet-select
 
 # The built program

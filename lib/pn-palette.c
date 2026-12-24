@@ -105,6 +105,7 @@ struct _PnPalette
 enum
 {
     SIGNAL_HELP_REQUESTED,
+    SIGNAL_NODE_ACTIVATED,
     N_SIGNALS,
 };
 
@@ -232,6 +233,32 @@ on_tree_drag_end (
     (void) context;
 
     self->drag_type = G_TYPE_INVALID;
+}
+
+/** A row was double-clicked, or Enter was pressed on it.  Group rows
+ *  carry no type name and are left alone. */
+static void
+on_tree_row_activated (
+        GtkTreeView       *tree,
+        GtkTreePath       *path,
+        GtkTreeViewColumn *column,
+        gpointer           user_data)
+{
+    PnPalette    *self      = PN_PALETTE (user_data);
+    GtkTreeModel *model     = gtk_tree_view_get_model (tree);
+    gchar        *type_name = NULL;
+    GtkTreeIter   iter;
+
+    (void) column;
+
+    if (!gtk_tree_model_get_iter (model, &iter, path))
+        return;
+
+    gtk_tree_model_get (model, &iter, COL_TYPE_NAME, &type_name, -1);
+    if (type_name != NULL && *type_name != '\0')
+        g_signal_emit (self, palette_signals[SIGNAL_NODE_ACTIVATED], 0,
+                       type_name);
+    g_free (type_name);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1137,6 +1164,9 @@ build_tree_view (PnPalette *self)
     g_signal_connect (tree, "drag-end",
                       G_CALLBACK (on_tree_drag_end),      self);
 
+    g_signal_connect (tree, "row-activated",
+                      G_CALLBACK (on_tree_row_activated), self);
+
     /* Explains a row that only a full-text search could have found. */
     gtk_widget_set_has_tooltip (tree, TRUE);
     g_signal_connect (tree, "query-tooltip",
@@ -1403,6 +1433,24 @@ pn_palette_class_init (PnPaletteClass *klass)
      */
     palette_signals[SIGNAL_HELP_REQUESTED] = g_signal_new (
             "help-requested",
+            PN_TYPE_PALETTE,
+            G_SIGNAL_RUN_LAST,
+            0,
+            NULL, NULL, NULL,
+            G_TYPE_NONE, 1,
+            G_TYPE_STRING);
+
+    /**
+     * PnPalette::node-activated:
+     * @self: the palette
+     * @type_name: #GType name of the node type
+     *
+     * Emitted when the user double-clicks a node in the palette or
+     * presses Enter on it.  The host window is expected to add a node
+     * of that type to the worksheet beside the palette.
+     */
+    palette_signals[SIGNAL_NODE_ACTIVATED] = g_signal_new (
+            "node-activated",
             PN_TYPE_PALETTE,
             G_SIGNAL_RUN_LAST,
             0,

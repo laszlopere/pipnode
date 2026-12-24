@@ -32,30 +32,38 @@ PYTHON_TESTS = \
 	test_credentials_profile.py \
 	test_credentials_migration.py \
 	test_no_plugins_flag.py \
+	test_palette_activate.py \
 	test_topic_demux_route.py
 
 TESTS = $(PYTHON_TESTS) $(check_PROGRAMS)
 
-# Drives the worksheet widget in process with made-up mouse events.  It
-# shows no window, but GTK wants a display, so it is not one of the unit
-# tests; without a display it reports itself as skipped.
-check_PROGRAMS = test-pn-worksheet-select
+# These drive the worksheet and the palette in process.  They show no
+# window, but GTK wants a display, so they are not among the unit tests;
+# without a display they report themselves as skipped.
+check_PROGRAMS = \
+	test-pn-palette-add \
+	test-pn-worksheet-select
+
+AM_CPPFLAGS = \
+	-I$(top_srcdir)/lib \
+	$(GTK_CFLAGS) \
+	$(JSON_GLIB_CFLAGS)
+
+LDADD = \
+	$(top_builddir)/lib/libpipnode-gui.la \
+	$(top_builddir)/lib/libpipnode-core.la \
+	$(GTK_LIBS) \
+	$(JSON_GLIB_LIBS)
+
+test_pn_palette_add_SOURCES = \
+	test-pn-palette-add.c \
+	unit/pntest.c \
+	unit/pntest.h
 
 test_pn_worksheet_select_SOURCES = \
 	test-pn-worksheet-select.c \
 	unit/pntest.c \
 	unit/pntest.h
-
-test_pn_worksheet_select_CPPFLAGS = \
-	-I$(top_srcdir)/lib \
-	$(GTK_CFLAGS) \
-	$(JSON_GLIB_CFLAGS)
-
-test_pn_worksheet_select_LDADD = \
-	$(top_builddir)/lib/libpipnode-gui.la \
-	$(top_builddir)/lib/libpipnode-core.la \
-	$(GTK_LIBS) \
-	$(JSON_GLIB_LIBS)
 
 # pndbus.py is the shared reference client the D-Bus tests import, not a
 # test itself, so it ships in the tarball but is not in TESTS.

@@ -125,6 +125,11 @@ struct _PnWorksheet
     double   zoom_anchor_vadj;
     guint    zoom_anchor_idle_id;
 
+    /** The node reveal_node_idle() is to scroll to after the next layout,
+     *  borrowed; cleared when the node is removed first. */
+    PnNode  *reveal_node;
+    guint    reveal_idle_id;
+
     /** Set of currently selected nodes.  Hashed by pointer; each key
      *  is a strong reference owned by the table.  Selected nodes are
      *  drawn with a thin red highlight and move together when one of
@@ -3963,6 +3968,9 @@ on_node_removed_from_store (
     if (g_hash_table_remove (self->selection, node))
         g_signal_emit (self, signals[SIG_SELECTION_CHANGED], 0);
 
+    if (self->reveal_node == node)
+        self->reveal_node = NULL;
+
     if (self->drag_pivot == node)
         g_clear_object (&self->drag_pivot);
 
@@ -5183,6 +5191,223 @@ pn_worksheet_set_scroll (PnWorksheet *self,
     vadj = gtk_scrolled_window_get_vadjustment (sw);
     if (hadj != NULL) gtk_adjustment_set_value (hadj, h);
     if (vadj != NULL) gtk_adjustment_set_value (vadj, v);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Adding a node at a free spot                                       */
+/* ------------------------------------------------------------------ */
+
+/** The part of the sheet that is on screen, in worksheet coordinates. */
+static void
+visible_rect (PnWorksheet *self,
+              double *x, double *y, double *w, double *h)
+{
+    GtkScrolledWindow *sw = find_scrolled_window (self);
+
+    if (sw != NULL)
+    {
+        GtkAdjustment *hadj = gtk_scrolled_window_get_hadjustment (sw);
+        GtkAdjustment *vadj = gtk_scrolled_window_get_vadjustment (sw);
+
+        *x = gtk_adjustment_get_value     (hadj);
+        *y = gtk_adjustment_get_value     (vadj);
+        *w = gtk_adjustment_get_page_size (hadj);
+        *h = gtk_adjustment_get_page_size (vadj);
+    }
+    else
+    {
+        *x = *y = 0.0;
+        *w = gtk_widget_get_allocated_width  (GTK_WIDGET (self));
+        *h = gtk_widget_get_allocated_height (GTK_WIDGET (self));
+    }
+
+    *x /= self->zoom;
+    *y /= self->zoom;
+    *w /= self->zoom;
+    *h /= self->zoom;
+}
+
+/** How far @node is painted to the left of its position: the fire button
+ *  of an Inject, else nothing. */
+static double
+node_left_extent (PnNode *node)
+{
+    return PN_IS_INJECT (node)
+           ? inject_button_width (PN_INJECT (node)) + PN_INJECT_BUTTON_GAP
+           : 0.0;
+}
+
+/** Whether @node, put at (@x, @y), would stay clear of every node on the
+ *  sheet by about a grid step, plots and fire buttons included. */
+static gboolean
+spot_is_free (PnWorksheet *self, PnNode *node, double x, double y)
+{
+    /* rects_overlap() takes touching for overlap, hence the 1. */
+    const double gap   = PN_GRID_STEP - 1.0;
+    const guint  count = pn_node_store_get_length (self->nodes);
+    double       w, h;
+    guint        i;
+
+    pn_node_get_size (node, &w, &h);
+
+    for (i = 0; i < count; i++)
+    {
+        PnNode        *other = pn_node_store_get_node (self->nodes, i);
+        const PnPoint *p     = pn_node_get_position (other);
+        double         ow, oh;
+
+        if (!node_on_sheet (self, other))
+            continue;
+
+        pn_node_get_size (other, &ow, &oh);
+        if (rects_overlap (x - node_left_extent (node) - gap, y - gap,
+                           x + w + gap, y + h + gap,
+                           p->x - node_left_extent (other), p->y,
+                           p->x + ow, p->y + oh))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+/** Find a free spot for @node, as near the middle of the visible part of
+ *  the sheet as there is one.  Spots where the whole node is in view come
+ *  first; when those are all taken, any other spot on the sheet will do. */
+static void
+find_free_spot (PnWorksheet *self, PnNode *node, PnPoint *out)
+{
+    const double left = node_left_extent (node);
+    double       vx, vy, vw, vh, w, h, x0, y0;
+    int          in_view;
+
+    visible_rect (self, &vx, &vy, &vw, &vh);
+    pn_node_get_size (node, &w, &h);
+    x0 = MAX (snap_to_grid (vx + (vw - w) / 2.0), PN_GRID_STEP);
+    y0 = MAX (snap_to_grid (vy + (vh - h) / 2.0), PN_GRID_STEP);
+
+    for (in_view = 1; in_view >= 0; in_view--)
+    {
+        /* Square rings around the middle, one grid step apart.  The
+         * second pass has no limit: past the last node all is free. */
+        const int n_rings = in_view
+                ? (int) (MAX (vw, vh) / PN_GRID_STEP) + 1 : G_MAXINT;
+        int       r;
+
+        for (r = 0; r < n_rings; r++)
+        {
+            gint64 best = G_MAXINT64;
+            int    i, j;
+
+            /* From the bottom up, so that of two spots equally near the
+             * one below is taken and new nodes line up downwards. */
+            for (j = r; j >= -r; j--)
+            {
+                /* Whole rows at the top and bottom, else the two ends. */
+                const int step = (ABS (j) == r || r == 0) ? 1 : 2 * r;
+
+                for (i = -r; i <= r; i += step)
+                {
+                    const double x  = x0 + i * PN_GRID_STEP;
+                    const double y  = y0 + j * PN_GRID_STEP;
+                    const gint64 d2 = (gint64) i * i + (gint64) j * j;
+
+                    if (d2 >= best || x - left < 0.0 || y < 0.0)
+                        continue;
+                    if (in_view && (x - left < vx || x + w > vx + vw ||
+                                    y < vy || y + h > vy + vh))
+                        continue;
+                    if (!spot_is_free (self, node, x, y))
+                        continue;
+
+                    best   = d2;
+                    out->x = x;
+                    out->y = y;
+                }
+            }
+            if (best != G_MAXINT64)
+                return;
+        }
+    }
+}
+
+/** Idle callback that scrolls just enough to show #reveal_node.  Set by
+ *  pn_worksheet_size_allocate(): the canvas grows for a node beyond its
+ *  edge only in the next layout, which GTK runs from the frame clock, and
+ *  until then it cannot be scrolled that far. */
+static gboolean
+reveal_node_idle (gpointer data)
+{
+    PnWorksheet       *self = PN_WORKSHEET (data);
+    PnNode            *node = self->reveal_node;
+    GtkScrolledWindow *sw   = find_scrolled_window (self);
+
+    self->reveal_idle_id = 0;
+    self->reveal_node    = NULL;
+
+    if (node != NULL && sw != NULL)
+    {
+        const PnPoint *p = pn_node_get_position (node);
+        double         w, h;
+
+        pn_node_get_size (node, &w, &h);
+        gtk_adjustment_clamp_page (
+                gtk_scrolled_window_get_hadjustment (sw),
+                (p->x - node_left_extent (node)) * self->zoom,
+                (p->x + w) * self->zoom);
+        gtk_adjustment_clamp_page (
+                gtk_scrolled_window_get_vadjustment (sw),
+                p->y * self->zoom, (p->y + h) * self->zoom);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void
+pn_worksheet_size_allocate (GtkWidget *widget, GtkAllocation *allocation)
+{
+    PnWorksheet *self = PN_WORKSHEET (widget);
+
+    GTK_WIDGET_CLASS (pn_worksheet_parent_class)
+            ->size_allocate (widget, allocation);
+
+    /* Not here and now: the scrolled window is still in its layout. */
+    if (self->reveal_node != NULL && self->reveal_idle_id == 0)
+        self->reveal_idle_id = g_idle_add (reveal_node_idle, self);
+}
+
+PnNode *
+pn_worksheet_add_node_at_free_spot (PnWorksheet *self,
+                                    const gchar *type_name)
+{
+    PnNodeFactory *factory = pn_node_factory_get_default ();
+    GType          type;
+    PnNode        *node;
+    PnPoint        pos;
+
+    g_return_val_if_fail (PN_IS_WORKSHEET (self), NULL);
+    g_return_val_if_fail (type_name != NULL, NULL);
+
+    type = pn_node_factory_lookup (factory, type_name);
+    if (type == G_TYPE_INVALID || !g_type_is_a (type, PN_TYPE_NODE))
+        return NULL;
+
+    node = pn_node_factory_create_for_type (factory, type);
+    if (node == NULL)
+        return NULL;
+
+    find_free_spot (self, node, &pos);
+    pn_node_set_position (node, &pos);
+    if (self->sheet_name != NULL)
+        pn_node_set_worksheet (node, self->sheet_name);
+
+    pn_flow_add_node (self->flow, node);
+    g_object_unref (node);      /* the store holds it now */
+
+    /* Nothing under the pointer tells where the node went, so mark it. */
+    selection_clear (self);
+    selection_add   (self, node);
+
+    self->reveal_node = node;
+    gtk_widget_queue_resize (GTK_WIDGET (self));
+    return node;
 }
 
 /** Begin a group drag with all currently-selected nodes.  @pivot is
@@ -7414,6 +7639,12 @@ pn_worksheet_finalize (GObject *object)
         g_source_remove (self->zoom_anchor_idle_id);
         self->zoom_anchor_idle_id = 0;
     }
+    if (self->reveal_idle_id != 0)
+    {
+        g_source_remove (self->reveal_idle_id);
+        self->reveal_idle_id = 0;
+    }
+    self->reveal_node = NULL;
     self->zoomed_node = NULL;
     /* nodes/wires are borrowed pointers into self->flow — don't unref. */
     self->nodes = NULL;
@@ -7503,6 +7734,7 @@ pn_worksheet_class_init (PnWorksheetClass *klass)
     object_class->dispose          = pn_worksheet_dispose;
     object_class->finalize         = pn_worksheet_finalize;
     widget_class->draw             = pn_worksheet_draw;
+    widget_class->size_allocate    = pn_worksheet_size_allocate;
     widget_class->get_preferred_width  = pn_worksheet_get_preferred_width;
     widget_class->get_preferred_height = pn_worksheet_get_preferred_height;
 

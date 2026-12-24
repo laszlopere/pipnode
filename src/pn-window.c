@@ -2348,6 +2348,19 @@ on_palette_help_requested (
     open_help_contents (PN_WINDOW (user_data), anchor);
 }
 
+/** A node was double-clicked in the palette, or Enter was pressed on it.
+ *  @user_data is the worksheet on the same tab as the palette. */
+static void
+on_palette_node_activated (
+        GtkWidget   *palette,
+        const gchar *type_name,
+        gpointer     user_data)
+{
+    (void) palette;
+
+    pn_worksheet_add_node_at_free_spot (PN_WORKSHEET (user_data), type_name);
+}
+
 /* ------------------------------------------------------------------ */
 /*  Locate the bundled help pages                                      */
 /*                                                                     */
@@ -3679,6 +3692,10 @@ pn_window_append_sheet_tab (
 
     worksheet = pn_worksheet_new_for_flow (self->flow, sheet_name);
     gtk_container_add (GTK_CONTAINER (scrolled), worksheet);
+
+    g_signal_connect_object (palette, "node-activated",
+                             G_CALLBACK (on_palette_node_activated),
+                             worksheet, 0);
 
     /* Stash a borrowed pointer to the worksheet on the page widget so
      * pn_window_find_sheet_page / active_worksheet can look it up

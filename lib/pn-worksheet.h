@@ -194,6 +194,23 @@ void       pn_worksheet_delete_node        (PnWorksheet *self,
 void       pn_worksheet_paste_from_clipboard (PnWorksheet *self);
 
 /**
+ * pn_worksheet_add_node_at_free_spot:
+ * @self:      a #PnWorksheet
+ * @type_name: the #GType name of a node type known to the node factory
+ *
+ * Creates a node of the type @type_name and puts it on this sheet where
+ * it covers no other node: as near the middle of the visible part as
+ * possible, and outside of it, scrolling there, only when that part is
+ * full.  The new node becomes the selection.  Called when a node is
+ * picked in the palette by a double click or with the keyboard.
+ *
+ * Returns: (transfer none) (nullable): the new node, or %NULL when
+ *   @type_name is not a known node type
+ */
+PnNode    *pn_worksheet_add_node_at_free_spot (PnWorksheet *self,
+                                               const gchar *type_name);
+
+/**
  * pn_worksheet_focus_node_by_uuid:
  * @self: a #PnWorksheet
  * @uuid: per-node UUID to focus, as it appears in #PnMessage's
