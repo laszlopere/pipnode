@@ -19,6 +19,9 @@
 
 #include "pntest.h"
 
+#include <locale.h>
+#include <stdlib.h>
+
 #define PN_TEST_MAX 256
 
 typedef struct
@@ -39,6 +42,28 @@ static guint total_failed;
 /* Per-test-case tallies, reset before each case runs. */
 static guint cur_checks;
 static guint cur_failed;
+
+/* A C program starts in the "C" locale, where the decimal separator is a
+ * point, but gtk_init() gives the editor the locale of the user.  When the
+ * variable PIPNODE_TEST_LC_NUMERIC names a locale, the tests run with the
+ * numbers of that one, so that a printf() or strtod() where the decimal
+ * separator matters shows up.  A locale that does not exist here is an error:
+ * the tests would pass without testing anything new. */
+static void
+set_numeric_locale (void)
+{
+    const gchar *name = g_getenv ("PIPNODE_TEST_LC_NUMERIC");
+
+    if (name == NULL || *name == '\0')
+        return;
+
+    if (setlocale (LC_NUMERIC, name) == NULL)
+    {
+        g_printerr ("%s: no locale \"%s\" on this machine\n",
+                    suite_name, name);
+        exit (1);
+    }
+}
 
 void
 pn_test_init (int *argc, char ***argv, const gchar *suite)
@@ -71,6 +96,8 @@ pn_test_init (int *argc, char ***argv, const gchar *suite)
 
     if (suite != NULL)
         suite_name = suite;
+
+    set_numeric_locale ();
 }
 
 void
@@ -80,6 +107,28 @@ pn_test_add (const gchar *name, PnTestFunc func)
     entries[n_entries].name = name;
     entries[n_entries].func = func;
     n_entries++;
+}
+
+const gchar *
+pn_test_localized (const gchar *text)
+{
+    const gchar *point = localeconv ()->decimal_point;
+    GString     *out   = g_string_new (NULL);
+    const gchar *result;
+    const gchar *p;
+
+    for (p = text; *p != '\0'; p++)
+    {
+        if (*p == '.' && p > text &&
+            g_ascii_isdigit (p[-1]) && g_ascii_isdigit (p[1]))
+            g_string_append (out, point);
+        else
+            g_string_append_c (out, *p);
+    }
+
+    result = g_intern_string (out->str);
+    g_string_free (out, TRUE);
+    return result;
 }
 
 void

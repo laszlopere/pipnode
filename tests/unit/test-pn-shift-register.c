@@ -356,7 +356,8 @@ test_output_value_readout (void)
     send (node, 1.5);
     send (node, 2.0);
     PN_CHECK_CMPSTR (pn_node_get_output_value_display (node, 0), ==, "2");
-    PN_CHECK_CMPSTR (pn_node_get_output_value_display (node, 1), ==, "1.5");
+    PN_CHECK_CMPSTR (pn_node_get_output_value_display (node, 1), ==,
+                     pn_test_localized ("1.5"));
     PN_CHECK (pn_node_get_output_value_display (node, 2) == NULL);
 
     g_object_unref (node);

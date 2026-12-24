@@ -248,7 +248,8 @@ test_rules_json_and_names (void)
 
     PN_CHECK_CMPSTR (pn_node_get_output_name (node, 0), ==, "== 3");
     PN_CHECK_CMPSTR (pn_node_get_output_name (node, 1), ==, "out2");
-    PN_CHECK_CMPSTR (pn_node_get_output_name (node, 2), ==, "10..20.5");
+    PN_CHECK_CMPSTR (pn_node_get_output_name (node, 2), ==,
+                     pn_test_localized ("10..20.5"));
     PN_CHECK_CMPSTR (pn_node_get_output_name (node, 3), ==, "else");
 
     PN_CHECK_CMPINT (pn_value_router_get_rule (vr (node), 2, &a, &b), ==,

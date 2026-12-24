@@ -46,6 +46,12 @@ network:
 ./run-unit-tests.sh        # builds what is needed first; -v lists every check
 ```
 
+The script runs them a second time with a decimal comma, if one of the locales
+on your machine has it (German or French, for example). To run one test that
+way, name the locale: `PIPNODE_TEST_LC_NUMERIC=de_DE.UTF-8 ./test-pn-knob`. Text
+that is saved or sent has a decimal point in every locale; text shown to the
+user follows the locale, and a test compares it with `pn_test_localized ()`.
+
 The GUI tests in `tests/` start the editor and talk to it over D-Bus. They need
 a display; to keep their windows off your own, run them under Xvfb, after a
 full `make`:

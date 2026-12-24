@@ -7,6 +7,9 @@
 # server.  The separate Python functional tests under tests/ — which
 # drive the GTK editor over D-Bus and need a display — are NOT run here.
 #
+# They run twice: in the "C" locale, and with the numbers of a locale that
+# has a decimal comma, if this machine has one.
+#
 # Usage:
 #   ./run-unit-tests.sh [-v|--verbose]
 #
@@ -21,7 +24,7 @@ verbose=0
 case "${1:-}" in
     -v|--verbose) verbose=1 ;;
     -h|--help)
-        sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
     "") ;;
@@ -87,8 +90,56 @@ if [ "$((pass + fail))" -eq 0 ]; then
     exit 1
 fi
 
+# --- Run them again with a decimal comma ------------------------------
+# The first run listed the test cases already, so this one prints the
+# output of the programs that fail only (with --verbose, of all).  They
+# run side by side, each with its output in a file.
+comma_locale=""
+for name in $(locale -a 2>/dev/null); do
+    if [ "$(LC_ALL="$name" locale decimal_point 2>/dev/null)" = "," ]; then
+        comma_locale="$name"
+        break
+    fi
+done
+
+comma_pass=0
+comma_failed=()
+if [ -n "$comma_locale" ]; then
+    echo ">> running unit tests with a decimal comma ($comma_locale)"
+    log_dir="$(mktemp -d)"
+    trap 'rm -rf "$build_log" "$log_dir"' EXIT
+    # shellcheck disable=SC2016  # $1 and $2 are those of the inner shell
+    ( cd tests/unit && printf '%s\n' test-*.c | sed 's/\.c$//' |
+        PIPNODE_TEST_LC_NUMERIC="$comma_locale" \
+        xargs -P "$(nproc)" -I{} sh -c \
+            './"$1" --verbose >"$2/$1.log" 2>&1 && : >"$2/$1.ok" || :' \
+            sh {} "$log_dir" )
+    for src in tests/unit/test-*.c; do
+        base="$(basename "$src" .c)"
+        if [ -e "$log_dir/$base.ok" ]; then
+            comma_pass=$((comma_pass + 1))
+            [ "$verbose" -eq 0 ] || cat "$log_dir/$base.log"
+        else
+            comma_failed+=("$base")
+            cat "$log_dir/$base.log"
+        fi
+    done
+    echo "------------------------------------------------------------"
+fi
+
+status=0
 echo "unit tests: $pass passed, $fail failed"
 if [ "$fail" -gt 0 ]; then
     printf 'failed: %s\n' "${failed[*]}"
-    exit 1
+    status=1
 fi
+if [ -z "$comma_locale" ]; then
+    echo "with a decimal comma: not run, no such locale here (see locale -a)"
+else
+    echo "with a decimal comma: $comma_pass passed, ${#comma_failed[@]} failed"
+    if [ "${#comma_failed[@]}" -gt 0 ]; then
+        printf 'failed: %s\n' "${comma_failed[*]}"
+        status=1
+    fi
+fi
+exit "$status"

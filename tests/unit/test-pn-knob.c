@@ -339,7 +339,7 @@ check_text (PnKnob *node, const gchar *expected)
 {
     gchar *text = pn_knob_dup_value_text (node);
 
-    PN_CHECK_CMPSTR (text, ==, expected);
+    PN_CHECK_CMPSTR (text, ==, pn_test_localized (expected));
     g_free (text);
 }
 

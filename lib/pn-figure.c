@@ -5813,7 +5813,8 @@ append_cells (
 
     for (i = 0; i < size; i++)
         sum += cells[i];
-    g_string_append_printf (out, " mean %.2f", (gdouble) sum / size);
+    g_string_append (out, " mean");
+    append_device (out, (gdouble) sum / size);
 }
 
 gchar *
@@ -5964,7 +5965,11 @@ pn_figure_display_to_string (
                                     halign_word (op->halign),
                                     valign_word (op->valign));
             if (op->angle != 0.0)
-                g_string_append_printf (out, "angle %.2f ", op->angle);
+            {
+                g_string_append (out, "angle");
+                append_device (out, op->angle);
+                g_string_append_c (out, ' ');
+            }
             append_quoted (out, op->text != NULL ? op->text : "");
             break;
 

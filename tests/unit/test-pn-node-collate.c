@@ -260,12 +260,14 @@ test_readout_without_collation (void)
 
     m2 = send_double (node, 1, 3.5);
     PN_CHECK_CMPSTR (pn_node_get_input_value_display (node, 0), ==, "42");   /* held */
-    PN_CHECK_CMPSTR (pn_node_get_input_value_display (node, 1), ==, "3.5");
+    PN_CHECK_CMPSTR (pn_node_get_input_value_display (node, 1), ==,
+                     pn_test_localized ("3.5"));
 
     /* A new value on input 0 refreshes its readout. */
     g_object_unref (m1);
     m1 = send_double (node, 0, -7.25);
-    PN_CHECK_CMPSTR (pn_node_get_input_value_display (node, 0), ==, "-7.25");
+    PN_CHECK_CMPSTR (pn_node_get_input_value_display (node, 0), ==,
+                     pn_test_localized ("-7.25"));
 
     g_object_unref (m1);
     g_object_unref (m2);

@@ -31,6 +31,10 @@
 /*  A case without a single check fails, and so does a program without */
 /*  cases.  A g_critical() ends the program at once, as a crash.       */
 /*                                                                     */
+/*  The environment variable PIPNODE_TEST_LC_NUMERIC names a locale    */
+/*  whose number format the tests run with, for one with a decimal     */
+/*  comma.  Without it they run in the "C" locale.                     */
+/*                                                                     */
 /*  These tests construct nodes and feed them messages in process:     */
 /*  they never touch the filesystem, the network, or open a GUI        */
 /*  (gtk_init() is never called), so they are safe to run on a         */
@@ -64,6 +68,12 @@ void pn_test_add (const gchar *name, PnTestFunc func);
  * when at least one test failed — usable directly as main()'s result
  * so the automake test driver sees the right exit status. */
 int pn_test_run (void);
+
+/* @text with the decimal points between two digits replaced by the decimal
+ * separator of the current locale.  For the expected value of a text shown to
+ * the user, which follows the locale; a text that is saved or sent must have
+ * a point in every locale, so compare that one as it is.  Never freed. */
+const gchar *pn_test_localized (const gchar *text);
 
 /* Records one check.  Prefer the PN_CHECK* macros below. */
 void pn_test_check_ (gboolean ok, const gchar *expr,

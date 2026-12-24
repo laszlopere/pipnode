@@ -1852,7 +1852,11 @@ check_property_load (const gchar *type, const gchar *property,
         if (G_VALUE_HOLDS_STRING (&is))
             text = g_value_dup_string (&is);
         else
-            text = g_strdup_value_contents (&is);
+        {
+            /* GLib prints a number in the format of the locale. */
+            text     = g_strdup_value_contents (&is);
+            expected = pn_test_localized (expected);
+        }
         PN_CHECK_CMPINT (n_problems (flow), ==, 0u);
         PN_CHECK_CMPSTR (text, ==, expected);
         g_free (text);

@@ -184,7 +184,12 @@ render_node_text (JsonNode *node, GString *out)
         }
         if (vtype == G_TYPE_DOUBLE)
         {
-            g_string_append_printf (out, "%g", json_node_get_double (node));
+            gchar buf[G_ASCII_DTOSTR_BUF_SIZE];
+
+            /* The text may go to another program, over MQTT for one: a
+             * decimal point, whatever the locale of the user. */
+            g_string_append (out, g_ascii_formatd (buf, sizeof buf, "%g",
+                                      json_node_get_double (node)));
             return;
         }
         if (vtype == G_TYPE_BOOLEAN)

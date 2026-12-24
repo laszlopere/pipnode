@@ -141,7 +141,7 @@ test_format_delay (void)
     PN_CHECK_CMPSTR (s, ==, "999 ms");
     g_free (s);
     s = pn_tapped_delay_format_delay (1500);
-    PN_CHECK_CMPSTR (s, ==, "1.5 s");
+    PN_CHECK_CMPSTR (s, ==, pn_test_localized ("1.5 s"));
     g_free (s);
     s = pn_tapped_delay_format_delay (60000);
     PN_CHECK_CMPSTR (s, ==, "60 s");

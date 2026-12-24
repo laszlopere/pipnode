@@ -40,6 +40,12 @@ jobs:
           make -j"$(nproc)"
       - name: Unit tests
         run: make -C tests/unit -j"$(nproc)" check
+      - name: Unit tests with a decimal comma
+        run: |
+          sudo apt-get install -y locales
+          sudo locale-gen de_DE.UTF-8
+          PIPNODE_TEST_LC_NUMERIC=de_DE.UTF-8 \
+            make -C tests/unit -j"$(nproc)" check
       # One at a time: the tests share the display and its keyboard focus.
       # SUBDIRS= leaves out the unit tests, which have run already.
       - name: GUI tests

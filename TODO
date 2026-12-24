@@ -1511,7 +1511,7 @@
                and credentials, and may load plugins of an old installation.
                Give each temporary XDG directories and the plugins of the
                source tree.
-    [ ] 106.9.  Run the unit tests in a locale with a decimal comma as well; 8
+    [x] 106.9.  Run the unit tests in a locale with a decimal comma as well; 8
                programs fail there, mostly over display text. See 107.1.
     [ ] 106.10. A test that loads every worksheet in examples/ without problems
                (all 84 load today).
