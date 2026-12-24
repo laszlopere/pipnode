@@ -97,7 +97,8 @@ gboolean     pn_flow_load_from_file (PnFlow      *self,
  *
  * What the last successful load or paste could not take over from the
  * document as it stood -- nodes of an unknown type, dropped wires, values
- * that do not fit their property -- as lines to show to the user.  The
+ * that do not fit their property -- as lines to show to the user, along
+ * with a warning about a foreign format or a newer version.  The
  * "load-problems" signal carries the same list.  Undo and redo leave it
  * alone.
  *

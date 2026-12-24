@@ -1497,6 +1497,65 @@ test_property_boolean (void)
     check_property_load ("PnInject", "success", "\"maybe\"",  NULL);
 }
 
+/* ------------------------------------------------------------------ */
+/*  Format and version of the document                                 */
+/* ------------------------------------------------------------------ */
+
+/* Load, then paste, a node under the root members @head.  Both must work
+ * and report a line with @problem, or nothing when that is %NULL. */
+static void
+check_document_head (const gchar *head, const gchar *problem)
+{
+    PnFlow *flow = pn_flow_new ();
+    PnFlow *dest = pn_flow_new ();
+    gchar  *json = g_strdup_printf (
+            "{%s \"nodes\": [{\"type\": \"PnInject\"}]}", head);
+    GList  *pasted;
+
+    PN_CHECK (pn_flow_load_from_data (flow, json, NULL));
+    PN_CHECK_CMPINT (pn_node_store_get_length (pn_flow_get_nodes (flow)),
+                     ==, 1u);
+    pasted = pn_flow_paste_from_string (dest, json, 0.0, 0.0, NULL);
+    PN_CHECK_CMPINT (g_list_length (pasted), ==, 1u);
+
+    PN_CHECK_CMPINT (n_problems (flow), ==, problem != NULL ? 1u : 0u);
+    PN_CHECK_CMPINT (n_problems (dest), ==, problem != NULL ? 1u : 0u);
+    if (problem != NULL)
+    {
+        PN_CHECK (has_problem (flow, problem));
+        PN_CHECK (has_problem (dest, problem));
+    }
+
+    g_list_free (pasted);
+    g_free (json);
+    g_object_unref (dest);
+    g_object_unref (flow);
+}
+
+static void
+test_document_format (void)
+{
+    check_document_head ("", NULL);
+    check_document_head ("\"format\": \"pipnode\",", NULL);
+    check_document_head ("\"format\": \"pipnode-clipboard\",", NULL);
+    check_document_head ("\"format\": \"other\", \"version\": 9,",
+                         "its format is \"other\", not \"pipnode\"");
+    check_document_head ("\"format\": 5,",    "its format is 5,");
+    check_document_head ("\"format\": null,", "its format is null,");
+}
+
+static void
+test_document_version (void)
+{
+    check_document_head ("\"version\": 1,",       NULL);
+    check_document_head ("\"version\": \"1\",",   NULL);
+    check_document_head ("\"version\": 2,",       "has format version 2, from "
+                                                "a newer pipnode");
+    check_document_head ("\"version\": 1.5,",     "version is 1.5, not a whole");
+    check_document_head ("\"version\": \"new\",", "version is \"new\", not a");
+    check_document_head ("\"version\": [2],",     "version is [2], not a whole");
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1542,5 +1601,7 @@ main (int argc, char **argv)
     pn_test_add ("property_integer",      test_property_integer);
     pn_test_add ("property_double",       test_property_double);
     pn_test_add ("property_boolean",      test_property_boolean);
+    pn_test_add ("document_format",       test_document_format);
+    pn_test_add ("document_version",      test_document_version);
     return pn_test_run ();
 }

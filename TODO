@@ -1273,7 +1273,7 @@
     [x] 95.4.  Check scalar types when loading a property: a number for a
                string property becomes NULL, "7" for an integer becomes 0.
                Convert where safe, else warn and keep the default.
-    [ ] 95.5.  Check "format" and "version" on load; neither is looked at now.
+    [x] 95.5.  Check "format" and "version" on load; neither is looked at now.
                Warn on a version newer than ours.
     [ ] 95.6.  Agree on the type names of the nodes only one side has: when
                one is added here (98.1, 100.1, 94), use one name in both, or a

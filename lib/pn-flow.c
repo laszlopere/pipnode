@@ -208,6 +208,17 @@ problem_node_label (PnNode *node)
         : g_strdup (type);
 }
 
+/** @json as a problem line quotes it, cut when long.  Free with g_free(). */
+static gchar *
+problem_value_text (JsonNode *json)
+{
+    gchar *text = json_to_string (json, FALSE);
+
+    if (g_utf8_strlen (text, -1) > 60)
+        strcpy (g_utf8_offset_to_pointer (text, 57), "...");
+    return text;
+}
+
 /** Make @problems (transfer full) those of the load or paste that just
  *  finished, and tell the host. */
 static void
@@ -2152,10 +2163,8 @@ node_from_json (
             else
             {
                 gchar *label = problem_node_label (node);
-                gchar *text  = json_to_string (jn, FALSE);
+                gchar *text  = problem_value_text (jn);
 
-                if (g_utf8_strlen (text, -1) > 60)
-                    strcpy (g_utf8_offset_to_pointer (text, 57), "...");
                 add_problem (problems, "%s: %s is no value for \"%s\"; "
                              "the default is used", label, text, key);
                 g_free (label);
@@ -2522,6 +2531,58 @@ pn_flow_reorder_sheet (
     pn_flow_set_modified (self, TRUE);
 }
 
+/** Look at the "format" and "version" of the document or clipboard payload
+ *  @obj.  Neither stops the load: what cannot be used is told in @problems.
+ *  Both may be missing, as in hand-written documents; a worksheet and a
+ *  clipboard payload can stand in for each other. */
+static void
+check_document_format (JsonObject *obj, GPtrArray *problems)
+{
+    JsonNode *format  = json_object_get_member (obj, "format");
+    JsonNode *version = json_object_get_member (obj, "version");
+
+    if (format != NULL)
+    {
+        const gchar *name = JSON_NODE_HOLDS_VALUE (format) &&
+            json_node_get_value_type (format) == G_TYPE_STRING
+            ? json_node_get_string (format) : NULL;
+
+        if (g_strcmp0 (name, PN_FLOW_FILE_FORMAT) != 0 &&
+            g_strcmp0 (name, PN_FLOW_CLIPBOARD_FORMAT) != 0)
+        {
+            gchar *text = problem_value_text (format);
+
+            add_problem (problems, "This may be no pipnode worksheet: its "
+                         "format is %s, not \"%s\"",
+                         text, PN_FLOW_FILE_FORMAT);
+            g_free (text);
+
+            /* The version of another format says nothing to us. */
+            return;
+        }
+    }
+
+    if (version != NULL)
+    {
+        gint64 number;
+
+        if (!JSON_NODE_HOLDS_VALUE (version) ||
+            !json_to_int64 (version, &number))
+        {
+            gchar *text = problem_value_text (version);
+
+            add_problem (problems, "The worksheet's format version is %s, "
+                         "not a whole number", text);
+            g_free (text);
+        }
+        else if (number > PN_FLOW_FILE_VERSION)
+            add_problem (problems, "The worksheet has format version %"
+                         G_GINT64_FORMAT ", from a newer pipnode; this one "
+                         "knows version %d and may misread it",
+                         number, PN_FLOW_FILE_VERSION);
+    }
+}
+
 /* Shared back end for pn_flow_load_from_file and pn_flow_load_from_data:
  * rebuilds the entire model (nodes, wires, sheets, globals, panel layout)
  * from the already-parsed document root @obj, committing atomically — a
@@ -2551,6 +2612,7 @@ flow_load_from_object (
     by_name   = g_hash_table_new (g_str_hash, g_str_equal);
     by_uuid   = g_hash_table_new (g_str_hash, g_str_equal);
     problems  = new_problems ();
+    check_document_format (obj, problems);
 
     nodes_arr = json_object_has_member (obj, "nodes")
         ? json_object_get_array_member (obj, "nodes")
@@ -3347,6 +3409,7 @@ pn_flow_paste_from_string (
 
     obj      = json_node_get_object (root);
     problems = new_problems ();
+    check_document_format (obj, problems);
 
     by_old_name = g_hash_table_new_full (g_str_hash, g_str_equal,
                                          g_free, NULL);
