@@ -17,8 +17,8 @@
 /*  PnNumericDisplay — a panel-sized seven-segment numeric readout    */
 /*                                                                     */
 /*  A miniature of the Numeric node's client area: the same hexagonal- */
-/*  bar geometry, sign cell, leading-blank integer padding and         */
-/*  decimal-point dot, sized to a panel row.  The bezel/face that the  */
+/*  bar geometry, sign cell, leading-blank integer padding, decimal-   */
+/*  point dot and unit, sized to a panel row.  The bezel/face that the  */
 /*  worksheet painter draws is dropped — the digits sit on the panel's */
 /*  transparent allocation directly, the same trick PnLedDisplay uses  */
 /*  for the Countdown mirror.  Self-contained cairo + GTK so the       */
@@ -47,6 +47,9 @@ static const guint8 seg_masks[10] = {
 #define ND_THICK_RATIO   0.18   /* bar thickness / D                     */
 #define ND_INTRA_RATIO   0.14   /* gap between adjacent cells            */
 #define ND_DP_RATIO      0.34   /* width of the decimal-point gap        */
+#define ND_UNIT_FONT_RATIO 0.95  /* font size of the unit                  */
+#define ND_UNIT_GAP_RATIO  0.12  /* extra gap between digits and unit      */
+#define ND_UNIT_MAX_RATIO  4.00  /* widest the unit gets                   */
 
 /* Default LED colours, matching the Numeric node's defaults: classic LED
  * red on the panel's transparent background, dim red unlit ghosts. */
@@ -67,6 +70,7 @@ struct _PnNumericDisplay
     guint    digits;      /* integer digit cells (1..12)                 */
     guint    places;      /* fractional cells (0..6)                     */
     gint     height;      /* requested overall pixel height              */
+    gchar   *unit;        /* text after the digits, "" for none          */
 
     gdouble lit_r,   lit_g,   lit_b,   lit_a;
     gdouble unlit_r, unlit_g, unlit_b, unlit_a;
@@ -256,6 +260,54 @@ clamped_layout (PnNumericDisplay *self, guint *out_int_n, guint *out_frac_n)
     *out_frac_n = frac_n;
 }
 
+/* Lay out @unit for a digit cell of width @D: about half as tall as the
+ * digits, and cut with an ellipsis when it is longer than some words.
+ * Everything about it is proportional to D, so the width measured at one
+ * D gives the width at any other. */
+static PangoLayout *
+unit_layout (PnNumericDisplay *self, const gchar *unit, double D)
+{
+    PangoLayout          *layout = gtk_widget_create_pango_layout (
+            GTK_WIDGET (self), NULL);
+    PangoFontDescription *fd = pango_font_description_from_string ("Sans Bold");
+
+    pango_font_description_set_absolute_size (
+            fd, D * ND_UNIT_FONT_RATIO * PANGO_SCALE);
+    pango_layout_set_font_description (layout, fd);
+    pango_font_description_free (fd);
+    pango_layout_set_single_paragraph_mode (layout, TRUE);
+    pango_layout_set_text (layout, unit, -1);
+
+    {
+        int w;
+        pango_layout_get_size (layout, &w, NULL);
+        if (w > D * ND_UNIT_MAX_RATIO * PANGO_SCALE)
+        {
+            pango_layout_set_width (
+                    layout, (int) (D * ND_UNIT_MAX_RATIO * PANGO_SCALE));
+            pango_layout_set_ellipsize (layout, PANGO_ELLIPSIZE_END);
+        }
+    }
+    return layout;
+}
+
+/* Width of the unit and the gap before it, as a multiple of D; 0 when
+ * there is no unit. */
+static double
+unit_width_ratio (PnNumericDisplay *self, const gchar *unit)
+{
+    PangoLayout *layout;
+    int          w;
+
+    if (unit == NULL || *unit == '\0')
+        return 0.0;
+
+    layout = unit_layout (self, unit, 100.0);
+    pango_layout_get_size (layout, &w, NULL);
+    g_object_unref (layout);
+    return ND_UNIT_GAP_RATIO + (double) w / PANGO_SCALE / 100.0;
+}
+
 /* Total content width at digit width D — the strip the digits span. */
 static double
 content_width (PnNumericDisplay *self, double D)
@@ -270,7 +322,8 @@ content_width (PnNumericDisplay *self, double D)
 
     return (double) n * D
          + (double) n * (D * ND_INTRA_RATIO)
-         + (show_dp ? D * ND_DP_RATIO : 0.0);
+         + (show_dp ? D * ND_DP_RATIO : 0.0)
+         + D * unit_width_ratio (self, self->unit);
 }
 
 /* Solve the digit width D that fits the available height (and width when
@@ -293,7 +346,8 @@ digit_width_fit (PnNumericDisplay *self, double avail_w, double avail_h)
         n       = 1 + int_n + frac_n;
         by_width = avail_w
                 / ((double) n * (1.0 + ND_INTRA_RATIO)
-                   + (show_dp ? ND_DP_RATIO : 0.0));
+                   + (show_dp ? ND_DP_RATIO : 0.0)
+                   + unit_width_ratio (self, self->unit));
         if (by_width < D)
             D = by_width;
     }
@@ -388,6 +442,21 @@ pn_numeric_display_draw (GtkWidget *widget, cairo_t *cr)
         x_cur += D + s_intra;
     }
 
+    /* The unit, on the baseline of the digits, with or without a reading. */
+    if (*self->unit != '\0')
+    {
+        PangoLayout *layout = unit_layout (self, self->unit, D);
+        double       base   = (double) pango_layout_get_baseline (layout)
+                              / PANGO_SCALE;
+
+        cairo_set_source_rgba (cr, self->lit_r, self->lit_g, self->lit_b,
+                               self->lit_a);
+        cairo_move_to (cr, x_cur + D * ND_UNIT_GAP_RATIO,
+                       y + H - t * 0.1 - base);
+        pango_cairo_show_layout (cr, layout);
+        g_object_unref (layout);
+    }
+
     return FALSE;
 }
 
@@ -423,10 +492,19 @@ pn_numeric_display_get_preferred_height (GtkWidget *widget,
 /* ------------------------------------------------------------------ */
 
 static void
+pn_numeric_display_finalize (GObject *object)
+{
+    g_clear_pointer (&PN_NUMERIC_DISPLAY (object)->unit, g_free);
+
+    G_OBJECT_CLASS (pn_numeric_display_parent_class)->finalize (object);
+}
+
+static void
 pn_numeric_display_class_init (PnNumericDisplayClass *klass)
 {
     GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
 
+    G_OBJECT_CLASS (klass)->finalize   = pn_numeric_display_finalize;
     widget_class->draw                 = pn_numeric_display_draw;
     widget_class->get_preferred_width  = pn_numeric_display_get_preferred_width;
     widget_class->get_preferred_height = pn_numeric_display_get_preferred_height;
@@ -440,6 +518,7 @@ pn_numeric_display_init (PnNumericDisplay *self)
     self->digits    = ND_DEFAULT_DIGITS;
     self->places    = ND_DEFAULT_DECIMAL_PLACES;
     self->height    = 24;
+    self->unit      = g_strdup ("");
 
     self->lit_r = ND_LIT_R; self->lit_g = ND_LIT_G; self->lit_b = ND_LIT_B;
     self->lit_a = 1.0;
@@ -505,6 +584,19 @@ pn_numeric_display_set_decimal_places (PnNumericDisplay *self, guint places)
     if (places == self->places)
         return;
     self->places = places;
+    gtk_widget_queue_resize (GTK_WIDGET (self));   /* width changes */
+}
+
+void
+pn_numeric_display_set_unit (PnNumericDisplay *self, const gchar *unit)
+{
+    g_return_if_fail (PN_IS_NUMERIC_DISPLAY (self));
+    if (unit == NULL)
+        unit = "";
+    if (g_strcmp0 (unit, self->unit) == 0)
+        return;
+    g_free (self->unit);
+    self->unit = g_strdup (unit);
     gtk_widget_queue_resize (GTK_WIDGET (self));   /* width changes */
 }
 

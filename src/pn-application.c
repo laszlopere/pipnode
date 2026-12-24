@@ -4134,6 +4134,8 @@ engine_add_widget_state (JsonBuilder *b, PnFlow *flow, PnNode *node)
         json_builder_add_int_value (b, st.digits);
         json_builder_set_member_name (b, "decimal_places");
         json_builder_add_int_value (b, st.decimal_places);
+        json_builder_set_member_name (b, "unit");
+        json_builder_add_string_value (b, st.unit);
         /* RGBA so the panel widget can fade the segments into the panel's
          * transparent background when the user picks translucent colours. */
         json_builder_set_member_name (b, "segment_color");

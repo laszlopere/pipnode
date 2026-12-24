@@ -17,10 +17,10 @@
 /*  PnNumeric — logic tier (headless core).                            */
 /*                                                                     */
 /*  The GTK-free half of the numeric LED readout: the GType, the       */
-/*  properties (digit count, decimal places, the three colours), the   */
-/*  receive() that reads data.value as a number, and the read seam the */
-/*  gui tier paints from.  The seven-segment cairo drawing lives in    */
-/*  pn-numeric-gui.c.                                                  */
+/*  properties (key, unit, digits, decimal places, colours), the       */
+/*  receive() that reads the number the "key" path points at, and the  */
+/*  read seam the gui tier paints from.  The seven-segment cairo       */
+/*  drawing lives in pn-numeric-gui.c.                                 */
 /* ------------------------------------------------------------------ */
 
 #ifdef HAVE_CONFIG_H
@@ -31,6 +31,7 @@
 #include <json-glib/json-glib.h>
 
 #include "pn-numeric.h"
+#include "pn-json-path.h"
 #include "pn-message.h"
 #include "pn-settings-schema.h"
 
@@ -60,13 +61,15 @@ struct _PnNumeric
     PnNode    parent_instance;
 
     /* Configuration. */
+    gchar    *key;                /* JSON path to the number shown      */
+    gchar    *unit;               /* text after the digits, "" for none */
     guint     digits;             /* integer digit cells (1..12)         */
     guint     decimal_places;     /* fractional digit cells (0..6)       */
     PnColor   background_color;
     PnColor   segment_color;          /* lit seven-segment bar */
     PnColor   unlit_segment_color;    /* off-state ghost bar    */
 
-    /* Live state.  @value is the most-recent data.value seen;
+    /* Live state.  @value is the most-recent number seen;
      * @has_value latches once the first numeric message lands so a node
      * with no input yet reads as a blank screen rather than as 0.00. */
     gdouble   value;
@@ -78,6 +81,8 @@ G_DEFINE_FINAL_TYPE (PnNumeric, pn_numeric, PN_TYPE_NODE)
 enum
 {
     PROP_0,
+    PROP_KEY,
+    PROP_UNIT,
     PROP_DIGITS,
     PROP_DECIMAL_PLACES,
     PROP_BACKGROUND_COLOR,
@@ -95,11 +100,17 @@ static GParamSpec *props[N_PROPS];
 static void
 pn_numeric_receive (PnNode *node, PnMessage *message)
 {
-    PnNumeric *self = PN_NUMERIC (node);
-    gdouble    value;
+    PnNumeric  *self = PN_NUMERIC (node);
+    JsonObject *root;
+    gdouble     value;
+    gboolean    found;
 
-    if (!pn_message_get_number (message, "value", &value)
-        || !isfinite (value))
+    root  = pn_json_lookup_root_for_message (message);
+    found = pn_json_node_get_number (pn_json_resolve_path (root, self->key),
+                                     &value);
+    json_object_unref (root);
+
+    if (!found || !isfinite (value))
         return;   /* nothing numeric to show — leave the display as-is */
 
     pn_numeric_set_value (self, value);
@@ -124,6 +135,7 @@ pn_numeric_get_paint_state (PnNumeric           *self,
     out->background_color     = self->background_color;
     out->segment_color        = self->segment_color;
     out->unlit_segment_color  = self->unlit_segment_color;
+    out->unit                 = self->unit;
 }
 
 /* ------------------------------------------------------------------ */
@@ -159,6 +171,12 @@ pn_numeric_get_property (GObject    *object,
 
     switch (prop_id)
     {
+    case PROP_KEY:
+        g_value_set_string (value, self->key);
+        break;
+    case PROP_UNIT:
+        g_value_set_string (value, self->unit);
+        break;
     case PROP_DIGITS:
         g_value_set_uint (value, self->digits);
         break;
@@ -177,6 +195,22 @@ pn_numeric_get_property (GObject    *object,
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
     }
+}
+
+static void
+set_string_prop (PnNumeric *self, gchar **slot,
+                 const GValue *value, guint prop_id)
+{
+    const gchar *new_value = g_value_get_string (value);
+
+    if (new_value == NULL)
+        new_value = "";
+    if (g_strcmp0 (*slot, new_value) == 0)
+        return;
+    g_free (*slot);
+    *slot = g_strdup (new_value);
+    g_object_notify_by_pspec (G_OBJECT (self), props[prop_id]);
+    pn_node_request_repaint (PN_NODE (self));
 }
 
 static void
@@ -202,6 +236,12 @@ pn_numeric_set_property (GObject      *object,
 
     switch (prop_id)
     {
+    case PROP_KEY:
+        set_string_prop (self, &self->key, value, PROP_KEY);
+        break;
+    case PROP_UNIT:
+        set_string_prop (self, &self->unit, value, PROP_UNIT);
+        break;
     case PROP_DIGITS:
     {
         guint v = g_value_get_uint (value);
@@ -246,6 +286,17 @@ pn_numeric_set_property (GObject      *object,
 /* ------------------------------------------------------------------ */
 
 static void
+pn_numeric_finalize (GObject *object)
+{
+    PnNumeric *self = PN_NUMERIC (object);
+
+    g_clear_pointer (&self->key,  g_free);
+    g_clear_pointer (&self->unit, g_free);
+
+    G_OBJECT_CLASS (pn_numeric_parent_class)->finalize (object);
+}
+
+static void
 pn_numeric_class_init (PnNumericClass *klass)
 {
     GObjectClass *object_class = G_OBJECT_CLASS (klass);
@@ -253,6 +304,7 @@ pn_numeric_class_init (PnNumericClass *klass)
 
     object_class->get_property = pn_numeric_get_property;
     object_class->set_property = pn_numeric_set_property;
+    object_class->finalize     = pn_numeric_finalize;
 
     /* Logic + intrinsic geometry stay in the core class; the cairo
      * seven-segment drawing is installed by the gui tier — see
@@ -270,6 +322,21 @@ pn_numeric_class_init (PnNumericClass *klass)
     node_class->category   = "GUI/Displays";
     node_class->has_input  = TRUE;
     node_class->has_output = FALSE;
+
+    props[PROP_KEY] = g_param_spec_string (
+            "key", "Key",
+            "JSON path (\"/\"-separated, e.g. data/value) to the "
+            "number shown on the display.",
+            "data/value",
+            G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
+    props[PROP_UNIT] = g_param_spec_string (
+            "unit", "Unit",
+            "Short text shown after the digits, in the colour of the lit "
+            "segments (\"W\", \"km/h\", \"°C\").  The digits shrink to "
+            "make room for it.  Empty to suppress.",
+            "",
+            G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
     props[PROP_DIGITS] = g_param_spec_uint (
             "digits", "Digits",
@@ -317,6 +384,8 @@ pn_numeric_class_init (PnNumericClass *klass)
         PnSettingsSchema *schema = pn_settings_schema_new ();
 
         pn_settings_schema_tab (schema, "Display");
+        pn_settings_schema_row (schema, "key",             PN_EDITOR_AUTO);
+        pn_settings_schema_row (schema, "unit",            PN_EDITOR_AUTO);
         pn_settings_schema_row (schema, "digits",          PN_EDITOR_AUTO);
         pn_settings_schema_row (schema, "decimal-places",  PN_EDITOR_AUTO);
 
@@ -337,6 +406,8 @@ pn_numeric_init (PnNumeric *self)
 {
     PnNode *node = PN_NODE (self);
 
+    self->key                  = g_strdup ("data/value");
+    self->unit                 = g_strdup ("");
     self->digits               = PN_NM_DEFAULT_DIGITS;
     self->decimal_places       = PN_NM_DEFAULT_DECIMAL_PLACES;
     self->background_color     = (PnColor){ 0.04, 0.04, 0.05, 1.0 };

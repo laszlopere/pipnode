@@ -48,6 +48,19 @@ JsonNode  *pn_json_resolve_path           (JsonObject  *root,
                                            const gchar *path);
 
 /**
+ * pn_json_node_get_number:
+ * @node: (nullable): a node, e.g. one found by pn_json_resolve_path()
+ * @out:  (out): the number
+ *
+ * Read @node as a number, by the rules of pn_message_get_number(): a JSON
+ * number, or a string that holds exactly one.
+ *
+ * Returns: %TRUE when there is a number; otherwise @out is untouched.
+ */
+gboolean   pn_json_node_get_number        (JsonNode    *node,
+                                           gdouble     *out);
+
+/**
  * pn_json_lookup_root_for_message:
  * @message: the message whose payload should be addressable
  *

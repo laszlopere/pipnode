@@ -17,6 +17,8 @@
 #include "config.h"
 #endif
 
+#include <math.h>
+
 #include "pn-json-path.h"
 
 JsonNode *
@@ -71,6 +73,45 @@ pn_json_resolve_path (
 
     g_strfreev (parts);
     return cur;
+}
+
+gboolean
+pn_json_node_get_number (
+        JsonNode *node,
+        gdouble  *out)
+{
+    GType vt;
+
+    g_return_val_if_fail (out != NULL, FALSE);
+
+    if (node == NULL || !JSON_NODE_HOLDS_VALUE (node))
+        return FALSE;
+
+    vt = json_node_get_value_type (node);
+    if (vt == G_TYPE_DOUBLE || vt == G_TYPE_INT64)
+    {
+        *out = json_node_get_double (node);
+        return TRUE;
+    }
+
+    if (vt == G_TYPE_STRING)
+    {
+        const gchar *text = json_node_get_string (node);
+        gchar       *end  = NULL;
+        gdouble      v    = g_ascii_strtod (text, &end);
+
+        if (end == text || !isfinite (v))
+            return FALSE;
+        while (g_ascii_isspace (*end))
+            end++;
+        if (*end != '\0')
+            return FALSE;
+
+        *out = v;
+        return TRUE;
+    }
+
+    return FALSE;
 }
 
 JsonObject *

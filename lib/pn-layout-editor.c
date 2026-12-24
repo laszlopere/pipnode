@@ -486,6 +486,7 @@ layout_editor_sync_numeric (PnNode *node, PnNumericDisplay *display)
 
     pn_numeric_display_set_digits         (display, st.digits);
     pn_numeric_display_set_decimal_places (display, st.decimal_places);
+    pn_numeric_display_set_unit           (display, st.unit);
     pn_numeric_display_set_has_value      (display, st.has_value);
     if (st.has_value)
         pn_numeric_display_set_value      (display, st.value);

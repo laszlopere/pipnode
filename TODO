@@ -1326,7 +1326,7 @@
     [ ] 98.8.  Route on a text member of the message: a "path" property on
                Topic Demux, "/topic" by default. Value Router takes numbers
                only.
-    [ ] 98.9.  Numeric: "key" and "unit" properties, as the gauges have. An
+    [x] 98.9.  Numeric: "key" and "unit" properties, as the gauges have. An
                odometer look (rolling drums) is a nice-to-have.
 
 [ ] 99.  Editor and runtime: enhancements from peth-nodes. The editor here is

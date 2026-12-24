@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* Unit tests for PnNumeric.  A pure sink: it reads data.value and
+/* Unit tests for PnNumeric.  A pure sink: it reads the number at "key" and
  * stores it for the GTK-free paint state seam to expose.  The cell-level
  * rounding lives in the painter, so these tests assert on the snapshot
  * the painter would read from. */
@@ -186,6 +186,75 @@ test_properties_round_trip (void)
     g_object_unref (nm);
 }
 
+/* "key" picks the number out of the message; a message without it, or an
+ * empty key, leaves the reading as it is. */
+static void
+test_key (void)
+{
+    PnNumeric           *nm = pn_numeric_new ();
+    PnNumericPaintState  st;
+    PnMessage           *m;
+    JsonObject          *energy;
+    JsonNode            *node;
+    gchar               *key = NULL;
+
+    g_object_get (nm, "key", &key, NULL);
+    PN_CHECK_CMPSTR (key, ==, "data/value");
+    g_free (key);
+
+    g_object_set (nm, "key", "data/energy/power", NULL);
+
+    /* data.value alone is not what is asked for. */
+    feed_double (PN_NODE (nm), 5.0);
+    pn_numeric_get_paint_state (nm, &st);
+    PN_CHECK (st.has_value == FALSE);
+
+    m      = pn_message_new (NULL, NULL);
+    energy = json_object_new ();
+    json_object_set_string_member (energy, "power", "230.5");
+    node = json_node_new (JSON_NODE_OBJECT);
+    json_node_take_object (node, energy);
+    json_object_set_member (pn_message_get_data (m), "energy", node);
+    pn_message_set_double (m, "value", 5.0);
+    pn_node_receive_message (PN_NODE (nm), m);
+
+    pn_numeric_get_paint_state (nm, &st);
+    PN_CHECK (st.has_value == TRUE);
+    PN_CHECK (st.value == 230.5);
+
+    /* The path names an object, not a number. */
+    g_object_set (nm, "key", "data/energy", NULL);
+    pn_node_receive_message (PN_NODE (nm), m);
+    g_object_set (nm, "key", "", NULL);
+    pn_node_receive_message (PN_NODE (nm), m);
+    pn_numeric_get_paint_state (nm, &st);
+    PN_CHECK (st.value == 230.5);
+
+    g_object_unref (m);
+    g_object_unref (nm);
+}
+
+/* The unit is empty by default and reaches the painter; NULL clears it. */
+static void
+test_unit (void)
+{
+    PnNumeric           *nm = pn_numeric_new ();
+    PnNumericPaintState  st;
+
+    pn_numeric_get_paint_state (nm, &st);
+    PN_CHECK_CMPSTR (st.unit, ==, "");
+
+    g_object_set (nm, "unit", "\xc2\xb0""C", NULL);
+    pn_numeric_get_paint_state (nm, &st);
+    PN_CHECK_CMPSTR (st.unit, ==, "\xc2\xb0""C");
+
+    g_object_set (nm, "unit", NULL, NULL);
+    pn_numeric_get_paint_state (nm, &st);
+    PN_CHECK_CMPSTR (st.unit, ==, "");
+
+    g_object_unref (nm);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -197,5 +266,7 @@ main (int argc, char **argv)
     pn_test_add ("value_types",          test_value_types);
     pn_test_add ("non_finite_ignored",   test_non_finite_ignored);
     pn_test_add ("properties_round_trip", test_properties_round_trip);
+    pn_test_add ("key",                  test_key);
+    pn_test_add ("unit",                 test_unit);
     return pn_test_run ();
 }

@@ -26,16 +26,16 @@ G_BEGIN_DECLS
 /*                                                                     */
 /*  Sink node that paints a numeric reading on a row of seven-segment  */
 /*  LED digits — the generic-number cousin of #PnCountdown.  Each      */
-/*  incoming message carries a numeric data.value; the node renders     */
+/*  incoming message carries a number, by default in data.value and     */
+/*  otherwise where the "key" path points; the node renders            */
 /*  the value as an integer part plus optional fractional digits with   */
 /*  a fixed decimal point, and lights a leading minus-sign cell when    */
-/*  the value is negative.  No captions are drawn — the display is just */
-/*  the LED panel.                                                     */
+/*  the value is negative.  The "unit", when set, follows the digits.  */
 /*                                                                     */
 /*  Layout (always the same width regardless of the value, so a feed   */
 /*  that swings across zero does not visually jitter):                  */
 /*                                                                     */
-/*      [sign][int_digits].[frac_digits]                                */
+/*      [sign][int_digits].[frac_digits] unit                          */
 /*                                                                     */
 /*  When @decimal-places is zero the decimal point and the fractional   */
 /*  block are omitted.  When |value| does not fit in @digits integer    */
@@ -58,7 +58,7 @@ PnNumeric *pn_numeric_new (void);
  * @value: number to display
  *
  * Push a fresh reading into the display.  Identical to what the built-in
- * receiver does when a numeric data.value lands on the input: stores the
+ * receiver does when a message with a number lands on the input: stores the
  * value and schedules a repaint when the visible digits would change.
  * A non-finite value is ignored.
  */
@@ -79,6 +79,8 @@ typedef struct
     PnColor   background_color;
     PnColor   segment_color;        /* lit seven-segment bar               */
     PnColor   unlit_segment_color;  /* off-state ghost bar                 */
+
+    const gchar *unit;              /* borrowed; "" when there is none     */
 } PnNumericPaintState;
 
 /**

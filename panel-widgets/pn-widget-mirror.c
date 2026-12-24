@@ -242,6 +242,9 @@ apply_widget_state (MirrorWidget *e, JsonObject *state)
             pn_numeric_display_set_decimal_places (
                     display,
                     (guint) json_object_get_int_member (state, "decimal_places"));
+        if (json_object_has_member (state, "unit"))
+            pn_numeric_display_set_unit (
+                    display, json_object_get_string_member (state, "unit"));
         /* set_value latches has_value to TRUE, so apply value first and
          * let the explicit has_value flag flip it back when there is no
          * reading yet (the pre-first-message blank screen). */

@@ -19,8 +19,8 @@
 /*  The cairo seven-segment drawing for the Numeric node.  Mirrors the */
 /*  #PnCountdown painter: a dark bezel framing the LED face, then a    */
 /*  row of digit cells.  This node draws an optional minus-sign cell   */
-/*  on the left, the integer digits, a decimal point, and the          */
-/*  fractional digits — no captions, no colon glyphs.                  */
+/*  on the left, the integer digits, a decimal point, the fractional   */
+/*  digits, and after them the unit when there is one.                 */
 /* ------------------------------------------------------------------ */
 
 #ifdef HAVE_CONFIG_H
@@ -49,6 +49,9 @@ static const guint8 seg_masks[10] = {
 #define NM_THICK_RATIO   0.18   /* bar thickness / D                      */
 #define NM_INTRA_RATIO   0.14   /* gap between adjacent cells             */
 #define NM_DP_RATIO      0.34   /* width of the decimal-point gap         */
+#define NM_UNIT_FONT_RATIO 0.95  /* font size of the unit                  */
+#define NM_UNIT_GAP_RATIO  0.12  /* extra gap between digits and unit      */
+#define NM_UNIT_MAX_RATIO  4.00  /* widest the unit gets                   */
 
 /* Trace a horizontal hexagonal bar centred on the line (x1,cy)-(x2,cy). */
 static void
@@ -255,6 +258,53 @@ render_value (gdouble  value,
     return TRUE;
 }
 
+/* Lay out @unit for a digit cell of width @D: about half as tall as the
+ * digits, and cut with an ellipsis when it is longer than some words.
+ * Everything about it is proportional to D, so the width measured at one
+ * D gives the width at any other. */
+static PangoLayout *
+unit_layout (cairo_t *cr, const gchar *unit, double D)
+{
+    PangoLayout          *layout = pango_cairo_create_layout (cr);
+    PangoFontDescription *fd = pango_font_description_from_string ("Sans Bold");
+
+    pango_font_description_set_absolute_size (
+            fd, D * NM_UNIT_FONT_RATIO * PANGO_SCALE);
+    pango_layout_set_font_description (layout, fd);
+    pango_font_description_free (fd);
+    pango_layout_set_single_paragraph_mode (layout, TRUE);
+    pango_layout_set_text (layout, unit, -1);
+
+    {
+        int w;
+        pango_layout_get_size (layout, &w, NULL);
+        if (w > D * NM_UNIT_MAX_RATIO * PANGO_SCALE)
+        {
+            pango_layout_set_width (
+                    layout, (int) (D * NM_UNIT_MAX_RATIO * PANGO_SCALE));
+            pango_layout_set_ellipsize (layout, PANGO_ELLIPSIZE_END);
+        }
+    }
+    return layout;
+}
+
+/* Width of the unit and the gap before it, as a multiple of D; 0 when
+ * there is no unit. */
+static double
+unit_width_ratio (cairo_t *cr, const gchar *unit)
+{
+    PangoLayout *layout;
+    int          w;
+
+    if (unit == NULL || *unit == '\0')
+        return 0.0;
+
+    layout = unit_layout (cr, unit, 100.0);
+    pango_layout_get_size (layout, &w, NULL);
+    g_object_unref (layout);
+    return NM_UNIT_GAP_RATIO + (double) w / PANGO_SCALE / 100.0;
+}
+
 static void
 pn_numeric_paint_plot (PnNode  *node,
                        cairo_t *cr,
@@ -269,7 +319,7 @@ pn_numeric_paint_plot (PnNode  *node,
     guint                int_n, frac_n, n_cells;
     double               pad = 10.0;
     double               avail_w, digit_h;
-    double               D, H, t, s_intra, dp_w, content_w;
+    double               D, H, t, s_intra, dp_w, content_w, unit_r;
     double               x_cur, digit_y;
     gboolean             show_dp;
     gboolean             blank_screen;
@@ -308,12 +358,15 @@ pn_numeric_paint_plot (PnNode  *node,
     if (digit_h < 1.0 || avail_w < 1.0)
         return;
 
+    unit_r = unit_width_ratio (cr, st.unit);
+
     /* Solve the digit width D so the whole row fits both the available
      * width and the digit-strip height. */
     {
         double by_width  = avail_w
                 / ((double) n_cells * (1.0 + NM_INTRA_RATIO)
-                   + (show_dp ? NM_DP_RATIO : 0.0));
+                   + (show_dp ? NM_DP_RATIO : 0.0)
+                   + unit_r);
         double by_height = digit_h / NM_H_RATIO;
         D = fmin (by_width, by_height);
         if (D < 4.0) D = 4.0;
@@ -326,7 +379,8 @@ pn_numeric_paint_plot (PnNode  *node,
 
     content_w = (double) n_cells * D
               + (double) n_cells * s_intra
-              + dp_w;
+              + dp_w
+              + unit_r * D;
 
     x_cur   = x + (w - content_w) * 0.5;
     digit_y = y + pad + (digit_h - H) * 0.5;
@@ -406,6 +460,21 @@ pn_numeric_paint_plot (PnNode  *node,
             draw_cell (cr, x_cur, digit_y, D, H, t, m, &lit, &dim);
             x_cur += D + s_intra;
         }
+    }
+
+    /* ---- the unit, on the baseline of the digits.  Like the print on
+     * a meter it is there with or without a reading. ---- */
+    if (unit_r > 0.0)
+    {
+        PangoLayout *layout = unit_layout (cr, st.unit, D);
+        double       base   = (double) pango_layout_get_baseline (layout)
+                              / PANGO_SCALE;
+
+        cairo_set_source_rgba (cr, lit.red, lit.green, lit.blue, lit.alpha);
+        cairo_move_to (cr, x_cur + D * NM_UNIT_GAP_RATIO,
+                       digit_y + H - t * 0.1 - base);
+        pango_cairo_show_layout (cr, layout);
+        g_object_unref (layout);
     }
 }
 

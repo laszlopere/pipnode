@@ -62,6 +62,11 @@ void       pn_numeric_display_set_digits     (PnNumericDisplay *self,
 void       pn_numeric_display_set_decimal_places (PnNumericDisplay *self,
                                                   guint             places);
 
+/* Short text after the digits ("W", "°C"), in the lit colour; NULL or ""
+ * for none. */
+void       pn_numeric_display_set_unit       (PnNumericDisplay *self,
+                                              const gchar      *unit);
+
 /* Colour of a lit seven-segment bar (and the decimal-point dot).  The
  * alpha applies to the bar fill, its halo stroke and the dot — so a
  * translucent lit colour lets the panel background show through evenly. */
