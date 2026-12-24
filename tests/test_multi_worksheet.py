@@ -15,8 +15,8 @@ Three things are verified end-to-end:
      placed on a *non-active* sheet still emits to stdout exactly as
      one on the active sheet would.
 
-  2. A wire whose endpoints sit on different sheets is silently
-     dropped on load with a ``dropping cross-sheet wire`` warning on
+  2. A wire whose endpoints sit on different sheets is
+     dropped on load with an "on different sheets" line on
      stderr.  No message forwarding happens across the dropped wire
      (the Debug Print on the other sheet stays quiet).
 
@@ -171,8 +171,8 @@ def test_cross_sheet_wire_dropped():
 
     if rc != 0:
         fail(f"pipnode-run exit code {rc}: stderr={err!r}")
-    if "dropping cross-sheet wire" not in err:
-        fail("expected 'dropping cross-sheet wire' warning on stderr; "
+    if "are on different sheets" not in err:
+        fail("expected an 'on different sheets' line on stderr; "
              f"got stderr={err!r}")
     if "SHOULD-NOT-APPEAR" in out:
         fail("cross-sheet wire was not actually dropped — message "
@@ -227,7 +227,7 @@ def test_legacy_file_loads_unchanged():
     if "LEGACY-MARKER" not in out:
         fail("legacy single-sheet file failed to run end-to-end; "
              f"stdout={out!r} stderr={err!r}")
-    if "dropping cross-sheet wire" in err:
+    if "are on different sheets" in err:
         fail("legacy file should not produce cross-sheet warnings; "
              f"stderr={err!r}")
     print("PASS: legacy single-sheet file loads unchanged")
