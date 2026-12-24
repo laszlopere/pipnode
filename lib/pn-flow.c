@@ -114,6 +114,10 @@ struct _PnFlow
      * @panel_editor_open, saved and restored the same way. */
     gboolean     desktop_editor_open;
 
+    /* Members of the document root that mean nothing to us, written back
+     * on save.  %NULL when there are none. */
+    JsonObject  *extra_members;
+
     /* Undo/redo for this document.  Created with the flow and owned by
      * it; the funnel below feeds it edits and the clear/load paths reset
      * it (skipping the work while it is replaying a snapshot). */
@@ -1485,6 +1489,94 @@ json_to_gvalue (
     }
 }
 
+/* ------------------------------------------------------------------ */
+/*  What the document says that we do not understand                   */
+/*                                                                     */
+/*  A newer pipnode, or another program using the format, writes       */
+/*  members and properties unknown here.  They are kept beside the     */
+/*  object they came with -- as qdata on a node or a wire, in the flow */
+/*  for the document root -- and written back on save, so opening and  */
+/*  saving a file does not strip it.                                   */
+/* ------------------------------------------------------------------ */
+
+static G_DEFINE_QUARK (pn-flow-extra-members,    extra_members)
+static G_DEFINE_QUARK (pn-flow-extra-properties, extra_properties)
+
+static const gchar *const document_members[] = {
+    "format", "version", "nodes", "connections", "sheets", "active_sheet",
+    "globals", "panel_editor_open", "desktop_editor_open", "panel_layout",
+    "desktop_layout", "desktop_window", NULL,
+};
+
+static const gchar *const node_members[] = {
+    "type", "uuid", "name", "worksheet", "disabled", "topic", "position",
+    "properties", "input-names", NULL,
+};
+
+static const gchar *const wire_members[] = {
+    "source_id", "target_id", "source", "target", "source_output",
+    "target_input", NULL,
+};
+
+/** The members of @obj that @known does not list, or %NULL when it lists
+ *  them all. */
+static JsonObject *
+collect_extra_members (JsonObject *obj, const gchar *const *known)
+{
+    JsonObject *extra   = NULL;
+    GList      *members = json_object_get_members (obj);
+    GList      *l;
+
+    for (l = members; l != NULL; l = l->next)
+    {
+        const gchar *key = l->data;
+
+        if (g_strv_contains (known, key))
+            continue;
+        if (extra == NULL)
+            extra = json_object_new ();
+        json_object_set_member (extra, key,
+                                json_node_copy (json_object_get_member (
+                                        obj, key)));
+    }
+    g_list_free (members);
+    return extra;
+}
+
+/** Add the members of @extra (may be %NULL) to @obj, except those it has. */
+static void
+write_extra_members (JsonObject *obj, JsonObject *extra)
+{
+    GList *members;
+    GList *l;
+
+    if (extra == NULL)
+        return;
+
+    members = json_object_get_members (extra);
+    for (l = members; l != NULL; l = l->next)
+        if (!json_object_has_member (obj, l->data))
+            json_object_set_member (obj, l->data,
+                                    json_node_copy (json_object_get_member (
+                                            extra, l->data)));
+    g_list_free (members);
+}
+
+/** Keep @extra (transfer full; may be %NULL) with a node or a wire. */
+static void
+set_extra (gpointer object, GQuark quark, JsonObject *extra)
+{
+    if (extra != NULL)
+        g_object_set_qdata_full (G_OBJECT (object), quark, extra,
+                                 (GDestroyNotify) json_object_unref);
+}
+
+static JsonObject *
+get_extra (gpointer object, GQuark quark)
+{
+    return g_object_get_qdata (G_OBJECT (object), quark);
+}
+
 /** Serialise @node to a fresh #JsonObject.  The caller owns the
  *  returned object. */
 static JsonObject *
@@ -1582,6 +1674,7 @@ node_to_json (PnNode *node)
     }
     g_free (specs);
 
+    write_extra_members (props, get_extra (node, extra_properties_quark ()));
     json_object_set_object_member (obj, "properties", props);
 
     /* Per-input display names for multi-input nodes.  These live in a
@@ -1617,6 +1710,8 @@ node_to_json (PnNode *node)
         if (names != NULL)
             json_object_set_object_member (obj, "input-names", names);
     }
+
+    write_extra_members (obj, get_extra (node, extra_members_quark ()));
 
     return obj;
 }
@@ -1720,10 +1815,16 @@ node_from_json (
     else
         props = NULL;
 
+    /* A placeholder has the whole entry already. */
+    if (!PN_IS_PLACEHOLDER (node))
+        set_extra (node, extra_members_quark (),
+                   collect_extra_members (obj, node_members));
+
     if (props != NULL)
     {
-        GList *members = json_object_get_members (props);
-        GList *iter;
+        GList      *members = json_object_get_members (props);
+        GList      *iter;
+        JsonObject *extra   = NULL;
 
         for (iter = members; iter != NULL; iter = iter->next)
         {
@@ -1758,8 +1859,11 @@ node_from_json (
                     (pspec->flags & G_PARAM_CONSTRUCT_ONLY) != 0)
                     continue;
 
-                g_warning ("pn-flow: ignoring unknown property %s::%s",
-                           type_name, key);
+                pn_node_log_info (node, "unknown property \"%s\": not "
+                                  "used, but kept in the worksheet", key);
+                if (extra == NULL)
+                    extra = json_object_new ();
+                json_object_set_member (extra, key, json_node_copy (jn));
                 continue;
             }
 
@@ -1774,6 +1878,7 @@ node_from_json (
             g_value_unset (&value);
         }
         g_list_free (members);
+        set_extra (node, extra_properties_quark (), extra);
     }
 
     /* Restore per-input display names (see node_to_json).  Applied after
@@ -1847,6 +1952,7 @@ pn_flow_clear (PnFlow *self)
 
     g_hash_table_remove_all (self->panel_layout);
     g_hash_table_remove_all (self->desktop_layout);
+    g_clear_pointer (&self->extra_members, json_object_unref);
 
     /* The desktop window reverts to a default, untitled one. */
     self->desktop_width  = PN_DE_WINDOW_DEFAULT_WIDTH;
@@ -2208,6 +2314,7 @@ flow_load_from_object (
         gint         src_output;
         PnNode      *src = NULL;
         PnNode      *dst = NULL;
+        PnWire      *wire;
 
         if (!JSON_NODE_HOLDS_OBJECT (entry))
             continue;
@@ -2279,8 +2386,10 @@ flow_load_from_object (
         if (!wire_ports_in_range (src, src_output, dst, dst_input))
             continue;
 
-        g_ptr_array_add (new_wires,
-                         pn_wire_new_ports (src, src_output, dst, dst_input));
+        wire = pn_wire_new_ports (src, src_output, dst, dst_input);
+        set_extra (wire, extra_members_quark (),
+                   collect_extra_members (cobj, wire_members));
+        g_ptr_array_add (new_wires, wire);
     }
 
     /* Commit.  During the cascade of node-added / wire-added events
@@ -2289,6 +2398,8 @@ flow_load_from_object (
      * those emissions so a freshly-loaded file reports as unmodified. */
     pn_flow_clear (self);
     self->loading = TRUE;
+
+    self->extra_members = collect_extra_members (obj, document_members);
 
     /* Both GUI layouts must be in place BEFORE the node-add cascade
      * below: a layout editor reads each node's saved position as its
@@ -2705,6 +2816,8 @@ flow_build_root (
                                            pn_flow_get_desktop_title (self));
             json_object_set_object_member (obj, "desktop_window", win);
         }
+
+        write_extra_members (obj, self->extra_members);
     }
 
     if (subset != NULL)
@@ -2762,6 +2875,7 @@ flow_build_root (
             if (src_output > 0)
                 json_object_set_int_member (entry, "source_output", src_output);
         }
+        write_extra_members (entry, get_extra (wire, extra_members_quark ()));
         json_array_add_object_element (connections, entry);
     }
 
@@ -3050,6 +3164,8 @@ pn_flow_paste_from_string (
             continue;
 
         wire = pn_wire_new_ports (src, src_output, dst, dst_input);
+        set_extra (wire, extra_members_quark (),
+                   collect_extra_members (cobj, wire_members));
         pn_wire_store_add (self->wires, wire);
         g_object_unref (wire);
     }
@@ -3088,6 +3204,7 @@ pn_flow_finalize (GObject *object)
     g_clear_pointer (&self->panel_layout, g_hash_table_destroy);
     g_clear_pointer (&self->desktop_layout, g_hash_table_destroy);
     g_clear_pointer (&self->desktop_title, g_free);
+    g_clear_pointer (&self->extra_members, json_object_unref);
 
     G_OBJECT_CLASS (pn_flow_parent_class)->finalize (object);
 }

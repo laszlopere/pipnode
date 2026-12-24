@@ -1112,6 +1112,139 @@ test_load_drops_stale_port_wires (void)
     g_object_unref (flow);
 }
 
+/* ------------------------------------------------------------------ */
+/*  Members and properties unknown here                                */
+/* ------------------------------------------------------------------ */
+
+#define UUID_A "11111111-1111-4111-8111-111111111111"
+#define UUID_B "22222222-2222-4222-8222-222222222222"
+
+/* Something unknown at every level that keeps it. */
+static const gchar extras_json[] =
+    "{\"format\": \"pipnode\", \"version\": 1, \"origin\": {\"app\": [1, 2]},"
+    " \"nodes\": ["
+    "  {\"type\": \"PnInject\", \"uuid\": \"" UUID_A "\", \"name\": \"a\","
+    "   \"note\": \"mine\","
+    "   \"properties\": {\"text\": \"hi\", \"zebra\": {\"k\": null},"
+    "                    \"icon\": \"x\"}},"
+    "  {\"type\": \"PnGraph\", \"uuid\": \"" UUID_B "\", \"name\": \"b\"}],"
+    " \"connections\": [{\"source_id\": \"" UUID_A "\","
+    "                    \"target_id\": \"" UUID_B "\", \"bend\": 4.5}]}";
+
+/* Are the extras of node a, and of the last wire, in @json? */
+static void
+check_node_and_wire_extras (const gchar *json, const gchar *uuid)
+{
+    JsonNode   *root = json_from_string (json, NULL);
+    JsonObject *obj  = json_node_get_object (root);
+    JsonArray  *arr  = json_object_get_array_member (obj, "nodes");
+    guint       seen = 0;
+    guint       i;
+
+    for (i = 0; i < json_array_get_length (arr); i++)
+    {
+        JsonObject *node = json_array_get_object_element (arr, i);
+        JsonObject *props;
+
+        if (g_strcmp0 (json_object_get_string_member (node, "uuid"),
+                       uuid) != 0)
+            continue;
+        seen++;
+        PN_CHECK_CMPSTR (json_object_get_string_member (node, "note"),
+                         ==, "mine");
+        props = json_object_get_object_member (node, "properties");
+        PN_CHECK (json_object_has_member (props, "zebra"));
+        PN_CHECK (json_object_has_member (
+                json_object_get_object_member (props, "zebra"), "k"));
+        PN_CHECK_CMPSTR (json_object_get_string_member (props, "icon"),
+                         ==, "x");
+    }
+    PN_CHECK_CMPINT (seen, ==, 1u);
+
+    arr = json_object_get_array_member (obj, "connections");
+    PN_CHECK_NEAR (json_object_get_double_member (
+            json_array_get_object_element (
+                    arr, json_array_get_length (arr) - 1), "bend"),
+            4.5, 1e-9);
+    json_node_unref (root);
+}
+
+static void
+test_extras_roundtrip (void)
+{
+    PnFlow    *flow = pn_flow_new ();
+    PnHistory *history;
+    gchar     *json;
+    gchar     *again;
+
+    PN_CHECK (pn_flow_load_from_data (flow, extras_json, NULL));
+    json = pn_flow_to_string (flow);
+    check_node_and_wire_extras (json, UUID_A);
+    PN_CHECK (strstr (json, "\"origin\"") != NULL);
+
+    /* A known value is ours, whatever else is kept. */
+    g_object_set (pn_node_store_get_node (pn_flow_get_nodes (flow), 0),
+                  "text", "changed", NULL);
+    history = pn_flow_get_history (flow);
+    pn_history_commit_now (history);
+    again = pn_flow_to_string (flow);
+    PN_CHECK (strstr (again, "\"changed\"") != NULL);
+    check_node_and_wire_extras (again, UUID_A);
+    g_free (again);
+
+    pn_history_undo (history);
+    again = pn_flow_to_string (flow);
+    PN_CHECK_CMPSTR (again, ==, json);
+    g_free (again);
+
+    /* The next document has none of them. */
+    pn_flow_clear (flow);
+    again = pn_flow_to_string (flow);
+    PN_CHECK (strstr (again, "\"origin\"") == NULL);
+    g_free (again);
+
+    g_free (json);
+    g_object_unref (flow);
+}
+
+static void
+test_extras_paste (void)
+{
+    PnFlow *flow  = pn_flow_new ();
+    PnFlow *other = pn_flow_new ();
+    GList  *nodes = NULL;
+    GList  *pasted;
+    gchar  *json;
+
+    PN_CHECK (pn_flow_load_from_data (flow, extras_json, NULL));
+    nodes = g_list_append (nodes, pn_node_store_get_node (
+            pn_flow_get_nodes (flow), 0));
+    nodes = g_list_append (nodes, pn_node_store_get_node (
+            pn_flow_get_nodes (flow), 1));
+    json = pn_flow_serialize_nodes (flow, nodes);
+    g_list_free (nodes);
+    /* The document's own extras are not the nodes'. */
+    PN_CHECK (strstr (json, "\"origin\"") == NULL);
+
+    pasted = pn_flow_paste_from_string (other, json, 0.0, 0.0, NULL);
+    g_free (json);
+    PN_CHECK_CMPINT (g_list_length (pasted), ==, 2u);
+    json = pn_flow_to_string (other);
+    check_node_and_wire_extras (json, pn_node_get_uuid (pasted->data));
+    g_list_free (pasted);
+
+    /* Pasting a whole file does not either. */
+    pasted = pn_flow_paste_from_string (other, extras_json, 0.0, 0.0, NULL);
+    g_list_free (pasted);
+    g_free (json);
+    json = pn_flow_to_string (other);
+    PN_CHECK (strstr (json, "\"origin\"") == NULL);
+    g_free (json);
+
+    g_object_unref (other);
+    g_object_unref (flow);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1149,5 +1282,7 @@ main (int argc, char **argv)
     pn_test_add ("graph_saved_data_off",
                  test_graph_saved_data_off_writes_nothing);
     pn_test_add ("load_drops_stale_ports", test_load_drops_stale_port_wires);
+    pn_test_add ("extras_roundtrip",      test_extras_roundtrip);
+    pn_test_add ("extras_paste",          test_extras_paste);
     return pn_test_run ();
 }

@@ -1266,7 +1266,7 @@
                unopenable. Load it as an inert node showing the type name,
                with ports as its wires need, and save its JSON back
                unchanged. The most valuable item of this list.
-    [ ] 95.2.  Keep unknown properties and unknown keys and write them back on
+    [x] 95.2.  Keep unknown properties and unknown keys and write them back on
                save; now they are dropped with a warning at most.
     [ ] 95.3.  Tell the user what a load dropped. A wire on a port the node
                does not have disappears without even a warning.
