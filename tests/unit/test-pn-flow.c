@@ -1474,6 +1474,174 @@ test_zigbee_wiring (void)
 }
 
 /* ------------------------------------------------------------------ */
+/*  Sensor nodes of peth-nodes                                         */
+/* ------------------------------------------------------------------ */
+
+/* Stands in for the Zigbee plugin's sensor, which is not loaded here. */
+typedef struct { PnNode parent_instance; gchar *text[5]; } PnZigbeeSensor;
+typedef struct { PnNodeClass parent_class; } PnZigbeeSensorClass;
+
+GType pn_zigbee_sensor_get_type (void);
+G_DEFINE_TYPE (PnZigbeeSensor, pn_zigbee_sensor, PN_TYPE_NODE)
+
+static void
+pn_zigbee_sensor_get_property (GObject *object, guint id, GValue *value,
+                               GParamSpec *pspec)
+{
+    (void) pspec;
+    g_value_set_string (value, ((PnZigbeeSensor *) object)->text[id]);
+}
+
+static void
+pn_zigbee_sensor_set_property (GObject *object, guint id, const GValue *value,
+                               GParamSpec *pspec)
+{
+    PnZigbeeSensor *self = (PnZigbeeSensor *) object;
+
+    (void) pspec;
+    g_free (self->text[id]);
+    self->text[id] = g_value_dup_string (value);
+}
+
+static void
+pn_zigbee_sensor_finalize (GObject *object)
+{
+    guint i;
+
+    for (i = 0; i < 5; i++)
+        g_free (((PnZigbeeSensor *) object)->text[i]);
+    G_OBJECT_CLASS (pn_zigbee_sensor_parent_class)->finalize (object);
+}
+
+static void
+pn_zigbee_sensor_class_init (PnZigbeeSensorClass *klass)
+{
+    static const gchar *const names[] = {
+        NULL, "friendly-name", "device", "property", "mode",
+    };
+    GObjectClass *object_class = G_OBJECT_CLASS (klass);
+    guint         i;
+
+    object_class->get_property = pn_zigbee_sensor_get_property;
+    object_class->set_property = pn_zigbee_sensor_set_property;
+    object_class->finalize     = pn_zigbee_sensor_finalize;
+    PN_NODE_CLASS (klass)->class_name = "Zigbee Sensor";
+    for (i = 1; i < G_N_ELEMENTS (names); i++)
+        g_object_class_install_property (object_class, i, g_param_spec_string (
+                names[i], names[i], names[i], NULL,
+                G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+}
+
+static void
+pn_zigbee_sensor_init (PnZigbeeSensor *self)
+{
+    pn_node_set_has_input  (PN_NODE (self), TRUE);
+    pn_node_set_has_output (PN_NODE (self), TRUE);
+}
+
+/* A sheet of one @type node with @props, wired to a debug node. */
+static PnFlow *
+load_sensor (const gchar *type, const gchar *props)
+{
+    PnFlow *flow = pn_flow_new ();
+    gchar  *json = g_strdup_printf (
+        "{\"format\": \"pipnode\", \"version\": 1, \"nodes\": ["
+        " {\"type\": \"%s\", \"uuid\": \"" UUID_A "\", \"name\": \"s\","
+        "  \"position\": {\"x\": 7, \"y\": 8}, \"later\": 1%s},"
+        " {\"type\": \"PnDebug\", \"uuid\": \"" UUID_B "\"}],"
+        " \"connections\": [{\"source_id\": \"" UUID_A "\","
+        "                    \"target_id\": \"" UUID_B "\"}]}", type, props);
+
+    PN_CHECK (pn_flow_load_from_data (flow, json, NULL));
+    PN_CHECK_CMPINT (pn_wire_store_get_length (pn_flow_get_wires (flow)),
+                     ==, 1u);
+    g_free (json);
+    return flow;
+}
+
+static void
+check_sensor (const gchar *type, const gchar *props, const gchar *device,
+              const gchar *property, const gchar *mode)
+{
+    PnFlow         *flow = load_sensor (type, props);
+    PnNode         *node = pn_node_store_get_node (pn_flow_get_nodes (flow), 0);
+    gchar          *saved;
+
+    PN_CHECK_CMPSTR (G_OBJECT_TYPE_NAME (node), ==, "PnZigbeeSensor");
+    PN_CHECK_CMPSTR (pn_node_get_uuid (node), ==, UUID_A);
+    PN_CHECK_CMPSTR (pn_node_get_name (node), ==, "s");
+    if (G_OBJECT_TYPE (node) == pn_zigbee_sensor_get_type ())
+    {
+        PnZigbeeSensor *sensor = (PnZigbeeSensor *) node;
+
+        PN_CHECK_CMPSTR (sensor->text[2], ==, device);
+        PN_CHECK_CMPSTR (sensor->text[3], ==, property);
+        PN_CHECK_CMPSTR (sensor->text[4], ==, mode);
+    }
+
+    /* It has no source there, with or without a device. */
+    PN_CHECK_CMPINT (n_problems (flow), ==, 1u);
+    PN_CHECK (has_problem (flow, "\"s\" (PnZigbeeSensor) hears nothing"));
+
+    /* Saved as ours, with what we do not know kept. */
+    saved = pn_flow_to_string (flow);
+    PN_CHECK (strstr (saved, "\"PnZigbeeSensor\"") != NULL);
+    PN_CHECK (strstr (saved, "PethZigbee") == NULL);
+    PN_CHECK (strstr (saved, "\"reading\"") == NULL);
+    PN_CHECK (strstr (saved, "\"later\"") != NULL);
+
+    g_free (saved);
+    g_object_unref (flow);
+}
+
+static void
+test_foreign_sensors (void)
+{
+    static const gchar device[] =
+        ", \"properties\": {\"device\": \"0x01\", \"mode\": \"Opens\"}";
+    PnFlow *flow;
+    gchar  *saved;
+
+    /* Without the plugin the entry is kept as it is. */
+    flow = load_sensor ("PethZigbeeContact", device);
+    PN_CHECK (PN_IS_PLACEHOLDER (pn_node_store_get_node (
+            pn_flow_get_nodes (flow), 0)));
+    saved = pn_flow_to_string (flow);
+    PN_CHECK (strstr (saved, "\"PethZigbeeContact\"") != NULL);
+    PN_CHECK (strstr (saved, "\"Opens\"") != NULL);
+    g_free (saved);
+    g_object_unref (flow);
+
+    pn_node_factory_register (pn_node_factory_get_default (),
+                              pn_zigbee_sensor_get_type ());
+
+    check_sensor ("PethZigbeeContact", device, "0x01", "contact", "Begins");
+    check_sensor ("PethZigbeeContact",
+                  ", \"properties\": {\"mode\": \"Closes\"}",
+                  NULL, "contact", "Ends");
+    check_sensor ("PethZigbeeMotion",
+                  ", \"properties\": {\"mode\": \"Motion begins\"}",
+                  NULL, "occupancy, presence", "Begins");
+    check_sensor ("PethZigbeeSmoke",
+                  ", \"properties\": {\"mode\": \"Smoke ends\"}",
+                  NULL, "smoke", "Ends");
+    check_sensor ("PethZigbeeGas",
+                  ", \"properties\": {\"mode\": \"Both\"}",
+                  NULL, "gas", "Both");
+    check_sensor ("PethZigbeeGas", "", NULL, "gas", "Both");
+    check_sensor ("PethZigbeeSensor",
+                  ", \"properties\": {\"device\": \"0x02\","
+                  " \"reading\": \"humidity\"}",
+                  "0x02", "humidity", NULL);
+    check_sensor ("PethZigbeeSensor", "", NULL, "temperature", NULL);
+
+    /* One of our own, for every device, is told nothing about. */
+    flow = load_sensor ("PnZigbeeSensor", "");
+    PN_CHECK_CMPINT (n_problems (flow), ==, 0u);
+    g_object_unref (flow);
+}
+
+/* ------------------------------------------------------------------ */
 /*  Load problems                                                      */
 /* ------------------------------------------------------------------ */
 
@@ -1802,6 +1970,7 @@ main (int argc, char **argv)
     pn_test_add ("type_alias",            test_type_alias);
     pn_test_add ("type_foreign",          test_type_foreign);
     pn_test_add ("zigbee_wiring",         test_zigbee_wiring);
+    pn_test_add ("foreign_sensors",       test_foreign_sensors);
     pn_test_add ("problem_kinds",         test_problem_kinds);
     pn_test_add ("problems_lifetime",     test_problems_lifetime);
     pn_test_add ("property_string",       test_property_string);

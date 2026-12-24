@@ -1350,7 +1350,7 @@
 
 [ ] 100. Zigbee plugin (../pipnode-zigbee-plugin): enhancements from
          peth-nodes. Keep the Source and Sink design.
-    [ ] 100.1. One generic Zigbee Sensor node (device, property, begin / end /
+    [x] 100.1. One generic Zigbee Sensor node (device, property, begin / end /
                both, on change only) for motion, door, smoke, gas and
                measurements, where peth-nodes has a node for each. Sends a
                number in data.value, open door = 1, with the unit from the

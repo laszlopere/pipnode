@@ -1787,6 +1787,9 @@ json_to_gvalue (
 static G_DEFINE_QUARK (pn-flow-extra-members,    extra_members)
 static G_DEFINE_QUARK (pn-flow-extra-properties, extra_properties)
 
+/* Set on a node loaded from a sensor node of peth-nodes. */
+static G_DEFINE_QUARK (pn-flow-foreign-sensor,   foreign_sensor)
+
 static const gchar *const document_members[] = {
     "format", "version", "nodes", "connections", "sheets", "active_sheet",
     "globals", "panel_editor_open", "desktop_editor_open", "panel_layout",
@@ -2024,6 +2027,110 @@ adopt_message_script (PnNode *node, JsonObject *props)
         g_object_set (node, "run-on", message->value, NULL);
 }
 
+/* The sensor nodes of peth-nodes, one for each kind; ours is the Zigbee
+ * Sensor of the Zigbee plugin for all of them.  With the plugin's name of
+ * the reading, and theirs of the modes that begin and end it. */
+static const struct {
+    const gchar *type_name;
+    const gchar *property;      /* NULL: their "reading" names it */
+    const gchar *begins;
+    const gchar *ends;
+} foreign_sensors[] = {
+    { "PethZigbeeMotion",  "occupancy, presence",
+      "Motion begins", "Motion ends" },
+    { "PethZigbeeContact", "contact", "Opens",        "Closes" },
+    { "PethZigbeeSmoke",   "smoke",   "Smoke begins", "Smoke ends" },
+    { "PethZigbeeGas",     "gas",     "Gas begins",   "Gas ends" },
+    { "PethZigbeeSensor",  NULL,      NULL,           NULL },
+};
+
+/** The string member @key of @obj, borrowed, or %NULL. */
+static const gchar *
+peek_string (JsonObject *obj, const gchar *key)
+{
+    JsonNode *jn = json_object_get_member (obj, key);
+
+    return jn != NULL && JSON_NODE_HOLDS_VALUE (jn) &&
+           json_node_get_value_type (jn) == G_TYPE_STRING
+           ? json_node_get_string (jn) : NULL;
+}
+
+/** A new object with the members of @obj (may be %NULL), except @skip. */
+static JsonObject *
+copy_object_without (JsonObject *obj, const gchar *skip)
+{
+    JsonObject *copy    = json_object_new ();
+    GList      *members = obj != NULL ? json_object_get_members (obj) : NULL;
+    GList      *iter;
+
+    for (iter = members; iter != NULL; iter = iter->next)
+        if (g_strcmp0 (iter->data, skip) != 0)
+            json_object_set_member (copy, iter->data, json_node_copy (
+                    json_object_get_member (obj, iter->data)));
+    g_list_free (members);
+    return copy;
+}
+
+/** If the node entry @obj is a sensor node of peth-nodes, the entry of a
+ *  Zigbee Sensor that does the same; unref it when done.  %NULL for any
+ *  other entry, and without the Zigbee plugin (or with one that is too
+ *  old), so that the entry is kept as it is by a placeholder. */
+static JsonObject *
+translate_foreign_sensor (JsonObject *obj)
+{
+    const gchar *type_name = peek_string (obj, "type");
+    JsonNode    *props_node;
+    JsonObject  *entry;
+    JsonObject  *props;
+    guint        i;
+
+    for (i = 0; i < G_N_ELEMENTS (foreign_sensors); i++)
+        if (g_strcmp0 (foreign_sensors[i].type_name, type_name) == 0)
+            break;
+    if (i == G_N_ELEMENTS (foreign_sensors) ||
+        pn_node_factory_lookup (pn_node_factory_get_default (),
+                                "PnZigbeeSensor") == G_TYPE_INVALID)
+        return NULL;
+
+    props_node = json_object_get_member (obj, "properties");
+    props = copy_object_without (
+            props_node != NULL && JSON_NODE_HOLDS_OBJECT (props_node)
+            ? json_node_get_object (props_node) : NULL, "reading");
+
+    if (foreign_sensors[i].property != NULL)
+    {
+        const gchar *mode = peek_string (props, "mode");
+
+        /* As there, any other mode is both. */
+        if (g_strcmp0 (mode, foreign_sensors[i].begins) == 0)
+            mode = "Begins";
+        else if (g_strcmp0 (mode, foreign_sensors[i].ends) == 0)
+            mode = "Ends";
+        else
+            mode = "Both";
+        json_object_set_string_member (props, "mode", mode);
+        json_object_set_string_member (props, "property",
+                                       foreign_sensors[i].property);
+    }
+    else
+    {
+        const gchar *reading =
+            props_node != NULL && JSON_NODE_HOLDS_OBJECT (props_node)
+            ? peek_string (json_node_get_object (props_node), "reading")
+            : NULL;
+
+        json_object_set_string_member (
+                props, "property",
+                reading != NULL && *reading != '\0' ? reading
+                                                    : "temperature");
+    }
+
+    entry = copy_object_without (obj, "properties");
+    json_object_set_string_member (entry, "type", "PnZigbeeSensor");
+    json_object_set_object_member (entry, "properties", props);
+    return entry;
+}
+
 /** Build a #PnNode from its JSON representation.  An unknown type gives
  *  a #PnPlaceholder.  What is lost is added to @problems.  Returns %NULL on failure with @error set;
  *  otherwise the caller owns the new node. */
@@ -2037,6 +2144,18 @@ node_from_json (
     GType        type;
     PnNode      *node;
     JsonObject  *props;
+    JsonObject  *translated;
+
+    translated = translate_foreign_sensor (obj);
+    if (translated != NULL)
+    {
+        node = node_from_json (translated, problems, error);
+        json_object_unref (translated);
+        if (node != NULL)
+            g_object_set_qdata (G_OBJECT (node), foreign_sensor_quark (),
+                                GINT_TO_POINTER (TRUE));
+        return node;
+    }
 
     if (!json_object_has_member (obj, "type") ||
         json_node_get_value_type (json_object_get_member (obj, "type"))
@@ -2660,7 +2779,8 @@ node_reaches_type (PnFlow *self, PnNode *node, GType type, gboolean upstream)
 /** The Zigbee nodes of peth-nodes talk to the bridge themselves, so its
  *  worksheets have no Zigbee Source and Sink, without which the nodes of
  *  the Zigbee plugin do nothing.  Tell so in @problems if @node is one of
- *  them.  It is known by its "device", the way peth-nodes names a device. */
+ *  them.  It is known by its "device", the way peth-nodes names a device,
+ *  or by the type it had there; a sensor node may stand for every device. */
 static void
 check_zigbee_wiring (PnFlow *self, PnNode *node, GPtrArray *problems)
 {
@@ -2678,7 +2798,8 @@ check_zigbee_wiring (PnFlow *self, PnNode *node, GPtrArray *problems)
         return;
 
     g_object_get (node, "device", &device, NULL);
-    if (device == NULL || *device == '\0')
+    if ((device == NULL || *device == '\0') &&
+        g_object_get_qdata (G_OBJECT (node), foreign_sensor_quark ()) == NULL)
     {
         g_free (device);
         return;
