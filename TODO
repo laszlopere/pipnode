@@ -1495,7 +1495,7 @@
     [x] 106.3.  test-pn-history.c fails about once in 200 runs: it looks for
                "ccc" in the whole JSON, which a random UUID may contain. Use
                a marker that is not hexadecimal.
-    [ ] 106.4.  run-unit-tests.sh cannot build a fresh checkout, though it says
+    [x] 106.4.  run-unit-tests.sh cannot build a fresh checkout, though it says
                so: it builds lib without panel-widgets.
     [ ] 106.5.  Harness: fail a test case without checks, a program without test
                cases, and any g_critical (G_DEBUG=fatal-criticals; all 168

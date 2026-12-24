@@ -46,14 +46,15 @@ if [ ! -f tests/unit/Makefile ]; then
     ./configure
 fi
 
-# --- Compile: the library first, then the unit-test programs ----------
+# --- Compile: the libraries first, then the unit-test programs --------
+# panel-widgets comes before lib: libpipnode-gui embeds its library.
 # `check TESTS=` builds every check_PROGRAM listed in the Makefile but
 # runs none of them, so we drive the runs ourselves below (which lets us
 # stream --verbose output and tally the result).
 echo ">> building libpipnode and unit tests"
 build_log="$(mktemp)"
 trap 'rm -f "$build_log"' EXIT
-if ! { make -C lib && make -C tests/unit check TESTS=; } >"$build_log" 2>&1; then
+if ! { make -C panel-widgets && make -C lib && make -C tests/unit check TESTS=; } >"$build_log" 2>&1; then
     echo "!! build failed:" >&2
     cat "$build_log" >&2
     exit 1
