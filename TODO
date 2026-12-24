@@ -1357,7 +1357,7 @@
                device's exposes. Type name PnZigbeeSensor. The peth-nodes
                nodes have other properties, so a load alias alone is not
                enough: translate their settings on load.
-    [ ] 100.2. Offline alarm: a device silent for N hours (25 by default)
+    [x] 100.2. Offline alarm: a device silent for N hours (25 by default)
                raises one alarm, and one message when it is back. Watchdog is
                limited to an hour, repeats, and never reports recovery.
     [ ] 100.3. Switch: show an error when the device does not confirm a

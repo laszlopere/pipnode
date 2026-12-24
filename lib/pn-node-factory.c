@@ -617,7 +617,8 @@ static const struct {
     const gchar *alias;
     const gchar *type_name;
 } type_aliases[] = {
-    { "PethInverter", "PnInverter" },
+    { "PethInverter",      "PnInverter" },
+    { "PethZigbeeSilence", "PnZigbeeSilence" },
 };
 
 GType

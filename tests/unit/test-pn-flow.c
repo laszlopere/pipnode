@@ -1641,6 +1641,54 @@ test_foreign_sensors (void)
     g_object_unref (flow);
 }
 
+/* Stands in for the Zigbee plugin's offline alarm. */
+typedef struct { PnNode parent_instance; } PnZigbeeSilence;
+typedef struct { PnNodeClass parent_class; } PnZigbeeSilenceClass;
+
+GType pn_zigbee_silence_get_type (void);
+G_DEFINE_TYPE (PnZigbeeSilence, pn_zigbee_silence, PN_TYPE_NODE)
+
+static void
+pn_zigbee_silence_class_init (PnZigbeeSilenceClass *klass)
+{
+    PN_NODE_CLASS (klass)->class_name = "Zigbee Offline Alarm";
+}
+
+static void
+pn_zigbee_silence_init (PnZigbeeSilence *self)
+{
+    pn_node_set_has_input (PN_NODE (self), TRUE);
+    pn_node_set_n_outputs (PN_NODE (self), 2);
+}
+
+/* The name of a plugin's node is known only while the plugin is there. */
+static void
+test_type_alias_plugin (void)
+{
+    PnFlow *flow = load_sensor ("PethZigbeeSilence", "");
+    gchar  *saved;
+
+    PN_CHECK (PN_IS_PLACEHOLDER (pn_node_store_get_node (
+            pn_flow_get_nodes (flow), 0)));
+    saved = pn_flow_to_string (flow);
+    PN_CHECK (strstr (saved, "\"PethZigbeeSilence\"") != NULL);
+    g_free (saved);
+    g_object_unref (flow);
+
+    pn_node_factory_register (pn_node_factory_get_default (),
+                              pn_zigbee_silence_get_type ());
+
+    flow = load_sensor ("PethZigbeeSilence", "");
+    PN_CHECK_CMPSTR (G_OBJECT_TYPE_NAME (pn_node_store_get_node (
+                             pn_flow_get_nodes (flow), 0)),
+                     ==, "PnZigbeeSilence");
+    saved = pn_flow_to_string (flow);
+    PN_CHECK (strstr (saved, "\"PnZigbeeSilence\"") != NULL);
+    PN_CHECK (strstr (saved, "PethZigbeeSilence") == NULL);
+    g_free (saved);
+    g_object_unref (flow);
+}
+
 /* ------------------------------------------------------------------ */
 /*  Load problems                                                      */
 /* ------------------------------------------------------------------ */
@@ -1971,6 +2019,7 @@ main (int argc, char **argv)
     pn_test_add ("type_foreign",          test_type_foreign);
     pn_test_add ("zigbee_wiring",         test_zigbee_wiring);
     pn_test_add ("foreign_sensors",       test_foreign_sensors);
+    pn_test_add ("type_alias_plugin",     test_type_alias_plugin);
     pn_test_add ("problem_kinds",         test_problem_kinds);
     pn_test_add ("problems_lifetime",     test_problems_lifetime);
     pn_test_add ("property_string",       test_property_string);
