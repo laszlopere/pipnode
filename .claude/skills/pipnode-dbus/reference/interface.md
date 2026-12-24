@@ -167,10 +167,11 @@ Far cheaper than dozens of per-node round-trips; round-trips the on-disk format.
 | `SetDocumentJson` | `(s json)` | Replaces whole document. Load failure → `Failed`. |
 | `GetWorksheetJson` | `() → (s json)` | Active sheet's nodes only. |
 | `SetWorksheetJson` | `(s json)` | Replaces active sheet's nodes (parse-checked first). |
-| `ValidateJson` | `(s json) → (b ok, s error)` | Parses without applying — no mutation. |
+| `ValidateJson` | `(s json) → (b ok, s error)` | Loads into a scratch document — no mutation. With `ok` true, `error` lists what a load would drop or not understand, one problem per line (empty: nothing). |
 
 An unknown node type is not an error here (only `AddNode` rejects it): the node
-becomes an inert placeholder that is saved back unchanged.
+becomes an inert placeholder that is saved back unchanged. To catch a mistyped
+type, check that the `error` text of `ValidateJson` is empty, not just `ok`.
 
 ### Sheets
 

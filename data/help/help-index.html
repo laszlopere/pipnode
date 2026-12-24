@@ -1385,6 +1385,17 @@ entirely when no window is listening, which is why a headless
       JSON files: copy them, diff them, version-control them. The
       file lists each node's class, properties and the wires
       between them.</li>
+  <li id="tips-load-problems"><strong>Problems in the worksheet.</strong>
+      A bar with this text appears under the toolbar when an opened or
+      pasted worksheet holds something Pipnode cannot use: a node of an
+      unknown type, a wire on an input or output that does not exist, a
+      setting with an impossible value. <em>Details</em> lists all of
+      it. Nodes of an unknown type are kept as
+      <a href="PnPlaceholder.html">placeholders</a>, and unknown
+      settings are kept and saved again; the listed wires and values are
+      gone from the file once you save it.
+      <code>pipnode-run</code> prints the same list on standard
+      error.</li>
   <li><strong>Running headless.</strong> The companion
       <code>pipnode-run</code> binary loads a saved worksheet and
       runs the same message dispatch as the GUI without opening a

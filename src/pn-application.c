@@ -3180,17 +3180,23 @@ handle_editor_method_call (
         GError      *lerror  = NULL;
         PnFlow      *scratch;
         gboolean     ok;
+        gchar       *text;
 
         g_variant_get (parameters, "(&s)", &json);
 
         /* Validate by loading into a throwaway flow: the live document is
-         * never touched, but the answer reflects the real loader. */
+         * never touched, but the answer reflects the real loader.  What
+         * loads can still lose something; that is told as well. */
         scratch = pn_flow_new ();
         ok = pn_flow_load_from_data (scratch, json, &lerror);
+        if (ok)
+            text = g_strjoinv ("\n",
+                               (gchar **) pn_flow_get_load_problems (scratch));
+        else
+            text = g_strdup (lerror ? lerror->message : "invalid");
         g_dbus_method_invocation_return_value (
-                invocation,
-                g_variant_new ("(bs)", ok,
-                               ok ? "" : (lerror ? lerror->message : "invalid")));
+                invocation, g_variant_new ("(bs)", ok, text));
+        g_free (text);
         g_clear_error (&lerror);
         g_object_unref (scratch);
     }

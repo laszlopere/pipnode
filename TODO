@@ -1268,7 +1268,7 @@
                unchanged. The most valuable item of this list.
     [x] 95.2.  Keep unknown properties and unknown keys and write them back on
                save; now they are dropped with a warning at most.
-    [ ] 95.3.  Tell the user what a load dropped. A wire on a port the node
+    [x] 95.3.  Tell the user what a load dropped. A wire on a port the node
                does not have disappears without even a warning.
     [ ] 95.4.  Check scalar types when loading a property: a number for a
                string property becomes NULL, "7" for an integer becomes 0.

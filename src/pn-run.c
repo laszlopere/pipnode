@@ -207,6 +207,13 @@ main (
         return 1;
     }
 
+    {
+        const gchar *const *line = pn_flow_get_load_problems (flow);
+
+        for (; *line != NULL; line++)
+            g_printerr ("pipnode-run: %s: %s\n", path, *line);
+    }
+
     loop = g_main_loop_new (NULL, FALSE);
 
     /* SIGINT / SIGTERM cause a graceful unwind: the loop drops back

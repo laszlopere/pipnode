@@ -1057,6 +1057,24 @@ json_replace (gchar *json, const gchar *from, const gchar *to)
     return out;
 }
 
+static guint
+n_problems (PnFlow *flow)
+{
+    return g_strv_length ((gchar **) pn_flow_get_load_problems (flow));
+}
+
+/* Does one of the load problems contain @text? */
+static gboolean
+has_problem (PnFlow *flow, const gchar *text)
+{
+    const gchar *const *line = pn_flow_get_load_problems (flow);
+
+    for (; *line != NULL; line++)
+        if (strstr (*line, text) != NULL)
+            return TRUE;
+    return FALSE;
+}
+
 /* A file saved before port-count pruning can carry wires on outputs /
  * inputs the node no longer has.  Load and paste drop exactly those. */
 static void
@@ -1097,6 +1115,11 @@ test_load_drops_stale_port_wires (void)
     PN_CHECK (pn_flow_load_from_data (flow, json, NULL));
     PN_CHECK_CMPINT (pn_wire_store_get_length (pn_flow_get_wires (flow)),
                      ==, 1u);
+    PN_CHECK_CMPINT (n_problems (flow), ==, 2u);
+    PN_CHECK (has_problem (flow, "Wire from \"sr\" (PnShiftRegister) to "
+                                 "\"dst\" (PnExpression2) dropped: \"sr\" "
+                                 "(PnShiftRegister) has no output 4"));
+    PN_CHECK (has_problem (flow, "\"dst\" (PnExpression2) has no input 3"));
     wire = pn_wire_store_get_wire (pn_flow_get_wires (flow), 0);
     PN_CHECK_CMPINT (pn_wire_get_source_output (wire), ==, 1);
     PN_CHECK_CMPINT (pn_wire_get_target_input  (wire), ==, 1);
@@ -1245,6 +1268,109 @@ test_extras_paste (void)
     g_object_unref (flow);
 }
 
+/* ------------------------------------------------------------------ */
+/*  Load problems                                                      */
+/* ------------------------------------------------------------------ */
+
+static void
+on_load_problems (PnFlow *flow, const gchar *const *lines, gpointer data)
+{
+    gint *last = data;
+    (void) flow;
+    *last = (gint) g_strv_length ((gchar **) lines);
+}
+
+static void
+test_problem_kinds (void)
+{
+    static const gchar json[] =
+        "{\"nodes\": [7,"
+        "  {\"type\": \"PnNoSuchNode\", \"name\": \"lost\"},"
+        "  {\"type\": \"PnDebug\", \"name\": \"dbg\","
+        "   \"properties\": {\"format\": \"no-such-format\"}},"
+        "  {\"type\": \"PnInject\", \"name\": \"inj\"},"
+        "  {\"type\": \"PnInject\", \"name\": \"far\", \"worksheet\": \"S2\"}],"
+        " \"connections\": [\"x\","
+        "  {\"source\": \"inj\", \"target\": \"dbg\"},"
+        "  {\"source\": \"inj\", \"target\": \"nobody\"},"
+        "  {\"source\": \"far\", \"target\": \"dbg\"},"
+        "  {\"source\": \"inj\", \"target\": \"dbg\", \"target_input\": 1}],"
+        " \"globals\": {\"g1\": 5, \"g2\": {\"type\": \"date\", \"value\": 1}},"
+        " \"panel_layout\": {\"p1\": {\"x\": 1}}}";
+    PnFlow *flow = pn_flow_new ();
+    gint    last = -1;
+
+    g_signal_connect (flow, "load-problems",
+                      G_CALLBACK (on_load_problems), &last);
+    PN_CHECK_CMPINT (n_problems (flow), ==, 0u);
+
+    PN_CHECK (pn_flow_load_from_data (flow, json, NULL));
+    PN_CHECK (has_problem (flow, "Node entry 1 dropped"));
+    PN_CHECK (has_problem (flow, "\"lost\": unknown node type "
+                                 "\"PnNoSuchNode\""));
+    PN_CHECK (has_problem (flow, "\"dbg\" (PnDebug): \"no-such-format\" is no "
+                                 "value for \"format\""));
+    PN_CHECK (has_problem (flow, "Wire entry 1 dropped"));
+    PN_CHECK (has_problem (flow, "from inj to nobody"));
+    PN_CHECK (has_problem (flow, "different sheets"));
+    PN_CHECK (has_problem (flow, "has no input 2"));
+    PN_CHECK (has_problem (flow, "global \"g1\""));
+    PN_CHECK (has_problem (flow, "global \"g2\""));
+    PN_CHECK (has_problem (flow, "\"p1\" in \"panel_layout\""));
+    PN_CHECK_CMPINT (n_problems (flow), ==, 10u);
+    PN_CHECK_CMPINT (last, ==, 10);
+    PN_CHECK_CMPINT (pn_wire_store_get_length (pn_flow_get_wires (flow)),
+                     ==, 1u);
+    PN_CHECK_FALSE (pn_flow_is_modified (flow));
+    g_object_unref (flow);
+}
+
+static void
+test_problems_lifetime (void)
+{
+    static const gchar bad[] =
+        "{\"nodes\": [{\"type\": \"PnNoSuchNode\"}]}";
+    static const gchar good[] =
+        "{\"nodes\": [{\"type\": \"PnInject\", \"x-unknown\": 1,"
+        "              \"properties\": {\"zebra\": 2}}]}";
+    PnFlow    *flow    = pn_flow_new ();
+    PnHistory *history = pn_flow_get_history (flow);
+    gint       last    = -1;
+
+    g_signal_connect (flow, "load-problems",
+                      G_CALLBACK (on_load_problems), &last);
+
+    PN_CHECK (pn_flow_load_from_data (flow, bad, NULL));
+    PN_CHECK_CMPINT (last, ==, 1);
+
+    /* A failed load changes nothing. */
+    last = -1;
+    PN_CHECK_FALSE (pn_flow_load_from_data (flow, "{ nope", NULL));
+    PN_CHECK_CMPINT (last, ==, -1);
+    PN_CHECK_CMPINT (n_problems (flow), ==, 1u);
+
+    /* Undo reloads the unknown node without telling about it again. */
+    pn_node_store_remove (pn_flow_get_nodes (flow),
+                          pn_node_store_get_node (pn_flow_get_nodes (flow), 0));
+    pn_history_commit_now (history);
+    pn_history_undo (history);
+    PN_CHECK_CMPINT (pn_node_store_get_length (pn_flow_get_nodes (flow)),
+                     ==, 1u);
+    PN_CHECK_CMPINT (last, ==, -1);
+
+    /* A paste speaks up only with a problem. */
+    g_list_free (pn_flow_paste_from_string (flow, good, 0.0, 0.0, NULL));
+    PN_CHECK_CMPINT (last, ==, -1);
+    g_list_free (pn_flow_paste_from_string (flow, bad, 0.0, 0.0, NULL));
+    PN_CHECK_CMPINT (last, ==, 1);
+
+    /* What is kept is no problem; a clean load says so. */
+    PN_CHECK (pn_flow_load_from_data (flow, good, NULL));
+    PN_CHECK_CMPINT (last, ==, 0);
+    PN_CHECK_CMPINT (n_problems (flow), ==, 0u);
+    g_object_unref (flow);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1284,5 +1410,7 @@ main (int argc, char **argv)
     pn_test_add ("load_drops_stale_ports", test_load_drops_stale_port_wires);
     pn_test_add ("extras_roundtrip",      test_extras_roundtrip);
     pn_test_add ("extras_paste",          test_extras_paste);
+    pn_test_add ("problem_kinds",         test_problem_kinds);
+    pn_test_add ("problems_lifetime",     test_problems_lifetime);
     return pn_test_run ();
 }

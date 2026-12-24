@@ -60,6 +60,13 @@ struct _PnWindow
     GtkWidget   *worksheet;       /* alias for the active page's PnWorksheet */
     GtkWidget   *statusbar;
 
+    /* Bar under the toolbar, shown while there is something to say about
+     * the last load or paste: what of the document was dropped.  Not a
+     * dialog, because documents are also loaded with nobody there to
+     * close one (D-Bus, the panel applets' hidden engine). */
+    GtkWidget   *problems_bar;
+    GtkWidget   *problems_label;
+
     /* "Automation active" affordance (TODO #40.16).  A small badge packed
      * at the end of the statusbar that lights up whenever a non-read
      * D-Bus automation call (org.pipas.pipnode.Worksheet / .Editor) drives
@@ -1457,6 +1464,120 @@ status_set (
 }
 
 /* ------------------------------------------------------------------ */
+/*  Load problems                                                      */
+/* ------------------------------------------------------------------ */
+
+/** Show the whole list in a window of its own, as text to copy from. */
+static void
+show_problem_details (PnWindow *self)
+{
+    gchar     *text = g_object_get_data (G_OBJECT (self->problems_bar),
+                                         "problems");
+    GtkWidget *dialog;
+    GtkWidget *scrolled;
+    GtkWidget *view;
+
+    dialog = gtk_dialog_new_with_buttons (
+            "Problems in the Worksheet", GTK_WINDOW (self),
+            GTK_DIALOG_DESTROY_WITH_PARENT,
+            "_Close", GTK_RESPONSE_CLOSE, NULL);
+    gtk_window_set_default_size (GTK_WINDOW (dialog), 640, 320);
+
+    view = gtk_text_view_new ();
+    gtk_text_view_set_editable       (GTK_TEXT_VIEW (view), FALSE);
+    gtk_text_view_set_cursor_visible (GTK_TEXT_VIEW (view), FALSE);
+    gtk_text_view_set_wrap_mode      (GTK_TEXT_VIEW (view),
+                                      GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_pixels_below_lines (GTK_TEXT_VIEW (view), 6);
+    gtk_text_view_set_left_margin    (GTK_TEXT_VIEW (view), 8);
+    gtk_text_view_set_right_margin   (GTK_TEXT_VIEW (view), 8);
+    gtk_text_view_set_top_margin     (GTK_TEXT_VIEW (view), 8);
+    gtk_text_buffer_set_text (
+            gtk_text_view_get_buffer (GTK_TEXT_VIEW (view)),
+            text != NULL ? text : "", -1);
+
+    scrolled = gtk_scrolled_window_new (NULL, NULL);
+    gtk_container_add (GTK_CONTAINER (scrolled), view);
+    gtk_box_pack_start (
+            GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))),
+            scrolled, TRUE, TRUE, 0);
+
+    g_signal_connect (dialog, "response",
+                      G_CALLBACK (gtk_widget_destroy), NULL);
+    gtk_widget_show_all (dialog);
+}
+
+static void
+on_problems_bar_response (
+        GtkInfoBar *bar,
+        gint        response,
+        gpointer    user_data)
+{
+    if (response == GTK_RESPONSE_HELP)
+        show_problem_details (PN_WINDOW (user_data));
+    else
+        gtk_widget_hide (GTK_WIDGET (bar));
+}
+
+/** The bar, hidden until on_flow_load_problems() has something for it. */
+static GtkWidget *
+create_problems_bar (PnWindow *self)
+{
+    GtkWidget *bar = gtk_info_bar_new ();
+
+    gtk_info_bar_set_message_type (GTK_INFO_BAR (bar), GTK_MESSAGE_WARNING);
+    gtk_info_bar_set_show_close_button (GTK_INFO_BAR (bar), TRUE);
+    gtk_info_bar_add_button (GTK_INFO_BAR (bar), "_Details",
+                             GTK_RESPONSE_HELP);
+
+    self->problems_label = gtk_label_new (NULL);
+    gtk_label_set_xalign    (GTK_LABEL (self->problems_label), 0.0);
+    gtk_label_set_ellipsize (GTK_LABEL (self->problems_label),
+                             PANGO_ELLIPSIZE_END);
+    gtk_box_pack_start (
+            GTK_BOX (gtk_info_bar_get_content_area (GTK_INFO_BAR (bar))),
+            self->problems_label, TRUE, TRUE, 0);
+
+    g_signal_connect (bar, "response",
+                      G_CALLBACK (on_problems_bar_response), self);
+
+    /* Show the children, but not the bar with the rest of the window. */
+    gtk_widget_show_all (bar);
+    gtk_widget_hide (bar);
+    gtk_widget_set_no_show_all (bar, TRUE);
+    return bar;
+}
+
+static void
+on_flow_load_problems (
+        PnFlow             *flow,
+        const gchar *const *problems,
+        gpointer            user_data)
+{
+    PnWindow *self = PN_WINDOW (user_data);
+    guint     n    = g_strv_length ((gchar **) problems);
+    gchar    *text;
+    (void) flow;
+
+    if (n == 0)
+    {
+        gtk_widget_hide (self->problems_bar);
+        return;
+    }
+
+    text = n == 1
+        ? g_strdup (problems[0])
+        : g_strdup_printf ("%u problems in the worksheet: %s; …",
+                           n, problems[0]);
+    gtk_label_set_text (GTK_LABEL (self->problems_label), text);
+    g_free (text);
+
+    g_object_set_data_full (G_OBJECT (self->problems_bar), "problems",
+                            g_strjoinv ("\n", (gchar **) problems), g_free);
+    gtk_widget_show (self->problems_bar);
+}
+
+/* ------------------------------------------------------------------ */
 /*  Action handlers                                                    */
 /* ------------------------------------------------------------------ */
 
@@ -1478,6 +1599,7 @@ action_new (
      * panel-editor-visible-changed signal closes the panel editor tab. */
     pn_flow_clear (self->flow);
     g_clear_pointer (&self->current_path, g_free);
+    gtk_widget_hide (self->problems_bar);
 
     update_window_title (self);
     status_set (self, "New worksheet");
@@ -4564,6 +4686,9 @@ pn_window_constructed (GObject *object)
     self->toolbar = create_toolbar (self);
     gtk_box_pack_start (GTK_BOX (vbox), self->toolbar, FALSE, FALSE, 0);
 
+    self->problems_bar = create_problems_bar (self);
+    gtk_box_pack_start (GTK_BOX (vbox), self->problems_bar, FALSE, FALSE, 0);
+
     /* Editor row: a horizontal pane that carries the document
      * notebook on the left and the (optionally-visible) debug pane
      * on the right.  The notebook hosts one tab per spreadsheet-style
@@ -4621,6 +4746,8 @@ pn_window_constructed (GObject *object)
                       G_CALLBACK (on_flow_active_sheet_changed), self);
     g_signal_connect (self->flow, "modified-changed",
                       G_CALLBACK (on_flow_modified_changed), self);
+    g_signal_connect (self->flow, "load-problems",
+                      G_CALLBACK (on_flow_load_problems), self);
     g_signal_connect (self->flow, "panel-editor-visible-changed",
                       G_CALLBACK (on_flow_panel_editor_visible), self);
     g_signal_connect (self->flow, "desktop-editor-visible-changed",
@@ -5349,6 +5476,7 @@ pn_window_new_document (PnWindow *self)
      * explicit SaveAs. */
     pn_flow_clear (self->flow);
     g_clear_pointer (&self->current_path, g_free);
+    gtk_widget_hide (self->problems_bar);
 
     update_window_title (self);
     status_set (self, "New worksheet");

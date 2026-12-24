@@ -175,10 +175,12 @@ def run_test() -> None:
             fail("GetWorksheetJson did not carry the active sheet's nodes")
 
         # ValidateJson: the document we just read validates; garbage does not.
-        ok, _ = ed(bus, "ValidateJson",
+        ok, msg = ed(bus, "ValidateJson",
                    GLib.Variant("(s)", (doc,)), "(bs)").unpack()
         if not ok:
             fail("ValidateJson rejected a document GetDocumentJson produced")
+        if msg:
+            fail(f"ValidateJson found problems in a clean document: {msg}")
         bad_ok, bad_msg = ed(bus, "ValidateJson",
                              GLib.Variant("(s)", ("{ not json",)),
                              "(bs)").unpack()
@@ -186,6 +188,12 @@ def run_test() -> None:
             fail("ValidateJson accepted malformed JSON")
         if not bad_msg:
             fail("ValidateJson reported no error message for bad JSON")
+        # A document that loads with a loss is valid, but says so.
+        odd_ok, odd_msg = ed(bus, "ValidateJson", GLib.Variant("(s)", (
+                json.dumps({"nodes": [{"type": "PnNoSuchNode"}]}),)),
+                "(bs)").unpack()
+        if not odd_ok or 'unknown node type "PnNoSuchNode"' not in odd_msg:
+            fail(f"ValidateJson on an unknown node type: {odd_ok}, {odd_msg!r}")
         # Validation must not have touched the live document.
         if node_count(bus) != 2:
             fail("ValidateJson mutated the live document")

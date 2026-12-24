@@ -92,6 +92,21 @@ gboolean     pn_flow_load_from_file (PnFlow      *self,
                                      GError     **error);
 
 /**
+ * pn_flow_get_load_problems:
+ * @self: the flow
+ *
+ * What the last successful load or paste could not take over from the
+ * document as it stood -- nodes of an unknown type, dropped wires, values
+ * that do not fit their property -- as lines to show to the user.  The
+ * "load-problems" signal carries the same list.  Undo and redo leave it
+ * alone.
+ *
+ * Returns: (transfer none) (array zero-terminated=1): the lines, none
+ *   when all went well; valid until the next load or paste.
+ */
+const gchar *const *pn_flow_get_load_problems (PnFlow *self);
+
+/**
  * pn_flow_save_to_file:
  * @self: the flow
  * @path: filesystem path to write to

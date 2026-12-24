@@ -32,6 +32,7 @@
 #include "pn-desktop-geometry.h"
 
 #include <json-glib/json-glib.h>
+#include <string.h>
 
 /* Headless split (TODO #23): the serializer is GTK-free.  Every colour
  * property in the tree -- the base node "color" and all the dual-nature
@@ -118,6 +119,10 @@ struct _PnFlow
      * on save.  %NULL when there are none. */
     JsonObject  *extra_members;
 
+    /* What the last load or paste could not take over from the document,
+     * one readable line each.  Never %NULL. */
+    gchar      **load_problems;
+
     /* Undo/redo for this document.  Created with the flow and owned by
      * it; the funnel below feeds it edits and the clear/load paths reset
      * it (skipping the work while it is replaying a snapshot). */
@@ -149,6 +154,7 @@ enum {
     SIG_PANEL_LAYOUT_CHANGED,
     SIG_DESKTOP_EDITOR_VISIBLE,
     SIG_DESKTOP_LAYOUT_CHANGED,
+    SIG_LOAD_PROBLEMS,
     N_SIGNALS,
 };
 
@@ -165,6 +171,62 @@ flow_error_quark (void)
 }
 
 #define PN_FLOW_ERROR (flow_error_quark ())
+
+/* ------------------------------------------------------------------ */
+/*  Load problems                                                      */
+/*                                                                     */
+/*  A load or paste collects what it had to leave out in an array of   */
+/*  lines for the user and hands it over at its end.                   */
+/* ------------------------------------------------------------------ */
+
+static void add_problem (GPtrArray   *problems,
+                         const gchar *format,
+                         ...) G_GNUC_PRINTF (2, 3);
+
+static void
+add_problem (GPtrArray *problems, const gchar *format, ...)
+{
+    va_list args;
+
+    va_start (args, format);
+    g_ptr_array_add (problems, g_strdup_vprintf (format, args));
+    va_end (args);
+}
+
+/** @node as a problem line names it.  Free with g_free(). */
+static gchar *
+problem_node_label (PnNode *node)
+{
+    const gchar *name = pn_node_get_name (node);
+    const gchar *type = PN_IS_PLACEHOLDER (node)
+        ? pn_placeholder_get_type_name (PN_PLACEHOLDER (node))
+        : G_OBJECT_TYPE_NAME (node);
+
+    return name != NULL && *name != '\0'
+        ? g_strdup_printf ("\"%s\" (%s)", name, type)
+        : g_strdup (type);
+}
+
+/** Make @problems (transfer full) those of the load or paste that just
+ *  finished, and tell the host. */
+static void
+flow_take_problems (PnFlow *self, GPtrArray *problems, gboolean emit)
+{
+    g_ptr_array_add (problems, NULL);
+    g_strfreev (self->load_problems);
+    self->load_problems = (gchar **) g_ptr_array_free (problems, FALSE);
+
+    if (emit)
+        g_signal_emit (self, signals[SIG_LOAD_PROBLEMS], 0,
+                       self->load_problems);
+}
+
+/** A problem array; g_ptr_array_unref() frees it with its lines. */
+static GPtrArray *
+new_problems (void)
+{
+    return g_ptr_array_new_with_free_func (g_free);
+}
 
 /* ------------------------------------------------------------------ */
 /*  Default-naming                                                     */
@@ -624,7 +686,8 @@ layout_list_positions (GHashTable *layout)
 static void
 layout_load_json (GHashTable  *layout,
                   JsonObject  *obj,
-                  const gchar *member)
+                  const gchar *member,
+                  GPtrArray   *problems)
 {
     JsonObject *lay;
     GList      *members;
@@ -644,13 +707,16 @@ layout_load_json (GHashTable  *layout,
         JsonObject  *entry;
         PnLayoutPos *pos;
 
-        if (uid == NULL || *uid == '\0' || !JSON_NODE_HOLDS_OBJECT (enode))
-            continue;
-
-        entry = json_node_get_object (enode);
-        if (!json_object_has_member (entry, "x")
+        entry = JSON_NODE_HOLDS_OBJECT (enode)
+            ? json_node_get_object (enode) : NULL;
+        if (*uid == '\0' || entry == NULL
+            || !json_object_has_member (entry, "x")
             || !json_object_has_member (entry, "y"))
+        {
+            add_problem (problems, "Malformed entry \"%s\" in \"%s\" "
+                         "dropped", uid, member);
             continue;
+        }
 
         pos    = g_new0 (PnLayoutPos, 1);
         pos->x = json_object_get_double_member (entry, "x");
@@ -1160,16 +1226,35 @@ on_node_port_count_changed (
 /* Do both ends of a wire read from a file or the clipboard name ports
  * the nodes actually have?  A file saved before port-count pruning
  * existed can carry wires on inputs/outputs that were since removed;
- * the loaders drop those instead of restoring dead wires. */
+ * the loaders drop those instead of restoring dead wires, and say so
+ * in @problems. */
 static gboolean
 wire_ports_in_range (
-        PnNode *src,
-        gint    src_output,
-        PnNode *dst,
-        gint    dst_input)
+        PnNode    *src,
+        gint       src_output,
+        PnNode    *dst,
+        gint       dst_input,
+        GPtrArray *problems)
 {
-    return src_output < pn_node_get_n_outputs (src) &&
-           dst_input  < pn_node_get_n_inputs  (dst);
+    const gboolean no_output = src_output >= pn_node_get_n_outputs (src);
+    gchar         *from;
+    gchar         *to;
+
+    if (!no_output && dst_input < pn_node_get_n_inputs (dst))
+        return TRUE;
+
+    /* Ports are counted from 1 for the user, like the "value1" default
+     * name of the first input. */
+    from = problem_node_label (src);
+    to   = problem_node_label (dst);
+    add_problem (problems, "Wire from %s to %s dropped: %s has no %s %d",
+                 from, to,
+                 no_output ? from : to,
+                 no_output ? "output" : "input",
+                 (no_output ? src_output : dst_input) + 1);
+    g_free (from);
+    g_free (to);
+    return FALSE;
 }
 
 /* A placeholder does not know what ports its unknown type has; give it
@@ -1717,11 +1802,12 @@ node_to_json (PnNode *node)
 }
 
 /** Build a #PnNode from its JSON representation.  An unknown type gives
- *  a #PnPlaceholder.  Returns %NULL on failure with @error set;
+ *  a #PnPlaceholder.  What is lost is added to @problems.  Returns %NULL on failure with @error set;
  *  otherwise the caller owns the new node. */
 static PnNode *
 node_from_json (
         JsonObject *obj,
+        GPtrArray  *problems,
         GError    **error)
 {
     const gchar *type_name;
@@ -1743,11 +1829,7 @@ node_from_json (
                                         type_name);
 
     if (type == G_TYPE_INVALID || !g_type_is_a (type, PN_TYPE_NODE))
-    {
-        g_warning ("pn-flow: unknown node type \"%s\"; keeping the node as "
-                   "a placeholder", type_name);
         node = PN_NODE (pn_placeholder_new (obj));
-    }
     else
         node = pn_node_factory_create_for_type (
                 pn_node_factory_get_default (), type);
@@ -1784,6 +1866,16 @@ node_from_json (
         const gchar *nm = json_object_get_string_member (obj, "name");
         if (nm != NULL)
             pn_node_set_name (node, nm);
+    }
+
+    if (PN_IS_PLACEHOLDER (node))
+    {
+        const gchar *nm = pn_node_get_name (node);
+
+        add_problem (problems, "%s%s%sunknown node type \"%s\"; the node is "
+                     "kept, but does nothing",
+                     nm != NULL ? "\"" : "", nm != NULL ? nm : "",
+                     nm != NULL ? "\": " : "", type_name);
     }
 
     /* Older worksheets predate this field — leave the init-time
@@ -1871,10 +1963,17 @@ node_from_json (
             if (json_to_gvalue (jn, pspec, &value))
                 g_object_set_property (G_OBJECT (node), key, &value);
             else
-                g_warning ("pn-flow: property %s::%s — JSON value does "
-                           "not match expected type %s",
-                           type_name, key,
-                           g_type_name (G_PARAM_SPEC_VALUE_TYPE (pspec)));
+            {
+                gchar *label = problem_node_label (node);
+                gchar *text  = json_to_string (jn, FALSE);
+
+                if (g_utf8_strlen (text, -1) > 60)
+                    strcpy (g_utf8_offset_to_pointer (text, 57), "...");
+                add_problem (problems, "%s: %s is no value for \"%s\"; "
+                             "the default is used", label, text, key);
+                g_free (label);
+                g_free (text);
+            }
             g_value_unset (&value);
         }
         g_list_free (members);
@@ -2007,6 +2106,13 @@ pn_flow_clear (PnFlow *self)
      * it.  A snapshot replay must keep its history, hence the guard. */
     if (self->history != NULL && !pn_history_is_restoring (self->history))
         pn_history_clear (self->history);
+}
+
+const gchar *const *
+pn_flow_get_load_problems (PnFlow *self)
+{
+    g_return_val_if_fail (PN_IS_FLOW (self), NULL);
+    return (const gchar *const *) self->load_problems;
 }
 
 void
@@ -2246,6 +2352,7 @@ flow_load_from_object (
     GPtrArray  *new_wires;
     GHashTable *by_name;
     GHashTable *by_uuid;
+    GPtrArray  *problems;
     guint       n;
     guint       i;
 
@@ -2256,6 +2363,7 @@ flow_load_from_object (
     new_wires = g_ptr_array_new_with_free_func (g_object_unref);
     by_name   = g_hash_table_new (g_str_hash, g_str_equal);
     by_uuid   = g_hash_table_new (g_str_hash, g_str_equal);
+    problems  = new_problems ();
 
     nodes_arr = json_object_has_member (obj, "nodes")
         ? json_object_get_array_member (obj, "nodes")
@@ -2270,10 +2378,14 @@ flow_load_from_object (
         const gchar *nm;
 
         if (!JSON_NODE_HOLDS_OBJECT (entry))
+        {
+            add_problem (problems, "Node entry %u dropped: not an object",
+                         i + 1);
             continue;
+        }
 
         node_obj = json_node_get_object (entry);
-        node     = node_from_json (node_obj, error);
+        node     = node_from_json (node_obj, problems, error);
         if (node == NULL)
             goto fail;
 
@@ -2317,7 +2429,11 @@ flow_load_from_object (
         PnWire      *wire;
 
         if (!JSON_NODE_HOLDS_OBJECT (entry))
+        {
+            add_problem (problems, "Wire entry %u dropped: not an object",
+                         i + 1);
             continue;
+        }
 
         cobj     = json_node_get_object (entry);
         src_id   = json_object_has_member (cobj, "source_id")
@@ -2355,8 +2471,8 @@ flow_load_from_object (
 
         if (src == NULL || dst == NULL)
         {
-            g_warning ("pn-flow: connection refers to unknown node "
-                       "(%s -> %s); skipping",
+            add_problem (problems, "Wire dropped: it refers to a node that "
+                         "is not there (from %s to %s)",
                        src_id != NULL ? src_id : (src_name ? src_name : "?"),
                        dst_id != NULL ? dst_id : (dst_name ? dst_name : "?"));
             continue;
@@ -2369,21 +2485,22 @@ flow_load_from_object (
         if (g_strcmp0 (pn_node_get_worksheet (src),
                        pn_node_get_worksheet (dst)) != 0)
         {
-            const gchar *src_uid = pn_node_get_uuid (src);
-            const gchar *dst_uid = pn_node_get_uuid (dst);
-            g_warning ("pn-flow: dropping cross-sheet wire %s -> %s "
-                       "(sheets %s vs %s)",
-                       src_uid != NULL ? src_uid : "?",
-                       dst_uid != NULL ? dst_uid : "?",
-                       pn_node_get_worksheet (src),
-                       pn_node_get_worksheet (dst));
+            gchar *from = problem_node_label (src);
+            gchar *to   = problem_node_label (dst);
+
+            add_problem (problems, "Wire from %s to %s dropped: they are on "
+                         "different sheets, \"%s\" and \"%s\"", from, to,
+                         pn_node_get_worksheet (src),
+                         pn_node_get_worksheet (dst));
+            g_free (from);
+            g_free (to);
             continue;
         }
 
         /* A wire on a port the node no longer has (a stale wire from
          * before port-count pruning) carries nothing; drop it. */
         wire_grow_placeholders (src, src_output, dst, dst_input);
-        if (!wire_ports_in_range (src, src_output, dst, dst_input))
+        if (!wire_ports_in_range (src, src_output, dst, dst_input, problems))
             continue;
 
         wire = pn_wire_new_ports (src, src_output, dst, dst_input);
@@ -2406,8 +2523,10 @@ flow_load_from_object (
      * node-added handler fires.  pn_flow_clear above emptied the tables.
      * Malformed entries are skipped so a hand-edited file degrades
      * gracefully. */
-    layout_load_json (self->panel_layout,   obj, "panel_layout");
-    layout_load_json (self->desktop_layout, obj, "desktop_layout");
+    layout_load_json (self->panel_layout,   obj, "panel_layout",
+                      problems);
+    layout_load_json (self->desktop_layout, obj, "desktop_layout",
+                      problems);
 
     /* The desktop window the layout above is arranged for.  Absent (or
      * malformed) members leave the defaults pn_flow_clear just restored. */
@@ -2555,20 +2674,26 @@ flow_load_from_object (
             JsonNode    *vnode;
             GValue      *val;
 
-            if (name == NULL || *name == '\0'
-                || !JSON_NODE_HOLDS_OBJECT (enode))
-                continue;
-
-            entry = json_node_get_object (enode);
-            if (!json_object_has_member (entry, "type")
+            entry = JSON_NODE_HOLDS_OBJECT (enode)
+                ? json_node_get_object (enode) : NULL;
+            if (*name == '\0' || entry == NULL
+                || !json_object_has_member (entry, "type")
                 || !json_object_has_member (entry, "value"))
+            {
+                add_problem (problems, "Malformed document global \"%s\" "
+                             "dropped", name);
                 continue;
+            }
 
             type = gtype_from_global_nick (
                     json_object_get_string_member (entry, "type"));
             vnode = json_object_get_member (entry, "value");
             if (type == G_TYPE_INVALID || !JSON_NODE_HOLDS_VALUE (vnode))
+            {
+                add_problem (problems, "Document global \"%s\" dropped: "
+                             "unknown type or value", name);
                 continue;
+            }
 
             val = g_new0 (GValue, 1);
             g_value_init (val, type);
@@ -2627,9 +2752,17 @@ flow_load_from_object (
     if (self->history != NULL && !pn_history_is_restoring (self->history))
         pn_history_clear (self->history);
 
+    /* Undo and redo replay what the user was told about already.  An
+     * empty list is news too: it retires the one of the last document. */
+    if (self->history != NULL && pn_history_is_restoring (self->history))
+        g_ptr_array_unref (problems);
+    else
+        flow_take_problems (self, problems, TRUE);
+
     return TRUE;
 
 fail:
+    g_ptr_array_unref  (problems);
     g_ptr_array_unref  (new_wires);
     g_ptr_array_unref  (new_nodes);
     g_hash_table_destroy (by_name);
@@ -2997,6 +3130,7 @@ pn_flow_paste_from_string (
     GHashTable  *by_old_name; /* old-name -> PnNode* (borrowed) */
     GHashTable  *by_old_uuid; /* clipboard-uuid -> PnNode* (borrowed) */
     GList       *added = NULL;
+    GPtrArray   *problems;
     guint        n;
     guint        i;
 
@@ -3024,7 +3158,8 @@ pn_flow_paste_from_string (
         return NULL;
     }
 
-    obj = json_node_get_object (root);
+    obj      = json_node_get_object (root);
+    problems = new_problems ();
 
     by_old_name = g_hash_table_new_full (g_str_hash, g_str_equal,
                                          g_free, NULL);
@@ -3046,10 +3181,14 @@ pn_flow_paste_from_string (
         const gchar *old_name;
 
         if (!JSON_NODE_HOLDS_OBJECT (entry))
+        {
+            add_problem (problems, "Node entry %u dropped: not an object",
+                         i + 1);
             continue;
+        }
 
         node_obj = json_node_get_object (entry);
-        node     = node_from_json (node_obj, error);
+        node     = node_from_json (node_obj, problems, error);
         if (node == NULL)
             goto fail;
 
@@ -3117,7 +3256,11 @@ pn_flow_paste_from_string (
         PnWire      *wire;
 
         if (!JSON_NODE_HOLDS_OBJECT (entry))
+        {
+            add_problem (problems, "Wire entry %u dropped: not an object",
+                         i + 1);
             continue;
+        }
 
         cobj     = json_node_get_object (entry);
         src_id   = json_object_has_member (cobj, "source_id")
@@ -3152,15 +3295,15 @@ pn_flow_paste_from_string (
 
         if (src == NULL || dst == NULL)
         {
-            g_warning ("pn-flow: pasted connection refers to unknown "
-                       "node (%s -> %s); skipping",
+            add_problem (problems, "Wire dropped: it refers to a node that "
+                         "is not there (from %s to %s)",
                        src_id != NULL ? src_id : (src_name ? src_name : "?"),
                        dst_id != NULL ? dst_id : (dst_name ? dst_name : "?"));
             continue;
         }
 
         wire_grow_placeholders (src, src_output, dst, dst_input);
-        if (!wire_ports_in_range (src, src_output, dst, dst_input))
+        if (!wire_ports_in_range (src, src_output, dst, dst_input, problems))
             continue;
 
         wire = pn_wire_new_ports (src, src_output, dst, dst_input);
@@ -3174,9 +3317,13 @@ pn_flow_paste_from_string (
     g_hash_table_destroy (by_old_uuid);
     g_object_unref (parser);
 
+    /* A clean paste says nothing about the document it went into. */
+    flow_take_problems (self, problems, problems->len > 0);
+
     return g_list_reverse (added);
 
 fail:
+    g_ptr_array_unref (problems);
     g_hash_table_destroy (by_old_name);
     g_hash_table_destroy (by_old_uuid);
     g_list_free (added);
@@ -3205,6 +3352,7 @@ pn_flow_finalize (GObject *object)
     g_clear_pointer (&self->desktop_layout, g_hash_table_destroy);
     g_clear_pointer (&self->desktop_title, g_free);
     g_clear_pointer (&self->extra_members, json_object_unref);
+    g_clear_pointer (&self->load_problems, g_strfreev);
 
     G_OBJECT_CLASS (pn_flow_parent_class)->finalize (object);
 }
@@ -3327,6 +3475,17 @@ pn_flow_class_init (PnFlowClass *klass)
             G_SIGNAL_RUN_LAST,
             0, NULL, NULL, NULL,
             G_TYPE_NONE, 0);
+
+    /* What the load that just finished could not take over from the
+     * document (see pn_flow_get_load_problems()), empty when all went
+     * well.  A paste raises it only when there is something to say, and
+     * undo/redo never does. */
+    signals[SIG_LOAD_PROBLEMS] = g_signal_new (
+            "load-problems",
+            PN_TYPE_FLOW,
+            G_SIGNAL_RUN_LAST,
+            0, NULL, NULL, NULL,
+            G_TYPE_NONE, 1, G_TYPE_STRV);
 }
 
 static void
@@ -3350,6 +3509,7 @@ pn_flow_init (PnFlow *self)
     self->desktop_width  = PN_DE_WINDOW_DEFAULT_WIDTH;
     self->desktop_height = PN_DE_WINDOW_DEFAULT_HEIGHT;
     self->desktop_title  = g_strdup ("");
+    self->load_problems  = g_new0 (gchar *, 1);
 
     g_signal_connect (self->nodes, "node-added",
                       G_CALLBACK (on_node_added), self);
