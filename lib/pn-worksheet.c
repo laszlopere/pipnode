@@ -142,6 +142,15 @@ struct _PnWorksheet
     double  drag_offset_y;
     GArray *drag_anchors;
 
+    /** The #PnKnob whose dial was pressed, owned; %NULL when none is.  It
+     *  turns once the pointer has moved PN_KNOB_DRAG_THRESHOLD away
+     *  (#knob_turning).  #knob_press_y is the widget-space point the
+     *  travel is measured from.  The undo history is frozen while it
+     *  turns, so the whole drag is one step. */
+    PnKnob  *drag_knob;
+    gboolean knob_turning;
+    double   knob_press_y;
+
     /** Comment-box resize state.  %resize_comment is %NULL when no resize
      *  is in progress; otherwise it owns a reference to the #PnComment
      *  whose corner is being dragged.  %resize_edge records which
@@ -465,6 +474,11 @@ static void zoom_current_rect (PnWorksheet *self,
 #define PN_ZOOM_MIN        0.25
 #define PN_ZOOM_MAX        4.00
 #define PN_ZOOM_STEP       1.10
+
+/* How far, in pixels, the pointer has to go to turn a knob through its
+ * whole range, and how far before the knob starts to turn at all. */
+#define PN_KNOB_DRAG_LENGTH     150.0
+#define PN_KNOB_DRAG_THRESHOLD    3.0
 
 /* One mouse-wheel tick over a maximized oscilloscope knob stands in for
  * this many pixels of vertical drag (the sign carries the direction), so
@@ -3882,6 +3896,22 @@ on_flow_debug_message (
     g_signal_emit (self, signals[SIG_DEBUG_MESSAGE], 0, text);
 }
 
+/** Let the pressed knob go, if there is one. */
+static void
+knob_drag_end (PnWorksheet *self)
+{
+    if (self->drag_knob == NULL)
+        return;
+
+    if (self->knob_turning)
+    {
+        self->knob_turning = FALSE;
+        pn_knob_drag_end (self->drag_knob);
+        pn_flow_history_thaw (self->flow);
+    }
+    g_clear_object (&self->drag_knob);
+}
+
 /** Drop any reference to @node from the selection and from the
  *  in-progress drag once a node is removed from the store. */
 static void
@@ -3918,6 +3948,9 @@ on_node_removed_from_store (
         self->resize_edge = PN_RESIZE_NONE;
         pn_flow_history_thaw (self->flow);
     }
+
+    if ((PnNode *) self->drag_knob == node)
+        knob_drag_end (self);
 
     if ((PnNode *) self->pressed_inject == node)
         g_clear_object (&self->pressed_inject);
@@ -5224,7 +5257,8 @@ on_query_tooltip (
 
     (void) user_data;
 
-    if (keyboard_mode || self->zoomed_node != NULL)
+    if (keyboard_mode || self->zoomed_node != NULL
+        || self->drag_knob != NULL)
         return FALSE;
 
     knob = hit_test_knob (self, x, y);
@@ -5887,6 +5921,7 @@ on_button_press (
              * have armed a drag; cancel it so releasing the dialog
              * does not snap the node to a stale offset. */
             drag_end (self);
+            knob_drag_end (self);
             g_clear_object (&self->wire_source);
             g_clear_object (&self->wire_dest);
 
@@ -5989,6 +6024,17 @@ on_button_press (
     {
         selection_clear (self);
         selection_add (self, body_hit);
+    }
+
+    /* The dial of a knob: a drag turns it instead of moving the node. */
+    if (PN_IS_KNOB (body_hit)
+        && pn_knob_hit_knob (PN_KNOB (body_hit), wx, wy))
+    {
+        knob_drag_end (self);
+        self->drag_knob    = PN_KNOB (g_object_ref (body_hit));
+        self->knob_press_y = event->y;
+        gtk_widget_queue_draw (widget);
+        return GDK_EVENT_STOP;
     }
 
     drag_begin (self, body_hit, wx, wy);
@@ -6094,6 +6140,33 @@ on_motion_notify (
         pn_oscilloscope_drag_knob (osc, self->osc_knob, self->osc_fine,
                                    dy, crt.h);
         gtk_widget_queue_draw (widget);
+        return GDK_EVENT_STOP;
+    }
+
+    /* Knob drag: up turns it toward max, whatever the canvas zoom. */
+    if (self->drag_knob != NULL)
+    {
+        /* The release went elsewhere. */
+        if ((event->state & GDK_BUTTON1_MASK) == 0)
+        {
+            knob_drag_end (self);
+            return GDK_EVENT_STOP;
+        }
+
+        if (!self->knob_turning)
+        {
+            if (ABS (event->y - self->knob_press_y) < PN_KNOB_DRAG_THRESHOLD)
+                return GDK_EVENT_STOP;
+
+            /* Measured from here, so that the knob does not jump. */
+            self->knob_turning = TRUE;
+            self->knob_press_y = event->y;
+            pn_flow_history_freeze (self->flow);
+            pn_knob_drag_begin (self->drag_knob);
+        }
+
+        pn_knob_drag (self->drag_knob,
+                      (self->knob_press_y - event->y) / PN_KNOB_DRAG_LENGTH);
         return GDK_EVENT_STOP;
     }
 
@@ -6261,6 +6334,12 @@ on_button_release (
     if (self->osc_drag)
     {
         self->osc_drag = FALSE;
+        return GDK_EVENT_STOP;
+    }
+
+    if (self->drag_knob != NULL)
+    {
+        knob_drag_end (self);
         return GDK_EVENT_STOP;
     }
 
@@ -7136,6 +7215,7 @@ pn_worksheet_finalize (GObject *object)
     PnWorksheet *self = PN_WORKSHEET (object);
 
     g_clear_object  (&self->drag_pivot);
+    g_clear_object  (&self->drag_knob);
     g_clear_object  (&self->resize_comment);
     g_clear_object  (&self->drag_preview_node);
     g_clear_object  (&self->wire_source);

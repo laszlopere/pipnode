@@ -1319,7 +1319,7 @@
                knob stands there already, so a knob and a device can be wired
                in a ring. Wires into a knob in a peth-nodes file are lost
                without it.
-    [ ] 98.6.  Knob: turn by dragging, not only by the wheel, and show the
+    [x] 98.6.  Knob: turn by dragging, not only by the wheel, and show the
                value while turning.
     [ ] 98.7.  Inject "at-start": send once when the worksheet starts. There
                is no one-shot constant source now.

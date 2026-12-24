@@ -50,6 +50,9 @@
 
 #define PN_KNOB_RESERVED_RIGHT  (2.0 * PN_KNOB_RADIUS + PN_KNOB_RIGHT_PAD + 6.0)
 
+/* Clear of the icon panel. */
+#define PN_KNOB_VALUE_LEFT      44.0
+
 /* The knob's pointer sweeps 270 degrees with the dead zone at the
  * bottom: minimum parks the indicator at the 7-o'clock position,
  * maximum at 5-o'clock, passing straight up (12-o'clock) at the
@@ -126,6 +129,55 @@ paint_knob (
     cairo_stroke (cr);
 }
 
+/** The value and its unit on a dark plate over the node's label, between
+ *  the icon and the dial. */
+static void
+paint_value (
+        PnKnob  *self,
+        cairo_t *cr,
+        double   x,
+        double   y,
+        double   w,
+        double   h)
+{
+    const double          px     = x + PN_KNOB_VALUE_LEFT;
+    const double          pw     = w - PN_KNOB_VALUE_LEFT
+                                     - PN_KNOB_RESERVED_RIGHT;
+    const double          ph     = 24.0;
+    const double          py     = y + (h - ph) * 0.5;
+    const double          r      = 5.0;
+    PangoLayout          *layout = pango_cairo_create_layout (cr);
+    PangoFontDescription *desc   = pango_font_description_from_string (
+                                           "Sans Bold");
+    gchar                *text   = pn_knob_dup_value_text (self);
+    int                   th;
+
+    pango_font_description_set_absolute_size (desc, 13.0 * PANGO_SCALE);
+    pango_layout_set_font_description (layout, desc);
+    pango_layout_set_text (layout, text, -1);
+    pango_layout_set_width (layout, (int) ((pw - 6.0) * PANGO_SCALE));
+    pango_layout_set_alignment (layout, PANGO_ALIGN_CENTER);
+    pango_layout_set_ellipsize (layout, PANGO_ELLIPSIZE_END);
+    pango_layout_get_pixel_size (layout, NULL, &th);
+
+    cairo_new_sub_path (cr);
+    cairo_arc (cr, px + pw - r, py + r,      r, -G_PI_2, 0.0);
+    cairo_arc (cr, px + pw - r, py + ph - r, r, 0.0,     G_PI_2);
+    cairo_arc (cr, px + r,      py + ph - r, r, G_PI_2,  G_PI);
+    cairo_arc (cr, px + r,      py + r,      r, G_PI,    3.0 * G_PI_2);
+    cairo_close_path (cr);
+    cairo_set_source_rgb (cr, 0.13, 0.14, 0.17);
+    cairo_fill (cr);
+
+    cairo_set_source_rgb (cr, 1.0, 1.0, 1.0);
+    cairo_move_to (cr, px + 3.0, py + (ph - th) * 0.5);
+    pango_cairo_show_layout (cr, layout);
+
+    g_free (text);
+    pango_font_description_free (desc);
+    g_object_unref (layout);
+}
+
 static void
 pn_knob_paint_header_overlay (
         PnNode  *node,
@@ -140,6 +192,9 @@ pn_knob_paint_header_overlay (
     const double cy   = y + h * 0.5;
 
     paint_knob (cr, cx, cy, PN_KNOB_RADIUS, pn_knob_get_value_fraction (self));
+
+    if (pn_knob_is_turning (self))
+        paint_value (self, cr, x, y, w, h);
 }
 
 /* ------------------------------------------------------------------ */

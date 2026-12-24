@@ -75,6 +75,11 @@
 /* A position this close to a grid point, in steps, is on it. */
 #define PN_KNOB_GRID_EPSILON      1e-9
 
+/* How long after the last turn by hand the knob still counts as being
+ * turned.  Long enough for a device to report the positions it was sent
+ * on the way. */
+#define PN_KNOB_TURNING_MS        1000
+
 /* Most decimals the value is shown with. */
 #define PN_KNOB_MAX_DECIMALS      9
 
@@ -100,6 +105,17 @@ struct _PnKnob
 
     /* Shown after the value; never NULL. */
     gchar  *unit;
+
+    /* A drag of the dial, and the value it started from. */
+    gboolean dragging;
+    gdouble  drag_from;
+
+    /* Timeout that ends the turning by hand; 0 when not running. */
+    guint    turning_id;
+
+    /* The last number that came in while the knob was turned by hand. */
+    gboolean has_held;
+    gdouble  held_value;
 
     /* Main-loop source id of the one-shot "announce my initial value"
      * idle scheduled in constructed(); 0 once it has fired or been
@@ -157,6 +173,21 @@ value_fraction (PnKnob *self)
     return t;
 }
 
+/** The @k-th grid point, counted from min toward higher values. */
+static gdouble
+grid_point (PnKnob *self, gdouble k)
+{
+    const gdouble v = self->min_value + k * self->step;
+    gchar         buf[G_ASCII_DTOSTR_BUF_SIZE];
+
+    if (fabs (v) < self->step * PN_KNOB_GRID_EPSILON)
+        return 0.0;
+
+    /* 0.3, not 0.30000000000000004. */
+    g_ascii_formatd (buf, sizeof buf, "%.12g", v);
+    return g_ascii_strtod (buf, NULL);
+}
+
 /** The position @notches (whole; positive: toward max) away from the
  *  current one on the grid of min plus a whole number of steps.  The
  *  first notch from a position off the grid goes to the next grid point
@@ -165,7 +196,6 @@ static gdouble
 grid_position (PnKnob *self, gdouble notches)
 {
     const gdouble k = (self->value - self->min_value) / self->step;
-    gchar         buf[G_ASCII_DTOSTR_BUF_SIZE];
     gdouble       next;
 
     if (self->max_value < self->min_value)
@@ -176,13 +206,7 @@ grid_position (PnKnob *self, gdouble notches)
     else
         next = ceil (k - PN_KNOB_GRID_EPSILON) + notches;
 
-    next = self->min_value + next * self->step;
-    if (fabs (next) < self->step * PN_KNOB_GRID_EPSILON)
-        return 0.0;
-
-    /* 0.3, not 0.30000000000000004. */
-    g_ascii_formatd (buf, sizeof buf, "%.12g", next);
-    return g_ascii_strtod (buf, NULL);
+    return grid_point (self, next);
 }
 
 /** How many decimals it takes to write @v. */
@@ -238,6 +262,13 @@ pn_knob_get_value_fraction (PnKnob *self)
 {
     g_return_val_if_fail (PN_IS_KNOB (self), 0.0);
     return value_fraction (self);
+}
+
+gboolean
+pn_knob_is_turning (PnKnob *self)
+{
+    g_return_val_if_fail (PN_IS_KNOB (self), FALSE);
+    return self->dragging || self->turning_id != 0;
 }
 
 gchar *
@@ -317,6 +348,67 @@ apply_value (PnKnob *self, gdouble clamped)
     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_VALUE]);
 }
 
+/* Turns the knob to a value that came in, and sends it on.  Where the
+ * knob stands already nothing is sent: that is what ends the round when
+ * the knob and the device it sets, which reports back, are wired in a
+ * ring. */
+static void
+follow_value (PnKnob *self, gdouble value)
+{
+    value = clamp_to_range (self, value);
+    if (value == self->value)
+        return;
+
+    /* Before the emit, so that an answer coming back during it finds the
+     * knob in its new position. */
+    apply_value (self, value);
+    emit_value_message (self);
+}
+
+static gboolean
+on_turning_over (gpointer data)
+{
+    PnKnob  *self     = PN_KNOB (data);
+    gboolean has_held = self->has_held;
+
+    self->turning_id = 0;
+    self->has_held   = FALSE;
+    pn_node_request_repaint (PN_NODE (self));
+
+    if (has_held)
+        follow_value (self, self->held_value);
+
+    return G_SOURCE_REMOVE;
+}
+
+/* (Re)starts the time the knob counts as being turned after the hand has
+ * moved it or let it go. */
+static void
+restart_turning (PnKnob *self)
+{
+    if (self->turning_id != 0)
+        g_source_remove (self->turning_id);
+    self->turning_id = 0;
+
+    if (!self->dragging)
+        self->turning_id = g_timeout_add (PN_KNOB_TURNING_MS,
+                                          on_turning_over, self);
+}
+
+/* The user's hand moves the knob to @value, already clamped. */
+static void
+turn_by_hand (PnKnob *self, gdouble value)
+{
+    /* First, as the answer may come during the emit. */
+    restart_turning (self);
+
+    /* What came in before is about an earlier position. */
+    self->has_held = FALSE;
+
+    apply_value (self, value);
+    emit_value_message (self);
+}
+
 void
 pn_knob_scroll (
         PnKnob *self,
@@ -355,8 +447,58 @@ pn_knob_scroll (
     if (next == self->value)
         return;   /* already parked at the end stop */
 
-    apply_value (self, next);
-    emit_value_message (self);
+    turn_by_hand (self, next);
+}
+
+void
+pn_knob_drag_begin (PnKnob *self)
+{
+    g_return_if_fail (PN_IS_KNOB (self));
+
+    self->dragging  = TRUE;
+    self->drag_from = self->value;
+    restart_turning (self);
+    pn_node_request_repaint (PN_NODE (self));
+}
+
+void
+pn_knob_drag (
+        PnKnob *self,
+        double  travel)
+{
+    gdouble wanted;
+    gdouble next;
+
+    g_return_if_fail (PN_IS_KNOB (self));
+
+    if (!self->dragging)
+        return;
+
+    wanted = self->drag_from + travel * (self->max_value - self->min_value);
+    next   = clamp_to_range (self, wanted);
+
+    /* The nearest grid point; the ends of the range stay in reach when
+     * they are off the grid. */
+    if (self->step > 0.0 && next == wanted)
+        next = clamp_to_range (self, grid_point (self,
+                       rint ((next - self->min_value) / self->step)));
+
+    if (next == self->value)
+        return;
+
+    turn_by_hand (self, next);
+}
+
+void
+pn_knob_drag_end (PnKnob *self)
+{
+    g_return_if_fail (PN_IS_KNOB (self));
+
+    if (!self->dragging)
+        return;
+
+    self->dragging = FALSE;
+    restart_turning (self);
 }
 
 void
@@ -377,10 +519,12 @@ pn_knob_turn_to (
     emit_value_message (self);
 }
 
-/* A number on the input turns the knob and is sent on.  A message that
- * tells the position the knob already stands at is dropped: that is what
- * ends the round when the knob and the device it sets, which reports
- * back, are wired in a ring. */
+/* A number on the input turns the knob and is sent on.
+ *
+ * While the user turns the knob it waits, and only the last one counts:
+ * a device wired in a ring with the knob reports the positions on the
+ * way one after the other, late, and following them would send each of
+ * them to the device again, round and round. */
 static void
 pn_knob_receive (
         PnNode    *node,
@@ -392,14 +536,14 @@ pn_knob_receive (
     if (!pn_message_get_number (message, "value", &value) || !isfinite (value))
         return;
 
-    value = clamp_to_range (self, value);
-    if (value == self->value)
+    if (pn_knob_is_turning (self))
+    {
+        self->has_held   = TRUE;
+        self->held_value = value;
         return;
+    }
 
-    /* Before the emit, so that an answer coming back during it finds the
-     * knob in its new position. */
-    apply_value (self, value);
-    emit_value_message (self);
+    follow_value (self, value);
 }
 
 /* ------------------------------------------------------------------ */
@@ -577,6 +721,12 @@ pn_knob_dispose (GObject *object)
         self->startup_emit_id = 0;
     }
 
+    if (self->turning_id != 0)
+    {
+        g_source_remove (self->turning_id);
+        self->turning_id = 0;
+    }
+
     G_OBJECT_CLASS (pn_knob_parent_class)->dispose (object);
 }
 
@@ -633,7 +783,7 @@ pn_knob_class_init (PnKnobClass *klass)
             "value", "Value",
             "Current knob position, in [min, max].  Writing this turns "
             "the dial without emitting; spin the mouse wheel over the "
-            "knob to turn it and emit a message in one step.",
+            "knob or drag it up or down to turn it and emit.",
             -G_MAXDOUBLE, G_MAXDOUBLE,
             PN_KNOB_DEFAULT_MIN,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
@@ -641,7 +791,7 @@ pn_knob_class_init (PnKnobClass *klass)
     props[PROP_STEP] = g_param_spec_double (
             "step", "Step",
             "How far one notch of the mouse wheel moves the value.  Every "
-            "notch lands on min plus a whole number of steps, or on the end "
+            "turn lands on min plus a whole number of steps, or on the end "
             "of the range.  0: a notch is 1/24 of the range.",
             0.0, G_MAXDOUBLE,
             PN_KNOB_DEFAULT_STEP,
@@ -649,8 +799,8 @@ pn_knob_class_init (PnKnobClass *klass)
 
     props[PROP_UNIT] = g_param_spec_string (
             "unit", "Unit",
-            "Shown after the value (\"°C\", \"%\") in the tooltip of the "
-            "knob.  Not part of the message.",
+            "Shown after the value (\"°C\", \"%\") while the knob is "
+            "turned and in its tooltip.  Not part of the message.",
             "",
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 

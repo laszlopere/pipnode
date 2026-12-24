@@ -25,9 +25,10 @@ G_BEGIN_DECLS
 /*                                                                     */
 /*  Manual source node carrying a rotary knob on the right of its      */
 /*  header.  Spinning the mouse wheel while the pointer is over the    */
-/*  knob rotates it between a configurable minimum and maximum; every  */
-/*  rotation emits a single message whose "value" data member holds    */
-/*  the current knob position mapped onto [min, max].                  */
+/*  knob, or dragging the knob up or down, rotates it between a        */
+/*  configurable minimum and maximum; every rotation emits a single    */
+/*  message whose "value" data member holds the current knob position  */
+/*  mapped onto [min, max].                                            */
 /*                                                                     */
 /*  The two range bounds default to 0.0 (min) and 1.0 (max), so out    */
 /*  of the box the knob sweeps a normalised 0..1 value.  Both bounds   */
@@ -38,7 +39,8 @@ G_BEGIN_DECLS
 /*  clamped into the range, and the knob sends its new position.  When */
 /*  it stands there already nothing is sent, so a knob and a device    */
 /*  that reports its setting back can be wired in a ring.  A message   */
-/*  without a number is dropped.                                       */
+/*  without a number is dropped.  While the user turns the knob a       */
+/*  number has to wait: the last one is taken a second later.          */
 /*                                                                     */
 /*  A wheel notch is 1/24 of the range, or "step" when that is set.    */
 /*  The value is shown with its "unit" in the tooltip of the dial.     */
@@ -105,6 +107,40 @@ gboolean pn_knob_hit_knob (PnKnob *self, double px, double py);
 void pn_knob_scroll (PnKnob *self, double dy);
 
 /**
+ * pn_knob_drag_begin:
+ * @self: the knob node
+ *
+ * The user starts to drag the dial.  Follow with pn_knob_drag() for every
+ * move of the pointer and pn_knob_drag_end() when the button is released.
+ */
+void pn_knob_drag_begin (PnKnob *self);
+
+/**
+ * pn_knob_drag:
+ * @self:   the knob node
+ * @travel: how far the pointer is from where the drag began, as a part of
+ *          the whole range; positive toward max
+ *
+ * Turns the knob that far from where it stood at the start, clamped into
+ * the range and, when "step" is set, to the nearest point of its grid.
+ * Emits when the value changes.
+ */
+void pn_knob_drag (PnKnob *self, double travel);
+
+/** pn_knob_drag_end: the user lets the dial go. */
+void pn_knob_drag_end (PnKnob *self);
+
+/**
+ * pn_knob_is_turning:
+ * @self: the knob node
+ *
+ * Whether the user is turning the knob, by the wheel or by dragging, or
+ * did within the last second.  The value is shown on the node meanwhile,
+ * and a number on the input waits until it is over.
+ */
+gboolean pn_knob_is_turning (PnKnob *self);
+
+/**
  * pn_knob_turn_to:
  * @self:  the knob node
  * @value: the value to turn the knob to
@@ -144,8 +180,8 @@ gdouble pn_knob_get_value_fraction (PnKnob *self);
  * @self: the knob node
  *
  * The value as shown to the user, with the unit: "21.5 °C".  While
- * "step" is set the value has as many decimals as the grid needs.  Used
- * by the worksheet for the tooltip of the dial.  Free with g_free().
+ * "step" is set the value has as many decimals as the grid needs.  Shown
+ * on the node while the knob is turned and in the tooltip of the dial.  Free with g_free().
  */
 gchar *pn_knob_dup_value_text (PnKnob *self);
 

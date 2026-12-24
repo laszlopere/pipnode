@@ -446,6 +446,13 @@ test_input_needs_a_number (void)
     g_object_unref (node);
 }
 
+static void
+wait_turning_over (PnKnob *node)
+{
+    while (pn_knob_is_turning (node))
+        g_main_context_iteration (NULL, TRUE);
+}
+
 /* A device that takes whole degrees only and reports what it was set to. */
 static void
 on_emit_answer_rounded (PnNode *node, PnMessage *message, gpointer user_data)
@@ -469,12 +476,130 @@ test_ring_settles (void)
     g_signal_connect (node, "message",
                       G_CALLBACK (on_emit_answer_rounded), &sent);
 
-    /* 4.5 is answered with 4, which the knob takes and sends; the answer
-     * to that changes nothing. */
+    /* 4.5 is answered with 4, which the knob takes and sends once the
+     * hand is off it; the answer to that changes nothing. */
+    g_main_context_iteration (NULL, FALSE);   /* the startup announce */
+    sent = 0;
     pn_knob_scroll (node, -1.0);
+    PN_CHECK_CMPINT (sent, ==, 1);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 4.5, 1e-9);
+    wait_turning_over (node);
     PN_CHECK_CMPINT (sent, ==, 2);
     PN_CHECK_NEAR   (pn_knob_get_value (node), 4.0, 1e-9);
 
+    g_object_unref (node);
+}
+
+static void
+test_drag_turns (void)
+{
+    Capture cap;
+    PnKnob *node = make_node (&cap);
+
+    g_object_set (node, "min", 10.0, "max", 30.0, "value", 20.0, NULL);
+
+    /* Not without a begin. */
+    pn_knob_drag (node, 0.5);
+    PN_CHECK_CMPINT (cap.count, ==, 0);
+
+    pn_knob_drag_begin (node);
+    PN_CHECK (pn_knob_is_turning (node));
+    pn_knob_drag (node, 0.0);
+    PN_CHECK_CMPINT (cap.count, ==, 0);
+
+    /* The travel is from the start of the drag, not from the last move. */
+    pn_knob_drag (node, 0.1);
+    pn_knob_drag (node, 0.2);
+    PN_CHECK_CMPINT (cap.count, ==, 2);
+    PN_CHECK_NEAR   (pn_test_num (cap.last, "value"), 24.0, 1e-9);
+
+    /* Past the end stop, and back by the same way. */
+    pn_knob_drag (node, 3.0);
+    pn_knob_drag (node, 4.0);
+    PN_CHECK_CMPINT (cap.count, ==, 3);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 30.0, 1e-9);
+    pn_knob_drag (node, -0.25);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 15.0, 1e-9);
+
+    pn_knob_drag_end (node);
+    pn_knob_drag (node, 0.5);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 15.0, 1e-9);
+
+    g_clear_object (&cap.last);
+    g_object_unref (node);
+}
+
+static void
+test_drag_lands_on_steps (void)
+{
+    Capture cap;
+    PnKnob *node = make_node (&cap);
+
+    g_object_set (node, "min", 0.0, "max", 10.0, "step", 3.0, NULL);
+
+    pn_knob_drag_begin (node);
+    pn_knob_drag (node, 0.1);
+    PN_CHECK_CMPINT (cap.count, ==, 0);
+    pn_knob_drag (node, 0.2);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 3.0, 1e-9);
+    pn_knob_drag (node, 0.95);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 9.0, 1e-9);
+    /* The end of the range, though off the grid. */
+    pn_knob_drag (node, 1.1);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 10.0, 1e-9);
+    pn_knob_drag_end (node);
+
+    /* Up is toward max on an inverted range too. */
+    g_object_set (node, "min", 10.0, "max", 0.0, "value", 10.0, NULL);
+    pn_knob_drag_begin (node);
+    pn_knob_drag (node, 0.3);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 7.0, 1e-9);
+    pn_knob_drag_end (node);
+
+    g_clear_object (&cap.last);
+    g_object_unref (node);
+}
+
+static void
+deliver_number (PnKnob *node, gdouble value)
+{
+    PnMessage *msg = number_message (value);
+
+    pn_node_receive_message (PN_NODE (node), msg);
+    g_object_unref (msg);
+}
+
+static void
+test_input_waits_while_turning (void)
+{
+    Capture cap;
+    PnKnob *node = make_node (&cap);
+
+    g_object_set (node, "max", 10.0, "step", 1.0, NULL);
+    pn_knob_drag_begin (node);
+    pn_knob_drag (node, 0.1);
+    pn_knob_drag (node, 0.2);
+    pn_knob_drag (node, 0.3);
+    pn_knob_drag_end (node);
+    cap.count = 0;
+
+    /* The late reports about the way there do not turn it back. */
+    deliver_number (node, 1.0);
+    deliver_number (node, 2.0);
+    deliver_number (node, 3.0);
+    PN_CHECK_NEAR (pn_knob_get_value (node), 3.0, 1e-9);
+    wait_turning_over (node);
+    PN_CHECK_NEAR (pn_knob_get_value (node), 3.0, 1e-9);
+
+    /* The startup announce came in the meantime, nothing else. */
+    PN_CHECK_CMPINT (cap.count, ==, 1);
+
+    /* Now it follows at once. */
+    deliver_number (node, 6.0);
+    PN_CHECK_CMPINT (cap.count, ==, 2);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 6.0, 1e-9);
+
+    g_clear_object (&cap.last);
     g_object_unref (node);
 }
 
@@ -497,5 +622,8 @@ main (int argc, char **argv)
     pn_test_add ("input_turns",            test_input_turns_and_sends_on);
     pn_test_add ("input_needs_number",     test_input_needs_a_number);
     pn_test_add ("ring_settles",           test_ring_settles);
+    pn_test_add ("drag_turns",             test_drag_turns);
+    pn_test_add ("drag_lands_on_steps",    test_drag_lands_on_steps);
+    pn_test_add ("input_waits_turning",    test_input_waits_while_turning);
     return pn_test_run ();
 }
