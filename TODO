@@ -1497,7 +1497,7 @@
                a marker that is not hexadecimal.
     [x] 106.4.  run-unit-tests.sh cannot build a fresh checkout, though it says
                so: it builds lib without panel-widgets.
-    [ ] 106.5.  Harness: fail a test case without checks, a program without test
+    [x] 106.5.  Harness: fail a test case without checks, a program without test
                cases, and any g_critical (G_DEBUG=fatal-criticals; all 168
                unit tests already pass with it).
     [ ] 106.6.  Configure options for sanitizers and for coverage, and a CI job

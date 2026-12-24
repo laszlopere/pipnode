@@ -26,10 +26,15 @@
 /*        total: 7 checks, 0 failed                                    */
 /*                                                                     */
 /*  Pass --verbose to additionally list every check (PASS/FAIL, with   */
-/*  the source location of failures) under its case.  These tests      */
-/*  construct nodes and feed them messages in process: they never      */
-/*  touch the filesystem, the network, or open a GUI (gtk_init() is    */
-/*  never called), so they are safe to run on a headless box.          */
+/*  the source location of failures) under its case.                   */
+/*                                                                     */
+/*  A case without a single check fails, and so does a program without */
+/*  cases.  A g_critical() ends the program at once, as a crash.       */
+/*                                                                     */
+/*  These tests construct nodes and feed them messages in process:     */
+/*  they never touch the filesystem, the network, or open a GUI        */
+/*  (gtk_init() is never called), so they are safe to run on a         */
+/*  headless box.                                                      */
 /* ------------------------------------------------------------------ */
 
 #ifndef PNTEST_H

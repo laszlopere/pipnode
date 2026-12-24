@@ -63,6 +63,12 @@ pn_test_init (int *argc, char ***argv, const gchar *suite)
     g_setenv ("PIPNODE_CREDENTIALS_FILE", "/nonexistent/credentials.json",
               FALSE);
 
+    /* A critical is a bug in the code or in the test: end the program at
+     * once.  This is what G_DEBUG=fatal-criticals does, but GLib reads that
+     * variable before main(), so setting it here would come too late. */
+    g_log_set_always_fatal (g_log_set_always_fatal (G_LOG_FATAL_MASK) |
+                            G_LOG_LEVEL_CRITICAL);
+
     if (suite != NULL)
         suite_name = suite;
 }
@@ -104,6 +110,12 @@ pn_test_run (void)
     /* The test unit, then the list of its test cases. */
     g_print ("%s\n", suite_name);
 
+    if (n_entries == 0)
+    {
+        g_print ("  FAIL  no test cases\n");
+        return 1;
+    }
+
     for (i = 0; i < n_entries; i++)
     {
         cur_checks = 0;
@@ -115,6 +127,15 @@ pn_test_run (void)
             g_print ("  %s\n", entries[i].name);
 
         entries[i].func ();
+
+        /* A case that checks nothing tests nothing, whatever the reason:
+         * an early return, a loop over an empty list. */
+        if (cur_checks == 0)
+        {
+            cur_failed++;
+            total_failed++;
+            g_print ("  FAIL  %s: no checks\n", entries[i].name);
+        }
 
         g_print ("  %-*s  %u checks, %u failed\n",
                  namew, entries[i].name, cur_checks, cur_failed);
