@@ -26,7 +26,8 @@ G_BEGIN_DECLS
 /*  Generic gating node: forwards a message iff every configured       */
 /*  rule matches the corresponding member of the message's data bag.   */
 /*  Rules are ANDed; an empty rule list is vacuously true and lets     */
-/*  every message through.                                             */
+/*  every message through.  Rules that are not a JSON array let        */
+/*  nothing through and put the node in the error state.               */
 /*                                                                     */
 /*  The rule list is exposed as a single string GObject property       */
 /*  ("rules") holding a JSON array of                                  */

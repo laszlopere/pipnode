@@ -15,7 +15,8 @@
 
 /* Unit tests for PnFilter: forward a message only when every compiled
  * {path, op, literal} rule passes.  An empty rule set forwards
- * everything; a string literal with a glob metacharacter switches the
+ * everything, rules that are not a JSON array forward nothing and put
+ * the node in error; a string literal with a glob metacharacter switches the
  * equality operators to pattern matching. */
 
 #ifdef HAVE_CONFIG_H
@@ -127,6 +128,55 @@ test_rules_are_anded (void)
     g_object_unref (node);
 }
 
+static void
+test_broken_rules_block (void)
+{
+    static const gchar * const broken[] = {
+        "[{\"path\":\"value\",",      /* not JSON */
+        "value > 10",
+        "{\"path\":\"value\"}",       /* JSON, but not a list */
+    };
+
+    for (guint i = 0; i < G_N_ELEMENTS (broken); i++)
+    {
+        guint   emits;
+        PnNode *node = make_node (broken[i], &emits);
+
+        send_value (node, 50.0);
+        PN_CHECK_CMPINT (emits, ==, 0);
+        PN_CHECK (pn_node_get_has_error (node));
+
+        g_object_unref (node);
+    }
+}
+
+static void
+test_corrected_rules_clear_error (void)
+{
+    guint   emits;
+    PnNode *node = make_node ("[", &emits);
+
+    PN_CHECK (pn_node_get_has_error (node));
+
+    g_object_set (node, "rules",
+                  "[{\"path\":\"value\",\"op\":\">\",\"literal\":10}]", NULL);
+    PN_CHECK (!pn_node_get_has_error (node));
+    send_value (node, 5.0);
+    PN_CHECK_CMPINT (emits, ==, 0);
+    send_value (node, 50.0);
+    PN_CHECK_CMPINT (emits, ==, 1);
+
+    /* Broken again, then emptied: an empty list passes everything. */
+    g_object_set (node, "rules", "[", NULL);
+    PN_CHECK (pn_node_get_has_error (node));
+    g_object_set (node, "rules", "", NULL);
+    PN_CHECK (!pn_node_get_has_error (node));
+    send_value (node, 5.0);
+    PN_CHECK_CMPINT (emits, ==, 2);
+
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -135,5 +185,7 @@ main (int argc, char **argv)
     pn_test_add ("numeric_threshold",      test_numeric_threshold);
     pn_test_add ("string_glob_match",      test_string_glob_match);
     pn_test_add ("rules_anded",            test_rules_are_anded);
+    pn_test_add ("broken_rules_block",     test_broken_rules_block);
+    pn_test_add ("corrected_rules",        test_corrected_rules_clear_error);
     return pn_test_run ();
 }

@@ -61,14 +61,14 @@ Filters are `PnNode` subclasses that sit *inline* on a wire: they all set both `
 
 ## Filter
 
-**Purpose** — General-purpose multi-rule gate. Forwards a message iff **every** configured rule (path, operator, literal) matches; rules are ANDed. (`lib/pn-filter.c:415` receive; GUI rule-row editor in `lib/pn-filter-gui.c`.)
+**Purpose** — General-purpose multi-rule gate. Forwards a message iff **every** configured rule (path, operator, literal) matches; rules are ANDed. (`lib/pn-filter.c:429` receive; GUI rule-row editor in `lib/pn-filter-gui.c`.)
 
 **When to use** — Any pass/block decision more involved than the single-field gates: compare an arbitrary data-bag member or the topic against a number/string/boolean, AND several conditions, glob-match topics. Use the dedicated **Success**/**Failure**/**Threshold**/**Edge** when the decision is exactly their one field — they need no config.
 
 **Ports** — `has_input` + `has_output`, single each.
 
 **Settings**
-- `rules` (string, default **`"[]"`**): canonical JSON array of `{path, op, literal}` objects, ANDed. Persisted as one string property so it round-trips. The GUI (`pn_filter_build_class_tab`) renders one widget-row per rule + an "Add rule" button; an empty list passes everything.
+- `rules` (string, default **`"[]"`**): canonical JSON array of `{path, op, literal}` objects, ANDed. Persisted as one string property so it round-trips. The GUI (`pn_filter_build_class_tab`) renders one widget-row per rule + an "Add rule" button; an empty list passes everything. A string that is not a JSON array blocks everything and sets `has-error`.
   - **path**: a bare data-bag member (`value`, `success`, `output`, `endpoint`, preloaded) or **Custom…** for any key, including dotted nested paths (`foo.bar`, descends objects). A path starting with `/` addresses the **envelope** — only `/topic` is supported.
   - **op** by literal type: number → `< <= == != >= >`; boolean → `== !=`; string → `== != contains`.
   - **literal** type combo number/string/boolean drives valid ops and comparison kind.

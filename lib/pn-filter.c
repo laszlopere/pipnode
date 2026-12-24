@@ -78,7 +78,8 @@ struct _PnFilter
     PnNode parent_instance;
 
     gchar  *rules_json;     /* canonical string property */
-    GArray *compiled;       /* CompiledRule, parsed cache */
+    GArray *compiled;       /* CompiledRule, parsed cache; %NULL while
+                             * @rules_json is not a JSON array */
 };
 
 G_DEFINE_TYPE (PnFilter, pn_filter, PN_TYPE_NODE)
@@ -125,6 +126,9 @@ free_compiled (GArray *arr)
     g_array_set_size (arr, 0);
 }
 
+/** Parse the "rules" string.  Returns %NULL when it is not a JSON array:
+ *  an empty list lets every message through, so a broken one must stay
+ *  distinguishable from it.  A blank string counts as an empty list. */
 static GArray *
 compile_rules (PnNode *node, const gchar *json_string)
 {
@@ -144,14 +148,22 @@ compile_rules (PnNode *node, const gchar *json_string)
                            error->message);
         g_error_free (error);
         g_object_unref (parser);
-        return out;
+        g_array_unref (out);
+        return NULL;
     }
 
     root  = json_parser_get_root (parser);
-    if (root == NULL || !JSON_NODE_HOLDS_ARRAY (root))
+    if (root == NULL)
     {
         g_object_unref (parser);
         return out;
+    }
+    if (!JSON_NODE_HOLDS_ARRAY (root))
+    {
+        pn_node_log_error (node, "Filter rules are not a JSON array");
+        g_object_unref (parser);
+        g_array_unref (out);
+        return NULL;
     }
 
     array = json_node_get_array (root);
@@ -421,11 +433,10 @@ pn_filter_receive (
     PnFilter *self = PN_FILTER (node);
     guint     i;
 
-    if (self->compiled == NULL || self->compiled->len == 0)
-    {
-        pn_node_emit_message (node, message);
+    /* Broken rules: what the user wanted held back is unknown, so
+     * nothing passes. */
+    if (self->compiled == NULL)
         return;
-    }
 
     for (i = 0; i < self->compiled->len; i++)
     {
@@ -487,8 +498,9 @@ pn_filter_set_property (
             self->rules_json = g_strdup (new_str);
 
             free_compiled (self->compiled);
-            g_array_unref (self->compiled);
+            g_clear_pointer (&self->compiled, g_array_unref);
             self->compiled = compile_rules (PN_NODE (self), self->rules_json);
+            pn_node_set_has_error (PN_NODE (self), self->compiled == NULL);
 
             g_object_notify_by_pspec (object, props[PROP_RULES]);
         }
