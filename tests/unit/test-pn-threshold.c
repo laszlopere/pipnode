@@ -24,6 +24,7 @@
 #endif
 
 #include "pntest.h"
+#include "pn-flow.h"
 #include "pn-threshold.h"
 
 /* Records the data.value of every forwarded message so a test can
@@ -228,6 +229,129 @@ test_preserves_other_members (void)
     g_object_unref (node);
 }
 
+/* Inverted, the output is 0.0 at or above the threshold and 1.0 below
+ * it, the threshold itself included; the first message is sent too. */
+static void
+test_invert (void)
+{
+    Recorder rec;
+    PnNode  *node = make_node (10.0, 0.0, &rec);
+    gboolean invert = TRUE;
+
+    g_object_get (node, "invert", &invert, NULL);
+    PN_CHECK (!invert);
+    g_object_set (node, "invert", TRUE, NULL);
+
+    feed (node, 5.0);    /* first, below -> 1.0       */
+    feed (node, 7.0);    /* still below -> silent     */
+    feed (node, 10.0);   /* at the threshold -> 0.0   */
+    feed (node, 20.0);   /* still above -> silent     */
+    feed (node, 3.0);    /* below -> 1.0              */
+
+    PN_CHECK_CMPINT (rec.count, ==, 3);
+    PN_CHECK_NEAR   (rec.seen[0], 1.0, 1e-9);
+    PN_CHECK_NEAR   (rec.seen[1], 0.0, 1e-9);
+    PN_CHECK_NEAR   (rec.seen[2], 1.0, 1e-9);
+
+    g_object_unref (node);
+}
+
+/* Inverting does not move the edges of the dead-band. */
+static void
+test_invert_hysteresis (void)
+{
+    Recorder rec;
+    PnNode  *node = make_node (10.0, 4.0, &rec);   /* band [8, 12) */
+
+    g_object_set (node, "invert", TRUE, NULL);
+
+    feed (node, 0.0);    /* first -> 1.0                   */
+    feed (node, 11.9);   /* in band -> hold, silent        */
+    feed (node, 12.0);   /* upper edge -> 0.0              */
+    feed (node, 8.0);    /* at the lower edge -> hold      */
+    feed (node, 7.9);    /* below the lower edge -> 1.0    */
+
+    PN_CHECK_CMPINT (rec.count, ==, 3);
+    PN_CHECK_NEAR   (rec.seen[0], 1.0, 1e-9);
+    PN_CHECK_NEAR   (rec.seen[1], 0.0, 1e-9);
+    PN_CHECK_NEAR   (rec.seen[2], 1.0, 1e-9);
+
+    g_object_unref (node);
+}
+
+/* Changing "invert" sends nothing by itself, but the next number sends
+ * the new output although it is on the same side of the threshold, and
+ * the dead-band still holds that side. */
+static void
+test_invert_while_running (void)
+{
+    Recorder rec;
+    PnNode  *node = make_node (10.0, 4.0, &rec);   /* band [8, 12) */
+
+    feed (node, 15.0);   /* first -> 1.0 */
+    g_object_set (node, "invert", TRUE, NULL);
+    PN_CHECK_CMPINT (rec.count, ==, 1);
+
+    feed (node, 9.0);    /* in band, still above -> 0.0 */
+    feed (node, 9.0);    /* silent */
+    PN_CHECK_CMPINT (rec.count, ==, 2);
+    PN_CHECK_NEAR   (rec.seen[1], 0.0, 1e-9);
+
+    /* Below the band with "invert" off again: the output stays 0.0, but
+     * the side has changed, so 9.0 does not turn it on. */
+    g_object_set (node, "invert", FALSE, NULL);
+    feed (node, 5.0);
+    feed (node, 9.0);
+    PN_CHECK_CMPINT (rec.count, ==, 2);
+
+    feed (node, 12.0);
+    PN_CHECK_CMPINT (rec.count, ==, 3);
+    PN_CHECK_NEAR   (rec.seen[2], 1.0, 1e-9);
+
+    g_object_unref (node);
+}
+
+/* "invert" is read from a worksheet file and saved to it, and a file
+ * without it is not inverted. */
+static void
+test_invert_in_file (void)
+{
+    static const gchar *extra[] = { "", ", \"invert\": true" };
+    guint               i;
+
+    for (i = 0; i < G_N_ELEMENTS (extra); i++)
+    {
+        PnFlow   *flow = pn_flow_new ();
+        gchar    *json = g_strdup_printf (
+                "{\"format\": \"pipnode\", \"version\": 1,"
+                " \"nodes\": [{\"type\": \"PnThreshold\","
+                " \"position\": {\"x\": 40, \"y\": 40},"
+                " \"properties\": {\"threshold\": 20.0%s}}],"
+                " \"connections\": []}", extra[i]);
+        gchar    *saved;
+        guint     pass;
+
+        /* The second pass reads back what was saved after the first. */
+        for (pass = 0; pass < 2; pass++)
+        {
+            PnNode   *node;
+            gboolean  invert = !i;
+
+            PN_CHECK (pn_flow_load_from_data (flow, json, NULL));
+            node = pn_node_store_get_node (pn_flow_get_nodes (flow), 0);
+            g_object_get (node, "invert", &invert, NULL);
+            PN_CHECK_CMPINT (invert, ==, (gint) i);
+
+            saved = pn_flow_to_string (flow);
+            g_free (json);
+            json = saved;
+        }
+
+        g_free (json);
+        g_object_unref (flow);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -239,5 +363,9 @@ main (int argc, char **argv)
     pn_test_add ("non_numeric_ignored", test_non_numeric_value_ignored);
     pn_test_add ("numeric_string",      test_numeric_string);
     pn_test_add ("preserves_members",  test_preserves_other_members);
+    pn_test_add ("invert",             test_invert);
+    pn_test_add ("invert_hysteresis",  test_invert_hysteresis);
+    pn_test_add ("invert_running",     test_invert_while_running);
+    pn_test_add ("invert_in_file",     test_invert_in_file);
     return pn_test_run ();
 }

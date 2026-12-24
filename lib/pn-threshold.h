@@ -37,6 +37,10 @@ G_BEGIN_DECLS
 /*                                                                     */
 /*  With #PnThreshold:hysteresis set to 0 this degenerates to a plain  */
 /*  "value >= threshold" comparator that emits on every crossing.      */
+/*                                                                     */
+/*  With #PnThreshold:invert set the output is turned over: 0.0 at or  */
+/*  above the threshold and 1.0 below it.  The points where it         */
+/*  switches stay the same.                                            */
 /* ------------------------------------------------------------------ */
 
 #define PN_TYPE_THRESHOLD (pn_threshold_get_type ())

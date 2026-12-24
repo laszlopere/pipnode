@@ -46,17 +46,27 @@ number. Messages without a numeric <code>value</code> are ignored and
 leave the state untouched.
 </p>
 <p>
-To get the opposite, on <em>below</em> the threshold, put an
-<a href="PnInverter.html">Inverter</a> behind it.
+With <code>invert</code> on, the output is the opposite: <code>0.0</code>
+at or above the threshold and <code>1.0</code> below it. This is what a
+heater behind a thermometer needs, on when it is <em>cold</em>. The points
+where the output changes stay the same: with threshold 20 and hysteresis 1
+the heater goes off at 20.5 and on again below 19.5. When
+<code>invert</code> is changed while the worksheet runs, the next number
+that comes in sends the new output.
 </p>
 <table>
   <tr><th>Property</th><th>Description</th></tr>
   <tr><td><code>threshold</code></td>
-      <td>Value at or above which the output is on (<code>1.0</code>).</td></tr>
+      <td>Value at or above which the output is on (<code>1.0</code>),
+          or off when inverted.</td></tr>
   <tr><td><code>hysteresis</code></td>
       <td>Width of the dead-band centered on the threshold: the value
           must rise half this above the threshold to turn on and fall
-          half below it to turn off. Zero disables hysteresis.</td></tr>
+          half below it to turn off (the other way round when inverted).
+          Zero disables hysteresis.</td></tr>
+  <tr><td><code>invert</code></td>
+      <td>Send <code>0.0</code> at or above the threshold and
+          <code>1.0</code> below it. Off by default.</td></tr>
 </table>
 
 </body>

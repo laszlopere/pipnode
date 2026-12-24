@@ -1305,7 +1305,7 @@
                everything on. The position is saved. For heating and lights
                with a manual override; Switch and Mux do not cover it. Type
                name PnAutoSwitch, with PethAutoSwitch as its load alias.
-    [ ] 98.2.  Threshold "invert" property: 0 at or above the threshold, 1
+    [x] 98.2.  Threshold "invert" property: 0 at or above the threshold, 1
                below, same hysteresis. Also a safety matter: an inverted
                Threshold from peth-nodes runs un-inverted here, so a heater
                would be on when it is hot. See also 94.

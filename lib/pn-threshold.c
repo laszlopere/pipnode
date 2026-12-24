@@ -39,12 +39,21 @@ struct _PnThreshold
     gdouble  threshold;
     gdouble  hysteresis;
 
-    /* Last state we forwarded, as a boolean.  Stays meaningless until
-     * @has_state flips on the first message that carries a numeric
-     * value, so the very first such message always emits (there is no
-     * prior state to match). */
+    /* Send 0.0 at or above the threshold and 1.0 below it. */
+    gboolean invert;
+
+    /* Which side of the threshold the last number was on, TRUE for at
+     * or above it, whether or not the output is inverted.  Stays
+     * meaningless until @has_state flips on the first message that
+     * carries a numeric value, so the very first such message always
+     * emits (there is no prior state to match). */
     gboolean has_state;
     gboolean state;
+
+    /* The output last forwarded, meaningless until @has_state too.  Kept
+     * apart from @state so that a changed @invert is seen as a change of
+     * the output by the next message. */
+    gboolean sent;
 };
 
 G_DEFINE_TYPE (PnThreshold, pn_threshold, PN_TYPE_NODE)
@@ -53,6 +62,7 @@ enum {
     PROP_0,
     PROP_THRESHOLD,
     PROP_HYSTERESIS,
+    PROP_INVERT,
     N_PROPS,
 };
 
@@ -71,6 +81,7 @@ pn_threshold_receive (
     gdouble      value;
     gdouble      half = self->hysteresis / 2.0;
     gboolean     next;
+    gboolean     output;
 
     /* No usable number to compare — stay silent and keep our state. */
     if (!pn_message_get_number (message, "value", &value))
@@ -96,17 +107,23 @@ pn_threshold_receive (
         next = (value >= self->threshold + half);
     }
 
-    /* Forward only when the state actually changes (the first numeric
+    output = self->invert ? !next : next;
+
+    /* Forward only when the output actually changes (the first numeric
      * message always counts as a change). */
-    if (self->has_state && next == self->state)
+    if (self->has_state && output == self->sent)
+    {
+        self->state = next;
         return;
+    }
 
     self->has_state = TRUE;
     self->state     = next;
+    self->sent      = output;
 
     /* Overwrite data.value with the clean boolean encoding and forward
      * the message, leaving topic / id / other members intact. */
-    pn_message_set_double (message, "value", next ? 1.0 : 0.0);
+    pn_message_set_double (message, "value", output ? 1.0 : 0.0);
     pn_node_emit_message (node, message);
 }
 
@@ -130,6 +147,9 @@ pn_threshold_get_property (
         break;
     case PROP_HYSTERESIS:
         g_value_set_double (value, self->hysteresis);
+        break;
+    case PROP_INVERT:
+        g_value_set_boolean (value, self->invert);
         break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -167,6 +187,16 @@ pn_threshold_set_property (
             }
         }
         break;
+    case PROP_INVERT:
+        {
+            gboolean v = g_value_get_boolean (value);
+            if (self->invert != v)
+            {
+                self->invert = v;
+                g_object_notify_by_pspec (object, props[PROP_INVERT]);
+            }
+        }
+        break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
     }
@@ -195,7 +225,8 @@ pn_threshold_class_init (PnThresholdClass *klass)
 
     props[PROP_THRESHOLD] = g_param_spec_double (
             "threshold", "Threshold",
-            "Value at or above which the output is on (1.0)",
+            "Value at or above which the output is on (1.0), or off (0.0) "
+            "when inverted",
             PN_THRESHOLD_MIN, PN_THRESHOLD_MAX, PN_THRESHOLD_DEF,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
@@ -203,8 +234,15 @@ pn_threshold_class_init (PnThresholdClass *klass)
             "hysteresis", "Hysteresis",
             "Width of the dead-band centered on the threshold: the value "
             "must rise half this above the threshold to turn on and fall "
-            "half below it to turn off",
+            "half below it to turn off (the other way round when inverted)",
             PN_HYSTERESIS_MIN, PN_HYSTERESIS_MAX, PN_HYSTERESIS_DEF,
+            G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
+    props[PROP_INVERT] = g_param_spec_boolean (
+            "invert", "Invert",
+            "Send 0 at or above the threshold and 1 below it, e.g. for a "
+            "heater: on when it is cold",
+            FALSE,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
     g_object_class_install_properties (object_class, N_PROPS, props);
@@ -218,8 +256,10 @@ pn_threshold_init (PnThreshold *self)
 
     self->threshold  = PN_THRESHOLD_DEF;
     self->hysteresis = PN_HYSTERESIS_DEF;
+    self->invert     = FALSE;
     self->has_state  = FALSE;
     self->state      = FALSE;
+    self->sent       = FALSE;
 
     pn_node_set_class_name (node, "Threshold");
     pn_node_set_icon       (node, "\xef\x85\x88");  /* fa-level-up U+F148 */

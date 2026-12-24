@@ -204,10 +204,11 @@ Filters are `PnNode` subclasses that sit *inline* on a wire: they all set both `
 **Settings**
 - `threshold` (double, −1e9–1e9, default **0.0**): value at/above which output is on.
 - `hysteresis` (double, 0.0–1e9, default **0.0**): dead-band centered on the threshold. On when `value ≥ threshold + hysteresis/2`, off when `value < threshold − hysteresis/2`. 0 = plain "value ≥ threshold" on every crossing.
+- `invert` (boolean, default **false**): output 0.0 at/above the threshold, 1.0 below; same switching points. For a heater (on when cold) without an **Inverter**.
 
-**Behaviour** — Reads `data.value` (int64/double/numeric string); non-numeric → ignored, state held. First numeric message sets initial state (≥ threshold → on) and always emits. Thereafter forwards only when the state flips.
+**Behaviour** — Reads `data.value` (int64/double/numeric string); non-numeric → ignored, state held. First numeric message sets initial state (≥ threshold → on) and always emits. Thereafter forwards only when the output flips; changing `invert` live makes the next numeric message emit the new output.
 
-**Writes** — On emit, overwrites `data.value` to 1.0 (on) / 0.0 (off). Topic/id/other members untouched. Does **not** set `data.success`/`data.output`.
+**Writes** — On emit, overwrites `data.value` to 1.0 (on) / 0.0 (off), swapped with `invert`. Topic/id/other members untouched. Does **not** set `data.success`/`data.output`.
 
 **Gotchas** — Hysteresis band applies only after a first state exists. Yellow body, fa-level-up icon.
 
@@ -217,7 +218,7 @@ Filters are `PnNode` subclasses that sit *inline* on a wire: they all set both `
 
 **Purpose** — Logical NOT on `data.value`: > 0.5 → 0.0, otherwise 1.0. (`lib/pn-inverter.c`, `pn_inverter_receive`.)
 
-**When to use** — After a **Threshold** (or any on/off source) when the opposite is wanted: thermometer → Threshold → Inverter → heater (on when cold), or an LED lit while an alarm is off. Better than a Calculator `1 - value`, which overwrites `data.output` / `data.success`.
+**When to use** — After a **Threshold** (or any on/off source) when the opposite is wanted: thermometer → Threshold → Inverter → heater (on when cold), or an LED lit while an alarm is off. For a Threshold alone, its `invert` setting does the same without a second node. Better than a Calculator `1 - value`, which overwrites `data.output` / `data.success`.
 
 **Ports** — `has_input` + `has_output`, single each.
 
