@@ -134,7 +134,8 @@ apply_visual_state (PnTmuxMonitor *self,
      * worksheet whenever has-error is set. */
     pn_node_set_color     (node, &blue);
     pn_node_set_icon      (node, PN_TMUX_MONITOR_NORMAL_ICON);
-    pn_node_set_has_error (node, !configured);
+    pn_node_set_error     (node, configured ? NULL
+                                             : "No tmux session is selected.");
 }
 
 /* Forward declaration — the delta-baseline reset is needed from the

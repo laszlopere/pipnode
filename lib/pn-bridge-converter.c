@@ -193,7 +193,8 @@ bridge_converter_refresh_visual (PnBridgeConverter *self)
 
     pn_http_apply_visual_state (http, configured);
     if (configured && failed)
-        pn_node_set_has_error (PN_NODE (self), TRUE);
+        pn_node_set_error (PN_NODE (self),
+                           "The last request failed: the figures are not known.");
 }
 
 static gboolean

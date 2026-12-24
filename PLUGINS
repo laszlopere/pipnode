@@ -759,15 +759,21 @@ to the same plugin) does not require a per-class override.
   standard data-bag members) is documented in the HTML user
   manual at `data/help-index.html`.
 
-- *Visual error state on the canvas: `pn_node_set_has_error`.*
+- *Error state on the canvas: `pn_node_set_error`.*
   The emitted failure message above is the TEXTUAL channel; the
-  matching VISUAL channel is a generic error flag every `PnNode`
-  carries:
+  matching VISUAL channel is a generic error state every `PnNode`
+  carries, with a text that tells what is wrong:
 
-      pn_node_set_has_error (PN_NODE (self), TRUE);   /* broken   */
-      pn_node_set_has_error (PN_NODE (self), FALSE);  /* recovered */
+      pn_node_set_error (PN_NODE (self), "No host is set.");  /* broken    */
+      pn_node_set_error (PN_NODE (self), NULL);               /* recovered */
 
-  While the flag is set the worksheet paints the node body red
+  The text is the node's tooltip on the worksheet, its `error-text`
+  property over D-Bus, and `pipnode-run` prints it on standard error.
+  Write it for the user, and keep passwords and tokens out of it (a
+  URL may carry one).  `pn_node_set_has_error` sets the bare flag
+  without a reason; it is there for older plugins.
+
+  While the state is set the worksheet paints the node body red
   with a ❗ glyph, overriding the node's own colour/icon -- exactly
   the way it greys a `disabled` node.  The rendering is centralized
   in the host, so any node gets the indication for free: do NOT
@@ -777,7 +783,7 @@ to the same plugin) does not require a per-class override.
   (healthy) colour and icon set unconditionally and just toggle
   `has-error`; the host draws the overlay on top.
 
-  The flag is transient runtime state: it is never written to the
+  It is transient runtime state: it is never written to the
   save file and never appears in the settings dialog, so it is
   cheap to flip from your connect / disconnect / operation-failed
   paths.  It needs no ABI bump -- it is a plain function on the
@@ -788,7 +794,7 @@ to the same plugin) does not require a per-class override.
   message, so the red ❗ is how it tells the user it is failing.
   The MQTT Source and Sink (`lib/pn-mqtt.c`, `lib/pn-mqtt-sink.c`)
   are the worked examples -- both keep their green identity and
-  toggle `has-error` from a single `apply_visual_state` helper.
+  set the error from a single `apply_visual_state` helper.
 
 - *Per-node diagnostics log: `pn_node_log`.*  Every `PnNode`
   carries an in-memory log ring, and the right-click menu has a

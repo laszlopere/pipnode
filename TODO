@@ -1301,7 +1301,7 @@
 
 [ ] 99.  Editor and runtime: enhancements from peth-nodes. The editor here is
          well ahead otherwise (undo, copy and paste, D-Bus editing).
-    [ ] 99.1.  Error text on a node: pn_node_set_error (node, text), shown as
+    [x] 99.1.  Error text on a node: pn_node_set_error (node, text), shown as
                a tooltip, readable over D-Bus, printed by pipnode-run. The
                error state is only a boolean now.
     [ ] 99.2.  Show the loop guard on the node, using 99.1; now it is only a

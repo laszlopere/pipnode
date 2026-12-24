@@ -144,8 +144,12 @@ compile_rules (PnNode *node, const gchar *json_string)
 
     if (!json_parser_load_from_data (parser, json_string, -1, &error))
     {
-        pn_node_log_error (node, "Filter rules are not valid JSON: %s",
-                           error->message);
+        gchar *text = g_strdup_printf ("The filter rules are not valid "
+                                       "JSON: %s", error->message);
+
+        pn_node_log_error (node, "%s", text);
+        pn_node_set_error (node, text);
+        g_free (text);
         g_error_free (error);
         g_object_unref (parser);
         g_array_unref (out);
@@ -161,6 +165,7 @@ compile_rules (PnNode *node, const gchar *json_string)
     if (!JSON_NODE_HOLDS_ARRAY (root))
     {
         pn_node_log_error (node, "Filter rules are not a JSON array");
+        pn_node_set_error (node, "The filter rules are not a JSON array.");
         g_object_unref (parser);
         g_array_unref (out);
         return NULL;
@@ -500,7 +505,9 @@ pn_filter_set_property (
             free_compiled (self->compiled);
             g_clear_pointer (&self->compiled, g_array_unref);
             self->compiled = compile_rules (PN_NODE (self), self->rules_json);
-            pn_node_set_has_error (PN_NODE (self), self->compiled == NULL);
+            /* The compiler sets the error when it fails. */
+            if (self->compiled != NULL)
+                pn_node_set_error (PN_NODE (self), NULL);
 
             g_object_notify_by_pspec (object, props[PROP_RULES]);
         }

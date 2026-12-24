@@ -200,6 +200,11 @@ which makes it useless across a multi-step edit.
 | `SetNodeProperties` | `(s uuid, a{ss} props)` | **Atomic**: every pair is validated first; one bad pair (`UnknownProperty`/`BadPropertyValue`) leaves the node untouched. |
 | `ListNodeProperties` | `(s uuid) → (a(sssssb))` rows of `{name, value_type, current, default, constraints, writable}` | `constraints` is `nick1\|nick2\|…` for enums, `min..max` for bounded numerics, else `""`. `writable` is true only for non-construct-only writable props. |
 
+Two read-only runtime properties, present on every node and never saved, tell
+whether a node works: `has-error` (`true`/`false`; the red ❗ on the worksheet)
+and `error-text` (what is wrong, for people to read; empty when nothing is or the
+node gave no reason).
+
 ### Wiring (port-aware)
 
 Wires also have a session UUID, minted on creation. It is **not** serialized

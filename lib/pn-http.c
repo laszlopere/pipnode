@@ -163,7 +163,9 @@ pn_http_apply_visual_state (
          * the worksheet whenever has-error is set. */
         pn_node_set_color     (node, color);
         pn_node_set_icon      (node, icon);
-        pn_node_set_has_error (node, !configured);
+        pn_node_set_error     (node, configured
+                ? NULL
+                : "A setting is missing or not usable.");
     }
 }
 

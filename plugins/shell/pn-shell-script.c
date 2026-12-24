@@ -154,7 +154,8 @@ apply_visual_state (
      * worksheet whenever has-error is set. */
     pn_node_set_color     (node, &blue);
     pn_node_set_icon      (node, PN_SHELL_SCRIPT_NORMAL_ICON);
-    pn_node_set_has_error (node, !configured);
+    pn_node_set_error     (node, configured ? NULL
+                                             : "No script is set.");
 }
 
 /* ------------------------------------------------------------------ */
@@ -359,14 +360,15 @@ pn_shell_script_receive (PnNode *node, PnMessage *message)
                                  "the script: dropping new ones",
                                  PN_SHELL_SCRIPT_WAITING_MAX);
         self->overflow = TRUE;
-        pn_node_set_has_error (node, TRUE);
+        pn_node_set_error (node, "The script does not keep up: messages are "
+                                 "dropped.");
         return;
     }
 
     if (self->overflow)
     {
         self->overflow = FALSE;
-        pn_node_set_has_error (node, FALSE);
+        pn_node_set_error (node, NULL);
     }
 
     input = script_input_new (message);

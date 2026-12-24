@@ -101,7 +101,8 @@ apply_visual_state (PnSciFiSound *self, gboolean configured)
      * worksheet whenever has-error is set. */
     pn_node_set_color     (node, &warp);
     pn_node_set_icon      (node, PN_SCI_FI_SOUND_NORMAL_ICON);
-    pn_node_set_has_error (node, !configured);
+    pn_node_set_error     (node, configured ? NULL
+                                             : "No sound clip is selected.");
 }
 
 /* ------------------------------------------------------------------ */

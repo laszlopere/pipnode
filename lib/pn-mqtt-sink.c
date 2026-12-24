@@ -134,6 +134,10 @@ typedef struct
      * Touched only on the main thread (receive + connect trampoline). */
     gboolean          publish_error;
 
+    /* The last failure told through report_error(), for the error text;
+     * NULL when there is none to tell.  Main thread only. */
+    gchar            *problem;
+
     /* Offline publish backlog (PnMqttPending*, head = oldest).
      * Touched only on the main thread -- both the receive path and the
      * connect trampoline run there -- so it needs no locking. */
@@ -206,7 +210,9 @@ report_error (PnMqttSink *self, const gchar *fmt, ...)
     va_end (args);
 
     PN_MQTT_SINK_GET_CLASS (self)->report_error (self, msg);
-    g_free (msg);
+
+    g_free (PRIV (self)->problem);
+    PRIV (self)->problem = msg;
 }
 
 /* ------------------------------------------------------------------ */
@@ -275,12 +281,21 @@ apply_visual_state (PnMqttSink *self)
     PnMqttSinkPrivate *priv = PRIV (self);
     PnNode            *node = PN_NODE (self);
     gchar             *url  = NULL;
-    gboolean           ok;
+    const gchar       *problem;
 
     PnColor green = { 0.36, 0.66, 0.36, 1.0 };
 
     resolve_connection (self, &url, NULL, NULL, NULL, NULL);
-    ok = priv->connected && url != NULL && *url != '\0' && !priv->publish_error;
+    if (url == NULL || *url == '\0')
+        problem = "No MQTT broker is set.";
+    else if (priv->connected && !priv->publish_error)
+        problem = NULL;
+    else if (priv->problem != NULL)
+        problem = priv->problem;
+    else if (priv->connected)
+        problem = "The last message could not be published.";
+    else
+        problem = "Not connected to the MQTT broker.";
     g_free (url);
 
     /* Keep the healthy green paper-plane identity at all times; the error
@@ -288,7 +303,7 @@ apply_visual_state (PnMqttSink *self)
      * whenever has-error is set, so here we only toggle that flag. */
     pn_node_set_color     (node, &green);
     pn_node_set_icon      (node, PN_MQTT_SINK_NORMAL_ICON);
-    pn_node_set_has_error (node, !ok);
+    pn_node_set_error     (node, problem);
 }
 
 /* ------------------------------------------------------------------ */
@@ -471,9 +486,9 @@ conn_state_trampoline (gpointer data)
         if (c->connected)
         {
             priv->publish_error = FALSE;
+            g_clear_pointer (&priv->problem, g_free);
             flush_pending (self);
         }
-        apply_visual_state (self);
         /* Surface the reason in the per-node Log dialog (we are on the
          * main thread now, so both pn_node_log and the report_error
          * funnel are safe).  Route error-level reasons through the funnel
@@ -484,8 +499,17 @@ conn_state_trampoline (gpointer data)
             if (c->level == PN_LOG_LEVEL_ERROR)
                 report_error (self, "%s", c->reason);
             else
+            {
                 pn_node_log (PN_NODE (self), c->level, "%s", c->reason);
+                if (!c->connected)
+                {
+                    g_free (priv->problem);
+                    priv->problem = g_strdup (c->reason);
+                }
+            }
         }
+        /* After the reason is in place: it is the error text. */
+        apply_visual_state (self);
     }
     return G_SOURCE_REMOVE;
 }
@@ -693,6 +717,7 @@ pn_mqtt_sink_receive (
         else
         {
             priv->publish_error = FALSE;
+            g_clear_pointer (&priv->problem, g_free);
         }
         /* Re-render only when the error state actually changed — a
          * healthy high-rate Sink should not repaint on every publish. */
@@ -795,6 +820,7 @@ restart_client (PnMqttSink *self)
     PnMqttConnOpts     opts = { 0 };
 
     stop_client (self);
+    g_clear_pointer (&priv->problem, g_free);
 
     resolve_connection (self, &url, &user, &pass, &cid, &opts);
 
@@ -825,6 +851,9 @@ restart_client (PnMqttSink *self)
     if (!pn_mqtt_parse_url (url, &host, &port, &tls))
     {
         report_error (self, "invalid broker URL '%s'", url);
+        /* The error text goes without the URL: it may carry a password. */
+        g_free (priv->problem);
+        priv->problem = g_strdup ("The URL of the broker is not valid.");
         goto out;
     }
 
@@ -1195,6 +1224,7 @@ pn_mqtt_sink_finalize (GObject *object)
     g_clear_pointer (&priv->password,         g_free);
     g_clear_pointer (&priv->client_id,        g_free);
     g_clear_pointer (&priv->broker_identity,  g_free);
+    g_clear_pointer (&priv->problem,          g_free);
 
     /* Belt and suspenders: dispose's stop_client already cleared this. */
     g_clear_pointer (&priv->net_ctx,          g_free);

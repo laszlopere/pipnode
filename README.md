@@ -70,6 +70,9 @@ pipnode-run my-flow.json            # run until interrupted
 pipnode-run --timeout=30 my-flow.json
 ```
 
+Debug-node lines go to standard output; what is wrong with a node (its tooltip
+in the editor) goes to standard error.
+
 A third binary, `pipnode-desktop`, shows one worksheet's **desktop layout**
 — the widgets arranged in the editor's Desktop Layout tab — in a plain
 window and nothing else:

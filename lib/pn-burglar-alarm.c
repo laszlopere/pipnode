@@ -631,7 +631,13 @@ enter_alarm (PnBurglarAlarm *self, const gchar *cause)
     /* Paint the node red on the worksheet for as long as the panel is
      * tripped: the generic node error state says "this one wants you",
      * which is exactly what an alarm is. */
-    pn_node_set_has_error (PN_NODE (self), TRUE);
+    {
+        gchar *text = g_strdup_printf ("Burglar alarm: %s.",
+                                       pn_burglar_alarm_get_cause (self));
+
+        pn_node_set_error (PN_NODE (self), text);
+        g_free (text);
+    }
 
     /* The alarm output carries the cause, so a fresh zone tripping
      * during an alarm is worth re-emitting even when the siren was

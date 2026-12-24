@@ -67,7 +67,8 @@ apply_visual_state (
 
     pn_node_set_color     (node, &blue);
     pn_node_set_icon      (node, PN_PING_NORMAL_ICON);
-    pn_node_set_has_error (node, !configured);
+    pn_node_set_error     (node, configured ? NULL
+                                             : "No host is set.");
 }
 
 /* ------------------------------------------------------------------ */

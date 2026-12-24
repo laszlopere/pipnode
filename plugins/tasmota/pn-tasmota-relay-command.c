@@ -70,7 +70,8 @@ apply_visual_state (
      * worksheet whenever has-error is set. */
     pn_node_set_color     (node, &steel);
     pn_node_set_icon      (node, PN_TASMOTA_RELAY_COMMAND_ICON);
-    pn_node_set_has_error (node, !configured);
+    pn_node_set_error     (node, configured ? NULL
+                                             : "No device is set.");
 }
 
 /* ------------------------------------------------------------------ */

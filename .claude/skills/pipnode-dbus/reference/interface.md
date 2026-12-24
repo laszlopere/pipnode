@@ -80,7 +80,7 @@ session-only (not serialized).
 
 | Method | Signature | Notes |
 |--------|-----------|-------|
-| `GetNodePropertyByUuid` | `(s uuid, s prop) → (s value)` | Text-rendered (enums as value-nick). |
+| `GetNodePropertyByUuid` | `(s uuid, s prop) → (s value)` | Text-rendered (enums as value-nick). `has-error` / `error-text` tell whether a node works and what is wrong. |
 | `SetNodePropertyByUuid` | `(s uuid, s prop, s value) → (b ok)` | |
 | `SetNodeProperties` | `(s uuid, a{ss} props)` | **Atomic** — all validated first; one bad pair leaves node untouched. |
 | `ListNodeProperties` | `(s uuid) → (a(sssssb))` rows `{name, value_type, current, default, constraints, writable}` | `constraints`: `nick1\|nick2\|…` (enum), `min..max` (bounded numeric), else `""`. `writable` true only for non-construct-only writable props. |

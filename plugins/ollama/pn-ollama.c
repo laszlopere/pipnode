@@ -101,7 +101,8 @@ apply_visual_state (
      * worksheet whenever has-error is set. */
     pn_node_set_color     (node, &indigo);
     pn_node_set_icon      (node, PN_OLLAMA_ICON);
-    pn_node_set_has_error (node, !configured);
+    pn_node_set_error     (node, configured ? NULL
+                                             : "No model is selected.");
 }
 
 static void

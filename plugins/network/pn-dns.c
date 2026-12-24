@@ -69,7 +69,8 @@ apply_visual_state (
      * worksheet whenever has-error is set. */
     pn_node_set_color     (node, &blue);
     pn_node_set_icon      (node, PN_DNS_NORMAL_ICON);
-    pn_node_set_has_error (node, !configured);
+    pn_node_set_error     (node, configured ? NULL
+                                             : "No host name to look up is set.");
 }
 
 /* ------------------------------------------------------------------ */

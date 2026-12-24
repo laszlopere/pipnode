@@ -156,7 +156,7 @@ apply_pending (PnCalcEngine *self)
             self->entering    = FALSE;
             g_strlcpy (self->entry, PN_CALC_ENGINE_ERROR_TEXT,
                        sizeof self->entry);
-            pn_node_set_has_error (PN_NODE (self), TRUE);
+            pn_node_set_error (PN_NODE (self), "Division by zero.");
             return;
         }
         self->accumulator /= cur;
@@ -177,7 +177,7 @@ apply_pending (PnCalcEngine *self)
         self->entering    = FALSE;
         g_strlcpy (self->entry, PN_CALC_ENGINE_ERROR_TEXT,
                    sizeof self->entry);
-        pn_node_set_has_error (PN_NODE (self), TRUE);
+        pn_node_set_error (PN_NODE (self), "The result is too large.");
         return;
     }
 

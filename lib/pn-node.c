@@ -213,6 +213,9 @@ typedef struct
      * format (see should_serialize_property: PnNode-owned props are
      * skipped). */
     gboolean has_error;
+    /* What is wrong, for people to read, while has_error is set; %NULL
+     * when the node gave no reason.  As transient as the flag. */
+    gchar   *error_text;
     /* Transient "this node is doing work" indicator (TODO #42).  A
      * refcount, not a bool, so concurrent / overlapping work items — a
      * node may run several worker threads — compose: busy_count > 0 means
@@ -273,6 +276,7 @@ enum {
     PROP_HAS_OUTPUT,
     PROP_DISABLED,
     PROP_HAS_ERROR,
+    PROP_ERROR_TEXT,
     PROP_WORKSHEET,
     PROP_TOPIC,
     PROP_COLLATE_INPUTS,
@@ -431,6 +435,9 @@ pn_node_get_property (
     case PROP_HAS_ERROR:
         g_value_set_boolean (value, priv->has_error);
         break;
+    case PROP_ERROR_TEXT:
+        g_value_set_string (value, priv->error_text);
+        break;
     case PROP_WORKSHEET:
         g_value_set_string (value, priv->worksheet);
         break;
@@ -521,6 +528,7 @@ pn_node_finalize (GObject *object)
     g_clear_pointer (&priv->uuid,       g_free);
     g_clear_pointer (&priv->worksheet,  g_free);
     g_clear_pointer (&priv->topic,      g_free);
+    g_clear_pointer (&priv->error_text, g_free);
     g_clear_pointer (&priv->input_names, g_ptr_array_unref);
     g_clear_pointer (&priv->input_latch, g_ptr_array_unref);
     g_clear_pointer (&priv->input_value_str, g_ptr_array_unref);
@@ -608,6 +616,14 @@ pn_node_class_init (PnNodeClass *klass)
             "persisted to the save file.",
             FALSE,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
+    props[PROP_ERROR_TEXT] = g_param_spec_string (
+            "error-text", "Error text",
+            "What is wrong while the node is in its error state, for "
+            "people to read; empty when nothing is wrong or the node "
+            "gave no reason.  Never persisted to the save file.",
+            NULL,
+            G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
 
     props[PROP_WORKSHEET] = g_param_spec_string (
             "worksheet", "Worksheet",
@@ -782,6 +798,7 @@ pn_node_init (PnNode *self)
     priv->collate_inputs = FALSE;
     priv->disabled   = FALSE;
     priv->has_error  = FALSE;
+    priv->error_text = NULL;
     g_mutex_init (&priv->processing_lock);
     priv->busy_count       = 0;
     priv->busy_since_us    = 0;
@@ -1932,6 +1949,55 @@ pn_node_get_has_error (PnNode *self)
     return priv->has_error;
 }
 
+const gchar *
+pn_node_get_error (PnNode *self)
+{
+    PnNodePrivate *priv;
+    g_return_val_if_fail (PN_IS_NODE (self), NULL);
+    priv = pn_node_get_instance_private (self);
+    return priv->error_text;
+}
+
+/* Take over a new error state.  Both fields are in place before either
+ * notification goes out, so a handler of one reads the matching other. */
+static void
+pn_node_change_error (
+        PnNode      *self,
+        gboolean     has_error,
+        const gchar *text)
+{
+    PnNodePrivate *priv         = pn_node_get_instance_private (self);
+    const gboolean flag_changed = (priv->has_error != has_error);
+    const gboolean text_changed = (g_strcmp0 (priv->error_text, text) != 0);
+
+    priv->has_error = has_error;
+    if (text_changed)
+    {
+        /* Copied before the old one goes: @text may point into it. */
+        gchar *copy = g_strdup (text);
+
+        g_free (priv->error_text);
+        priv->error_text = copy;
+    }
+
+    if (flag_changed)
+        g_object_notify_by_pspec (G_OBJECT (self), props[PROP_HAS_ERROR]);
+    if (text_changed)
+        g_object_notify_by_pspec (G_OBJECT (self), props[PROP_ERROR_TEXT]);
+}
+
+void
+pn_node_set_error (
+        PnNode      *self,
+        const gchar *text)
+{
+    g_return_if_fail (PN_IS_NODE (self));
+
+    if (text != NULL && *text == '\0')
+        text = NULL;
+    pn_node_change_error (self, text != NULL, text);
+}
+
 void
 pn_node_set_has_error (
         PnNode  *self,
@@ -1942,12 +2008,8 @@ pn_node_set_has_error (
     g_return_if_fail (PN_IS_NODE (self));
 
     priv = pn_node_get_instance_private (self);
-    has_error = !!has_error;
-    if (priv->has_error == has_error)
-        return;
-
-    priv->has_error = has_error;
-    g_object_notify_by_pspec (G_OBJECT (self), props[PROP_HAS_ERROR]);
+    pn_node_change_error (self, !!has_error,
+                          has_error ? priv->error_text : NULL);
 }
 
 /* ------------------------------------------------------------------ */

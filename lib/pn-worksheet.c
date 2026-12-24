@@ -5241,7 +5241,29 @@ hit_test_knob (PnWorksheet *self, double x, double y)
     return NULL;
 }
 
-/* Tells the value of the knob under the pointer. */
+/* Fill @tooltip with what is wrong with the node at (@x, @y) in widget
+ * coordinates.  FALSE when nothing is, or the node gave no reason.  A
+ * disabled node is not painted as broken, so it does not say so either. */
+static gboolean
+error_tooltip (PnWorksheet *self, gint x, gint y, GtkTooltip *tooltip)
+{
+    PnNode      *node = hit_test_node (self, widget_to_world_x (self, x),
+                                       widget_to_world_y (self, y));
+    const gchar *text;
+
+    if (node == NULL || pn_node_get_disabled (node))
+        return FALSE;
+
+    text = pn_node_get_error (node);
+    if (text == NULL)
+        return FALSE;
+
+    gtk_tooltip_set_text (tooltip, text);
+    return TRUE;
+}
+
+/* Tells what is wrong with the node under the pointer, or else the value
+ * of the knob there. */
 static gboolean
 on_query_tooltip (
         GtkWidget  *widget,
@@ -5260,6 +5282,9 @@ on_query_tooltip (
     if (keyboard_mode || self->zoomed_node != NULL
         || self->drag_knob != NULL)
         return FALSE;
+
+    if (error_tooltip (self, x, y, tooltip))
+        return TRUE;
 
     knob = hit_test_knob (self, x, y);
     if (knob == NULL)

@@ -1837,7 +1837,9 @@ apply_visual_state (
      * by the worksheet whenever has-error is set. */
     pn_node_set_color     (node, &teal);
     pn_node_set_icon      (node, PN_MESHTASTIC_NORMAL_ICON);
-    pn_node_set_has_error (node, !ok);
+    pn_node_set_error     (node, ok          ? NULL
+                               : !configured ? "No device is selected."
+                               :               self->last_error);
 }
 
 static void

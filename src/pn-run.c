@@ -74,6 +74,128 @@ on_debug_message (
     fflush (stdout);
 }
 
+/* ------------------------------------------------------------------ */
+/*  Node errors                                                        */
+/*                                                                     */
+/*  The editor paints a broken node red and tells why in a tooltip;    */
+/*  here the reason goes to standard error.  A node may pass through   */
+/*  an error for a moment, while it connects or while it works out its */
+/*  state, so what is printed is what still stands a little later, and */
+/*  each error once for as long as it lasts.                           */
+/* ------------------------------------------------------------------ */
+
+#define PN_RUN_ERROR_DELAY_MS 500
+
+typedef struct
+{
+    PnFlow     *flow;       /* borrowed */
+    GHashTable *printed;    /* PnNode* (borrowed) -> gchar*, its text */
+    guint       timeout_id;
+} PnRunErrors;
+
+/* Print the errors that are not printed yet, and forget the ones gone. */
+static void
+errors_print (PnRunErrors *errors)
+{
+    PnNodeStore *nodes = pn_flow_get_nodes (errors->flow);
+    guint        i;
+
+    for (i = 0; i < pn_node_store_get_length (nodes); i++)
+    {
+        PnNode      *node = pn_node_store_get_node (nodes, i);
+        const gchar *text = pn_node_get_error (node);
+        const gchar *name = pn_node_get_name (node);
+
+        if (!pn_node_get_has_error (node) || pn_node_get_disabled (node))
+        {
+            g_hash_table_remove (errors->printed, node);
+            continue;
+        }
+        if (text == NULL)
+            text = "the node is in its error state";
+        if (g_strcmp0 (g_hash_table_lookup (errors->printed, node),
+                       text) == 0)
+            continue;
+
+        g_hash_table_insert (errors->printed, node, g_strdup (text));
+        g_printerr ("pipnode-run: %s: %s\n",
+                    name != NULL && *name != '\0'
+                            ? name : pn_node_get_class_name (node),
+                    text);
+    }
+}
+
+static gboolean
+on_errors_timeout (gpointer user_data)
+{
+    PnRunErrors *errors = user_data;
+
+    errors->timeout_id = 0;
+    errors_print (errors);
+    return G_SOURCE_REMOVE;
+}
+
+static void
+errors_schedule (PnRunErrors *errors)
+{
+    if (errors->timeout_id == 0)
+        errors->timeout_id = g_timeout_add (PN_RUN_ERROR_DELAY_MS,
+                                            on_errors_timeout, errors);
+}
+
+static void
+on_node_error_notify (
+        GObject    *object,
+        GParamSpec *pspec,
+        gpointer    user_data)
+{
+    (void) object;
+    (void) pspec;
+
+    errors_schedule (user_data);
+}
+
+/* Watch the nodes of the loaded @flow. */
+static void
+errors_start (PnRunErrors *errors, PnFlow *flow)
+{
+    PnNodeStore *nodes = pn_flow_get_nodes (flow);
+    guint        i;
+
+    errors->flow       = flow;
+    errors->printed    = g_hash_table_new_full (NULL, NULL, NULL, g_free);
+    errors->timeout_id = 0;
+
+    for (i = 0; i < pn_node_store_get_length (nodes); i++)
+    {
+        PnNode *node = pn_node_store_get_node (nodes, i);
+
+        g_signal_connect (node, "notify::has-error",
+                          G_CALLBACK (on_node_error_notify), errors);
+        g_signal_connect (node, "notify::error-text",
+                          G_CALLBACK (on_node_error_notify), errors);
+    }
+
+    /* For the errors that are there from the load on. */
+    errors_schedule (errors);
+}
+
+static void
+errors_stop (PnRunErrors *errors)
+{
+    PnNodeStore *nodes = pn_flow_get_nodes (errors->flow);
+    guint        i;
+
+    /* A run shorter than the delay still tells its errors. */
+    errors_print (errors);
+
+    for (i = 0; i < pn_node_store_get_length (nodes); i++)
+        g_signal_handlers_disconnect_by_data (
+                pn_node_store_get_node (nodes, i), errors);
+    g_clear_handle_id (&errors->timeout_id, g_source_remove);
+    g_clear_pointer (&errors->printed, g_hash_table_unref);
+}
+
 static gboolean
 on_quit_signal (gpointer user_data)
 {
@@ -102,6 +224,7 @@ main (
     GError         *error         = NULL;
     PnFlow         *flow;
     GMainLoop      *loop;
+    PnRunErrors     errors;
     const gchar    *path;
     int             status        = 0;
 
@@ -127,8 +250,8 @@ main (
         "Run a saved pipnode worksheet without the GUI.  The file "
         "is loaded read-only — the runner has no save path wired "
         "up, so a scheduled execution cannot rewrite it.  Debug "
-        "node output reaches stdout and status messages reach "
-        "stderr.");
+        "node output reaches stdout; status messages and the errors "
+        "of the nodes reach stderr.");
     g_option_context_add_main_entries (ctx, entries, NULL);
 
     if (!g_option_context_parse (ctx, &argc, &argv, &error))
@@ -214,6 +337,8 @@ main (
             g_printerr ("pipnode-run: %s: %s\n", path, *line);
     }
 
+    errors_start (&errors, flow);
+
     loop = g_main_loop_new (NULL, FALSE);
 
     /* SIGINT / SIGTERM cause a graceful unwind: the loop drops back
@@ -230,6 +355,7 @@ main (
 
     g_main_loop_run (loop);
 
+    errors_stop (&errors);
     g_main_loop_unref (loop);
     g_object_unref     (flow);
     g_strfreev         (opt_remaining);

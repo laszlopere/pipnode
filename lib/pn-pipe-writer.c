@@ -85,10 +85,10 @@ writer_check_fifo (PnPipeWriter *self)
     GError  *error = NULL;
     gboolean ok    = pn_pipe_claim (&self->claimed, self->real_path, &error);
 
-    /* No terminal to print to and no output port to report on: the red
-     * node is the diagnostic (its tooltip/help names the causes). */
+    /* No output port to report on: the red node and its error text are
+     * the diagnostic. */
+    pn_node_set_error (PN_NODE (self), ok ? NULL : error->message);
     g_clear_error (&error);
-    pn_node_set_has_error (PN_NODE (self), !ok);
     return ok;
 }
 
@@ -106,7 +106,17 @@ writer_open (PnPipeWriter *self)
     self->fd = open (self->real_path, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
     if (self->fd < 0)
     {
-        pn_node_set_has_error (PN_NODE (self), errno != ENXIO);
+        const int err = errno;
+
+        if (err != ENXIO)
+        {
+            gchar *text = g_strdup_printf ("Cannot open '%s': %s",
+                                           self->real_path,
+                                           g_strerror (err));
+
+            pn_node_set_error (PN_NODE (self), text);
+            g_free (text);
+        }
         return FALSE;
     }
     return TRUE;
@@ -312,7 +322,8 @@ pn_pipe_writer_set_property (
                 /* The FIFO at the old path is ours to remove. */
                 if (g_strcmp0 (self->claimed, self->real_path) != 0)
                     pn_pipe_release (&self->claimed, TRUE);
-                pn_node_set_has_error (PN_NODE (self), *path == '\0');
+                pn_node_set_error (PN_NODE (self), *path != '\0' ? NULL
+                                                   : "No pipe is set.");
                 /* Create the FIFO up front, so an outside reader can
                  * open it before the first message is ever sent. */
                 if (*path != '\0' && self->check_idle_id == 0)
@@ -450,7 +461,7 @@ pn_pipe_writer_init (PnPipeWriter *self)
     pn_node_set_has_output (node, FALSE);
 
     /* No pipe configured yet. */
-    pn_node_set_has_error  (node, TRUE);
+    pn_node_set_error      (node, "No pipe is set.");
 
     g_signal_connect (self, "deleted", G_CALLBACK (on_deleted), NULL);
 }

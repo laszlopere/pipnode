@@ -158,7 +158,7 @@ pn_jump_refresh_errors (PnFlow *flow)
          * connection, so there is nothing to look for. */
         if (tag == NULL || *tag == '\0')
         {
-            pn_node_set_has_error (node, TRUE);
+            pn_node_set_error (node, "No tag is set.");
             continue;
         }
 
@@ -176,7 +176,17 @@ pn_jump_refresh_errors (PnFlow *flow)
             matched = tag_matches (tag, node_tag (other));
         }
 
-        pn_node_set_has_error (node, !matched);
+        if (matched)
+            pn_node_set_error (node, NULL);
+        else
+        {
+            gchar *text = g_strdup_printf (
+                    is_in ? "No Jump Out has the tag \"%s\"."
+                          : "No Jump In has the tag \"%s\".", tag);
+
+            pn_node_set_error (node, text);
+            g_free (text);
+        }
     }
 
     g_ptr_array_free (flags, TRUE);

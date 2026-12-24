@@ -6173,7 +6173,7 @@ figure_refresh_error (
     g_free (self->error);
     self->error = g_strdup (text);
 
-    pn_node_set_has_error (PN_NODE (self), *text != '\0');
+    pn_node_set_error (PN_NODE (self), text);
     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_ERROR]);
 }
 

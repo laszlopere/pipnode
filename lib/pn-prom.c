@@ -120,7 +120,7 @@ static void
 prom_recompile (PnProm *self)
 {
     gchar    **lines;
-    gboolean   bad = FALSE;
+    guint      bad = 0;     /* the first malformed line, from 1 */
     guint      i;
 
     g_hash_table_remove_all (self->cells);
@@ -160,7 +160,7 @@ prom_recompile (PnProm *self)
             if (n != 2 ||
                 !parse_number (tok[0], &address) ||
                 !parse_number (tok[1], &word))
-                bad = TRUE;
+                bad = bad != 0 ? bad : i + 1;
             else
                 insert_cell (self->cells, address_of (address), word);
         }
@@ -168,7 +168,16 @@ prom_recompile (PnProm *self)
     }
 
     g_strfreev (lines);
-    pn_node_set_has_error (PN_NODE (self), bad);
+    if (bad == 0)
+        pn_node_set_error (PN_NODE (self), NULL);
+    else
+    {
+        gchar *text = g_strdup_printf ("Line %u of the contents is not an "
+                                       "address and a word.", bad);
+
+        pn_node_set_error (PN_NODE (self), text);
+        g_free (text);
+    }
 }
 
 /* ------------------------------------------------------------------ */

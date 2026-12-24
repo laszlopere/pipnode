@@ -197,7 +197,8 @@ bridge_quote_refresh_visual (PnBridgeQuote *self)
 
     pn_http_apply_visual_state (http, configured);
     if (configured && bridge_quote_is_deprecated (self))
-        pn_node_set_has_error (PN_NODE (self), TRUE);
+        pn_node_set_error (PN_NODE (self),
+                           "The quote is out of date.");
 }
 
 static gboolean

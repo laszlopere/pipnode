@@ -115,7 +115,7 @@ static void restart_server (PnHttpsTunnelReceiver *self);
  *  overlay is painted centrally by the worksheet whenever has-error is
  *  set. */
 static void
-apply_visual_state (PnHttpsTunnelReceiver *self)
+apply_visual_state (PnHttpsTunnelReceiver *self, const gchar *problem)
 {
     PnNode  *node    = PN_NODE (self);
     PnColor  green   = { 0.36, 0.66, 0.36, 1.0 };
@@ -123,7 +123,9 @@ apply_visual_state (PnHttpsTunnelReceiver *self)
 
     pn_node_set_color     (node, &green);
     pn_node_set_icon      (node, PN_HTTPS_TUNNEL_RECEIVER_NORMAL_ICON);
-    pn_node_set_has_error (node, !running);
+    pn_node_set_error     (node, running           ? NULL
+                               : problem != NULL ? problem
+                               :                   "The server is not running.");
 }
 
 /* ------------------------------------------------------------------ */
@@ -701,25 +703,27 @@ static void
 restart_server (PnHttpsTunnelReceiver *self)
 {
     GTlsCertificate *cert;
-    GError          *error = NULL;
+    GError          *error   = NULL;
+    gchar           *problem = NULL;
     gboolean         have_basic_auth;
 
     stop_server (self);
 
     if (self->port == 0)
     {
-        apply_visual_state (self);
+        apply_visual_state (self, "The server is off: the port is 0.");
         return;
     }
 
     cert = load_certificate (self, &error);
     if (cert == NULL)
     {
-        pn_node_log_error (PN_NODE (self),
-                           "Certificate load failed: %s",
-                           error ? error->message : "(unknown)");
+        problem = g_strdup_printf ("Certificate load failed: %s",
+                                   error ? error->message : "(unknown)");
+        pn_node_log_error (PN_NODE (self), "%s", problem);
         g_clear_error (&error);
-        apply_visual_state (self);
+        apply_visual_state (self, problem);
+        g_free (problem);
         return;
     }
 
@@ -750,14 +754,16 @@ restart_server (PnHttpsTunnelReceiver *self)
     if (!soup_server_listen_all (self->server, self->port,
                                  SOUP_SERVER_LISTEN_HTTPS, &error))
     {
-        pn_node_log_error (PN_NODE (self),
-                           "Could not listen on port %u: %s",
-                           self->port, error ? error->message : "(unknown)");
+        problem = g_strdup_printf ("Could not listen on port %u: %s",
+                                   self->port,
+                                   error ? error->message : "(unknown)");
+        pn_node_log_error (PN_NODE (self), "%s", problem);
         g_clear_error (&error);
         stop_server (self);
     }
 
-    apply_visual_state (self);
+    apply_visual_state (self, problem);
+    g_free (problem);
 }
 
 /* ------------------------------------------------------------------ */

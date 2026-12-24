@@ -241,6 +241,14 @@ pn_placeholder_new (JsonObject *entry)
     self->entry = json_object_ref (entry);
     pn_node_set_class_name (PN_NODE (self),
                             pn_placeholder_get_type_name (self));
+    {
+        gchar *text = g_strdup_printf ("Unknown node type \"%s\": the node "
+                                       "does nothing, its settings are kept.",
+                                       pn_placeholder_get_type_name (self));
+
+        pn_node_set_error (PN_NODE (self), text);
+        g_free (text);
+    }
     pn_node_log_error (PN_NODE (self),
                        "unknown node type \"%s\": the node does nothing, "
                        "its settings are kept",

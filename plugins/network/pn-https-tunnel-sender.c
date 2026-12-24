@@ -101,7 +101,8 @@ apply_visual_state (
 
     pn_node_set_color     (node, &green);
     pn_node_set_icon      (node, PN_HTTPS_TUNNEL_SENDER_NORMAL_ICON);
-    pn_node_set_has_error (node, !configured);
+    pn_node_set_error     (node, configured ? NULL
+                                             : "No URL is set.");
 }
 
 /* ------------------------------------------------------------------ */

@@ -822,7 +822,7 @@ apply_visual_state (PnTts *self)
      * whenever has-error is set. */
     pn_node_set_color     (node, &violet);
     pn_node_set_icon      (node, PN_TTS_NORMAL_ICON);
-    pn_node_set_has_error (node, self->last_error != NULL);
+    pn_node_set_error     (node, self->last_error);
 }
 
 /** Recompute the error string from the current engine selection: an

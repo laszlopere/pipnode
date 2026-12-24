@@ -23,6 +23,7 @@ TESTS = \
 	test_multi_worksheet.py \
 	test_node_dialog_dial.py \
 	test_node_dialog_led.py \
+	test_node_error_text.py \
 	test_pipe_nodes_editor.py \
 	test_pipe_writer_reader.py \
 	test_plugin_load.py \

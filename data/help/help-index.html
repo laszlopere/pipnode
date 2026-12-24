@@ -1399,12 +1399,18 @@ entirely when no window is listening, which is why a headless
       gone from the file once you save it.
       <code>pipnode-run</code> prints the same list on standard
       error.</li>
+  <li><strong>Red nodes.</strong> A node that cannot do its work is
+      painted red with a ❗. Point at it to read what is wrong in a
+      tooltip. The same text is the node's <code>error-text</code>
+      property over D-Bus, and <code>pipnode-run</code> prints it on
+      standard error.</li>
   <li><strong>Running headless.</strong> The companion
       <code>pipnode-run</code> binary loads a saved worksheet and
       runs the same message dispatch as the GUI without opening a
       window — handy for cron, systemd, or any pipeline that just
       wants the Debug-node lines on stdout. The file is opened
-      read-only, so a scheduled run cannot rewrite it. Pass
+      read-only, so a scheduled run cannot rewrite it. What is wrong
+      with a node is printed on standard error. Pass
       <code>--timeout=N</code> to stop gracefully after N seconds
       (otherwise it runs until SIGINT / SIGTERM).</li>
 </ul>

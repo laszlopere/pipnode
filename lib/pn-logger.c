@@ -440,8 +440,9 @@ pn_logger_set_property (
                 logger_close (self);
                 /* No file to write to is a configuration error: flag it
                  * so the worksheet paints the node red until set. */
-                pn_node_set_has_error (PN_NODE (self),
-                                       self->file_path[0] == '\0');
+                pn_node_set_error (PN_NODE (self),
+                                   self->file_path[0] == '\0'
+                                   ? "No log file is set." : NULL);
                 g_object_notify_by_pspec (object, props[PROP_FILE_PATH]);
             }
         }
@@ -638,7 +639,7 @@ pn_logger_init (PnLogger *self)
 
     /* Starts unconfigured: no log file yet, so flag the error state.
      * Setting file-path clears it (see pn_logger_set_property). */
-    pn_node_set_has_error  (node, TRUE);
+    pn_node_set_error      (node, "No log file is set.");
 }
 
 /* ------------------------------------------------------------------ */

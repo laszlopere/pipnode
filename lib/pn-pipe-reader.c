@@ -267,7 +267,7 @@ on_readable (gint fd, GIOCondition condition, gpointer user_data)
                                                 : "end of file");
             self->watch_id = 0;
             reader_close (self);
-            pn_node_set_has_error (PN_NODE (self), TRUE);
+            pn_node_set_error (PN_NODE (self), out);
             emit_failure (self, out);
             g_free (out);
             return G_SOURCE_REMOVE;
@@ -326,7 +326,9 @@ open_idle (gpointer user_data)
     self->open_idle_id = 0;
 
     ok = reader_open (self, &message);
-    pn_node_set_has_error (PN_NODE (self), !ok);
+    pn_node_set_error (PN_NODE (self), ok              ? NULL
+                                       : message != NULL ? message
+                                       : "No pipe is set.");
     if (message != NULL)
     {
         emit_failure (self, message);
@@ -398,7 +400,8 @@ pn_pipe_reader_set_property (
                 /* The FIFO at the old path is ours to remove. */
                 if (g_strcmp0 (self->claimed, self->real_path) != 0)
                     pn_pipe_release (&self->claimed, TRUE);
-                pn_node_set_has_error (PN_NODE (self), *path == '\0');
+                pn_node_set_error (PN_NODE (self), *path != '\0' ? NULL
+                                                   : "No pipe is set.");
                 if (*path != '\0')
                     schedule_open (self);
                 g_object_notify_by_pspec (object, props[PROP_PIPE_PATH]);
@@ -533,7 +536,7 @@ pn_pipe_reader_init (PnPipeReader *self)
     pn_node_set_has_output (node, TRUE);
 
     /* No pipe configured yet. */
-    pn_node_set_has_error  (node, TRUE);
+    pn_node_set_error      (node, "No pipe is set.");
 
     g_signal_connect (self, "deleted", G_CALLBACK (on_deleted), NULL);
 }

@@ -124,6 +124,10 @@ typedef struct
      * thread).  Used to drive the visual state. */
     gboolean          connected;
 
+    /* Why the node is not connected, for its error text; NULL when no
+     * reason is known.  Main thread only. */
+    gchar            *problem;
+
     /* Processing-glow guard for an in-flight connect attempt.  Set when
      * restart_client kicks off the async connect (the loop thread runs
      * the TCP/TLS/CONNACK handshake — real background work the receive
@@ -249,6 +253,17 @@ resolve_connection (PnMqtt *self,
 /*  Visual state                                                       */
 /* ------------------------------------------------------------------ */
 
+/* Remember why the node is not connected.  Shown by the next
+ * apply_visual_state(). */
+static void
+set_problem (PnMqtt *self, const gchar *reason)
+{
+    PnMqttPrivate *priv = PRIV (self);
+
+    g_free (priv->problem);
+    priv->problem = g_strdup (reason);
+}
+
 /** Update the node's error indication: it is "ok" when a broker session
  *  is up (@priv->connected) and the effective URL is non-empty.  The node
  *  keeps its healthy green RSS identity at all times; the error overlay
@@ -261,15 +276,22 @@ apply_visual_state (PnMqtt *self)
     PnNode        *node  = PN_NODE (self);
     PnColor        green = { 0.36, 0.66, 0.36, 1.0 };
     gchar         *url   = NULL;
-    gboolean       ok;
+    const gchar   *problem;
 
     resolve_connection (self, &url, NULL, NULL, NULL, NULL);
-    ok = priv->connected && url != NULL && *url != '\0';
+    if (url == NULL || *url == '\0')
+        problem = "No MQTT broker is set.";
+    else if (priv->connected)
+        problem = NULL;
+    else if (priv->problem != NULL)
+        problem = priv->problem;
+    else
+        problem = "Not connected to the MQTT broker.";
     g_free (url);
 
     pn_node_set_color     (node, &green);
     pn_node_set_icon      (node, PN_MQTT_NORMAL_ICON);
-    pn_node_set_has_error (node, !ok);
+    pn_node_set_error     (node, problem);
 }
 
 /* ------------------------------------------------------------------ */
@@ -403,6 +425,12 @@ conn_state_trampoline (gpointer data)
         }
 
         priv->connected = c->connected;
+        /* A state-only update leaves an earlier reason standing: the
+         * retries of a refused session do not make it less true. */
+        if (c->connected)
+            g_clear_pointer (&priv->problem, g_free);
+        else if (c->reason != NULL)
+            set_problem (self, c->reason);
         apply_visual_state (self);
         /* Surface the reason in the per-node Log dialog (we are now on
          * the main thread, so pn_node_log is safe).  Guarded by the same
@@ -705,6 +733,7 @@ restart_client (PnMqtt *self)
     PnMqttConnOpts opts = { 0 };
 
     stop_client (self);
+    g_clear_pointer (&priv->problem, g_free);
 
     resolve_connection (self, &url, &user, &pass, &cid, &opts);
 
@@ -714,6 +743,8 @@ restart_client (PnMqtt *self)
     if (!pn_mqtt_parse_url (url, &host, &port, &tls))
     {
         pn_node_log_error (PN_NODE (self), "invalid broker URL '%s'", url);
+        /* Without the URL: it may carry a password. */
+        set_problem (self, "The URL of the broker is not valid.");
         goto out;
     }
 
@@ -737,6 +768,7 @@ restart_client (PnMqtt *self)
                                   ctx);
     if (priv->client == NULL)
     {
+        set_problem (self, "The MQTT client could not be created.");
         pn_node_log_error (PN_NODE (self), "client init failed: %s",
                            g_strerror (errno));
         g_clear_pointer (&ctx, g_free);
@@ -807,8 +839,12 @@ restart_client (PnMqtt *self)
                                    pn_mqtt_keepalive_seconds (opts.keepalive));
     if (err != MOSQ_ERR_SUCCESS)
     {
-        pn_node_log_error (PN_NODE (self), "connect to %s:%d failed: %s",
-                           host, port, mosquitto_strerror (err));
+        gchar *text = g_strdup_printf ("connect to %s:%d failed: %s",
+                                       host, port, mosquitto_strerror (err));
+
+        pn_node_log_error (PN_NODE (self), "%s", text);
+        set_problem (self, text);
+        g_free (text);
         goto fail_destroy;
     }
 
@@ -817,6 +853,7 @@ restart_client (PnMqtt *self)
     {
         pn_node_log_error (PN_NODE (self), "network loop failed to start: %s",
                            mosquitto_strerror (err));
+        set_problem (self, "The network loop failed to start.");
         goto fail_destroy;
     }
     priv->loop_running = TRUE;
@@ -1124,6 +1161,7 @@ pn_mqtt_finalize (GObject *object)
     g_clear_pointer (&priv->username,  g_free);
     g_clear_pointer (&priv->password,  g_free);
     g_clear_pointer (&priv->client_id, g_free);
+    g_clear_pointer (&priv->problem,   g_free);
 
     /* Belt and suspenders: dispose's stop_client already cleared these. */
     g_clear_pointer (&priv->net_ctx,   g_free);

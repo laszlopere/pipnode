@@ -366,7 +366,8 @@ rate_refresh_visual (PnRate *self)
 
     pn_http_apply_visual_state (http, configured);
     if (configured && rate_is_deprecated_locked (self))
-        pn_node_set_has_error (PN_NODE (self), TRUE);
+        pn_node_set_error (PN_NODE (self),
+                           "The exchange rate is out of date.");
 }
 
 static gboolean

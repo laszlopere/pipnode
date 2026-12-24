@@ -908,8 +908,36 @@ gboolean        pn_node_get_has_error  (PnNode *self);
  * the node body red with a warning glyph, giving every node type a uniform
  * error indication for free.  The flag is purely visual runtime state and is
  * never written to the save file.
+ *
+ * Prefer pn_node_set_error(), which also tells the user what is wrong.
+ * Setting the flag here keeps the text already there, clearing it drops
+ * the text.
  */
 void            pn_node_set_has_error  (PnNode *self, gboolean has_error);
+
+/**
+ * pn_node_get_error:
+ * @self: the node
+ *
+ * Returns: (nullable) (transfer none): what is wrong with the node, or
+ * %NULL when it is not in its error state or gave no reason.
+ */
+const gchar    *pn_node_get_error      (PnNode *self);
+
+/**
+ * pn_node_set_error:
+ * @self: the node
+ * @text: (nullable): what is wrong, for people to read, or %NULL or ""
+ *        when the node works again
+ *
+ * Sets the node's error state together with its reason; %NULL clears
+ * both.  The worksheet shows the text as the node's tooltip, D-Bus
+ * clients read it as the "error-text" property and pipnode-run prints it
+ * on standard error.  Like the flag it is runtime state, never written to
+ * the save file.  Do not put passwords or tokens in it.  Main thread
+ * only.
+ */
+void            pn_node_set_error      (PnNode *self, const gchar *text);
 
 /**
  * pn_node_processing_begin:

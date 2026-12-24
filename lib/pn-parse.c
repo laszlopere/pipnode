@@ -141,7 +141,7 @@ static void
 fail (PnNode *node, PnMessage *message, const gchar *reason)
 {
     pn_message_set_string (message, "error", reason);
-    pn_node_set_has_error (node, TRUE);
+    pn_node_set_error (node, reason);
     pn_node_emit_message (node, message);
 }
 
@@ -202,7 +202,7 @@ pn_parse_receive (PnNode *node, PnMessage *message)
 
     if (json_object_has_member (bag, "error"))
         json_object_remove_member (bag, "error");
-    pn_node_set_has_error (node, FALSE);
+    pn_node_set_error (node, NULL);
 
     pn_node_emit_message (node, message);
 }
