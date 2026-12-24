@@ -1500,7 +1500,7 @@
                test-pn-worksheet-select.c.
     [x] 107.5.  Tests of undo from the menu, and that a drag, a resize or a
                dialog edit is one step.
-    [ ] 107.6.  Tests of the Devices D-Bus interface (none of its 9 methods is
+    [x] 107.6.  Tests of the Devices D-Bus interface (none of its 9 methods is
                tested), with a made-up provider from a test plugin.
     [ ] 107.7.  Tests of the sheet tabs: rename, move, delete, and refusing to
                delete the last sheet.

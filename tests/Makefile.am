@@ -6,6 +6,7 @@ PYTHON_TESTS = \
 	test_clock_debug_format.py \
 	test_dbus_batch_properties.py \
 	test_dbus_client.py \
+	test_dbus_devices.py \
 	test_dbus_discovery.py \
 	test_dbus_document.py \
 	test_dbus_editor_interface.py \

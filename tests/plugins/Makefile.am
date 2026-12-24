@@ -1,1 +1,1 @@
-SUBDIRS = echo vaultecho
+SUBDIRS = echo testdevice vaultecho

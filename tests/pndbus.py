@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Thin Python client for the pipnode editor's D-Bus automation interface.
 
-This is the reference client for the org.pipas.pipnode.Worksheet and
-org.pipas.pipnode.Editor interfaces described in ``DBUS-API.md`` (TODO
+This is the reference client for the org.pipas.pipnode.Worksheet,
+org.pipas.pipnode.Editor and org.pipas.pipnode.Devices interfaces described in ``DBUS-API.md`` (TODO
 #40.15).  It is two things at once:
 
   * the helper the functional tests (tests/test_dbus_*.py) drive the editor
@@ -59,8 +59,9 @@ from gi.repository import Gio, GLib  # noqa: E402
 # turned into slashes, prefixed with a slash.
 WORKSHEET_IFACE = "org.pipas.pipnode.Worksheet"
 EDITOR_IFACE    = "org.pipas.pipnode.Editor"
+DEVICES_IFACE   = "org.pipas.pipnode.Devices"
 
-# Stable error-name prefixes (see DBUS-API.md §Errors).  Both interfaces
+# Stable error-name prefixes (see DBUS-API.md §Errors).  All interfaces
 # raise from the same org.pipas.pipnode.Worksheet.Error.* domain.
 ERROR_PREFIX = "org.pipas.pipnode.Worksheet.Error."
 
@@ -217,10 +218,14 @@ class PipnodeEditor:
         """Call a method on org.pipas.pipnode.Editor."""
         return self.call(EDITOR_IFACE, method, params, reply, **kw)
 
+    def dv(self, method, params=None, reply=None, **kw):
+        """Call a method on org.pipas.pipnode.Devices."""
+        return self.call(DEVICES_IFACE, method, params, reply, **kw)
+
     # ---- signals ------------------------------------------------------
 
     def subscribe(self, handler=None) -> None:
-        """Subscribe to every Worksheet + Editor signal on this object.
+        """Subscribe to every Worksheet, Editor and Devices signal.
 
         With no @handler, signals are appended to :attr:`events` as
         ``(name, args)`` tuples (use :meth:`pump` then inspect / :meth:`seen`).
@@ -235,7 +240,7 @@ class PipnodeEditor:
             else:
                 self.events.append((name, args))
 
-        for iface in (WORKSHEET_IFACE, EDITOR_IFACE):
+        for iface in (WORKSHEET_IFACE, EDITOR_IFACE, DEVICES_IFACE):
             self._sub_ids.append(self._bus.signal_subscribe(
                 self.bus_name, iface, None, self.object_path, None,
                 Gio.DBusSignalFlags.NONE, _on))
@@ -514,6 +519,50 @@ class PipnodeEditor:
     def press_key(self, uuid: str, code: str) -> None:
         """Press the Keypad key whose code is @code ("7", "+", "CE", …)."""
         self.ws("PressKey", GLib.Variant("(ss)", (uuid, code)))
+
+    # ---- convenience: device dialogs (Devices) ------------------------
+    # All but the first three need the dialog of @provider to be open.
+
+    def list_device_providers(self) -> list[tuple[str, str, str]]:
+        """The Devices menu as ``(id, display_name, icon)`` tuples."""
+        return [tuple(p) for p in
+                self.dv("ListProviders", None, "(a(sss))").unpack()[0]]
+
+    def present_device_dialog(self, provider: str) -> bool:
+        return self.dv("Present", GLib.Variant("(s)", (provider,)),
+                       "(b)").unpack()[0]
+
+    def close_device_dialog(self, provider: str) -> bool:
+        return self.dv("Close", GLib.Variant("(s)", (provider,)),
+                       "(b)").unpack()[0]
+
+    def list_devices(self, provider: str) -> list[tuple[str, str, str, str]]:
+        """``(id, primary, secondary, disabled_reason)`` tuples."""
+        return [tuple(d) for d in
+                self.dv("ListDevices", GLib.Variant("(s)", (provider,)),
+                        "(a(ssss))").unpack()[0]]
+
+    def get_device_status(self, provider: str) -> str:
+        return self.dv("GetStatus", GLib.Variant("(s)", (provider,)),
+                       "(s)").unpack()[0]
+
+    def selected_device(self, provider: str) -> str:
+        return self.dv("GetSelected", GLib.Variant("(s)", (provider,)),
+                       "(s)").unpack()[0]
+
+    def select_device(self, provider: str, device: str) -> bool:
+        return self.dv("SelectDevice",
+                       GLib.Variant("(ss)", (provider, device)),
+                       "(b)").unpack()[0]
+
+    def scan_devices(self, provider: str) -> bool:
+        return self.dv("Scan", GLib.Variant("(s)", (provider,)),
+                       "(b)").unpack()[0]
+
+    def get_device_detail(self, provider: str, device: str) -> str:
+        return self.dv("GetDeviceDetail",
+                       GLib.Variant("(ss)", (provider, device)),
+                       "(s)").unpack()[0]
 
 
 # A tiny smoke test when run directly: launch an instance, build a 3-node

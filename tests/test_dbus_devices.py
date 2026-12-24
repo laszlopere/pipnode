@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Functional test: the org.pipas.pipnode.Devices interface.
+
+The interface is the Devices menu and the device dialogs for programs.
+Tested here is every method of it, on the two made-up device kinds of the
+plugin in tests/plugins/testdevice:
+
+  "testdevice"  scans when it opens; each scan answers a little later and
+                finds other devices: busy (in use), one and two, then busy,
+                two and three, then busy and three.
+  "testplain"   has no list of devices, no scan and no details.
+
+Also that DevicesChanged tells of each change, with the id of the provider,
+and that a method that needs an open dialog fails without one.
+
+Run directly:
+
+    python3 tests/test_dbus_devices.py
+
+Set $PIPNODE to override the path to the binary; defaults to the in-tree
+build at ``src/pipnode-editor``.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+
+import pnisolate  # noqa: F401  (before gi: sets the environment)
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from pndbus import PipnodeEditor, PipnodeError  # noqa: E402
+
+
+ROOT       = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PLUGIN_DIR = os.path.join(os.environ.get("PIPNODE_BUILD_DIR", ROOT),
+                          "tests", "plugins", "testdevice", ".libs")
+
+BUSY  = ("busy",  "Device busy",  "port 0", "In use")
+ONE   = ("one",   "Device one",   "port 1", "")
+TWO   = ("two",   "Device two",   "",       "")
+THREE = ("three", "Device three", "port 3", "")
+
+
+def fail(msg: str) -> None:
+    print(f"FAIL: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def expect(what: str, got, want) -> None:
+    if got != want:
+        fail(f"{what}: got {got!r}, want {want!r}")
+
+
+def expect_not_open(ed: PipnodeEditor, provider: str) -> None:
+    """Every method that needs an open dialog fails for @provider."""
+    for fn, args in ((ed.list_devices,      (provider,)),
+                     (ed.get_device_status, (provider,)),
+                     (ed.selected_device,   (provider,)),
+                     (ed.select_device,     (provider, "one")),
+                     (ed.scan_devices,      (provider,)),
+                     (ed.get_device_detail, (provider, "one"))):
+        try:
+            fn(*args)
+        except PipnodeError as e:
+            expect(f"{fn.__name__}{args!r}: error", e.short, "Failed")
+            if provider not in e.remote_message:
+                fail(f"{fn.__name__}{args!r}: the error does not name the "
+                     f"provider: {e.remote_message!r}")
+        else:
+            fail(f"{fn.__name__}{args!r} worked without an open dialog")
+
+
+def expect_changed(ed: PipnodeEditor, what: str, provider: str) -> None:
+    """DevicesChanged came since the last call, for @provider only."""
+    ed.pump(0.3)
+    ids = {a[0] for n, a in ed.events if n == "DevicesChanged"}
+    expect(f"DevicesChanged after {what}", ids, {provider})
+    ed.clear_events()
+
+
+def wait_for_scan(ed: PipnodeEditor, number: int) -> None:
+    """Follow the scan by its signals, as DBUS-API.md advises."""
+    want     = f"Scan {number} done"
+    deadline = time.monotonic() + 10.0
+    while ed.get_device_status("testdevice") != want:
+        ed.clear_events()
+        while not ed.seen("DevicesChanged"):
+            if time.monotonic() > deadline:
+                fail(f"no {want!r}; the status is "
+                     f"{ed.get_device_status('testdevice')!r}")
+            # The status may have changed just before clear_events().
+            if ed.get_device_status("testdevice") == want:
+                break
+            ed.pump(0.05)
+    expect_changed(ed, want, "testdevice")
+
+
+def check_providers(ed: PipnodeEditor) -> None:
+    rows = ed.list_device_providers()
+    for want in (("testdevice", "Test Device", "network-wireless"),
+                 ("testplain", "Plain Test Device", "")):
+        if want not in rows:
+            fail(f"ListProviders lacks {want!r}: {rows!r}")
+    ids = [r[0] for r in rows]
+    if not ids.index("meshtastic") < ids.index("testdevice") \
+            < ids.index("testplain"):
+        fail(f"the providers are not in the order of registration: {ids!r}")
+
+
+def check_closed(ed: PipnodeEditor) -> None:
+    for provider in ("testdevice", "testplain", "nonsense"):
+        expect_not_open(ed, provider)
+        expect(f"Close({provider!r}) without a dialog",
+               ed.close_device_dialog(provider), False)
+    expect("Present of an unknown provider",
+           ed.present_device_dialog("nonsense"), False)
+    ed.pump(0.3)
+    expect("signals so far", ed.seen("DevicesChanged"), False)
+
+
+def check_scan_and_select(ed: PipnodeEditor) -> None:
+    expect("Present", ed.present_device_dialog("testdevice"), True)
+    wait_for_scan(ed, 1)
+    expect("devices", ed.list_devices("testdevice"), [BUSY, ONE, TWO])
+
+    # The first that can be used, not the busy one.
+    expect("selected first", ed.selected_device("testdevice"), "one")
+
+    expect("SelectDevice", ed.select_device("testdevice", "two"), True)
+    expect("selected", ed.selected_device("testdevice"), "two")
+    expect_changed(ed, "SelectDevice", "testdevice")
+    for bad in ("busy", "nonsense", ""):
+        expect(f"SelectDevice({bad!r})",
+               ed.select_device("testdevice", bad), False)
+        expect(f"selected after {bad!r}",
+               ed.selected_device("testdevice"), "two")
+
+    # A second Present raises the dialog, with all that is in it.
+    expect("Present again", ed.present_device_dialog("testdevice"), True)
+    expect("status after that", ed.get_device_status("testdevice"),
+           "Scan 1 done")
+    expect("selected after that", ed.selected_device("testdevice"), "two")
+    ed.pump(0.3)
+    ed.clear_events()
+
+    # What is selected stays so while it is there ...
+    expect("Scan", ed.scan_devices("testdevice"), True)
+    wait_for_scan(ed, 2)
+    expect("devices, 2nd scan", ed.list_devices("testdevice"),
+           [BUSY, TWO, THREE])
+    expect("selected, 2nd scan", ed.selected_device("testdevice"), "two")
+
+    # ... and then another one is.
+    expect("Scan", ed.scan_devices("testdevice"), True)
+    wait_for_scan(ed, 3)
+    expect("devices, 3rd scan", ed.list_devices("testdevice"), [BUSY, THREE])
+    expect("selected, 3rd scan", ed.selected_device("testdevice"), "three")
+
+
+def check_detail(ed: PipnodeEditor) -> None:
+    expect("detail", ed.get_device_detail("testdevice", "one"),
+           '{"id": "one", "note": "tűzhely"}')
+    expect("detail of an unknown device",
+           ed.get_device_detail("testdevice", "nonsense"), "")
+
+
+def check_plain(ed: PipnodeEditor) -> None:
+    """A dialog with nothing in it, next to the other one."""
+    expect("Present", ed.present_device_dialog("testplain"), True)
+    expect_changed(ed, "Present", "testplain")
+    expect("devices", ed.list_devices("testplain"), [])
+    expect("status", ed.get_device_status("testplain"), "")
+    expect("selected", ed.selected_device("testplain"), "")
+    expect("SelectDevice", ed.select_device("testplain", "one"), False)
+    expect("Scan", ed.scan_devices("testplain"), True)
+    expect("detail", ed.get_device_detail("testplain", "one"), "")
+
+    expect("Close", ed.close_device_dialog("testplain"), True)
+    expect_changed(ed, "Close", "testplain")
+    expect_not_open(ed, "testplain")
+    expect("the other dialog", ed.selected_device("testdevice"), "three")
+
+
+def check_close(ed: PipnodeEditor) -> None:
+    expect("Close", ed.close_device_dialog("testdevice"), True)
+    expect_changed(ed, "Close", "testdevice")
+    expect("Close again", ed.close_device_dialog("testdevice"), False)
+    expect_not_open(ed, "testdevice")
+
+    # Opened anew it starts from the beginning, and it can be closed in the
+    # middle of a scan.
+    expect("Present", ed.present_device_dialog("testdevice"), True)
+    wait_for_scan(ed, 1)
+    expect("selected first", ed.selected_device("testdevice"), "one")
+    ed.scan_devices("testdevice")
+    expect("status", ed.get_device_status("testdevice"), "Scanning")
+    expect("Close", ed.close_device_dialog("testdevice"), True)
+    ed.pump(0.5)
+    expect_not_open(ed, "testdevice")
+
+
+def run_test() -> None:
+    if not os.path.isdir(PLUGIN_DIR):
+        fail(f"plugin directory does not exist: {PLUGIN_DIR}\n"
+             f"(build it with make first)")
+    os.environ["PIPNODE_PLUGIN_PATH"] = PLUGIN_DIR
+
+    with PipnodeEditor.launch() as ed:
+        ed.subscribe()
+        check_providers(ed)
+        check_closed(ed)
+        check_scan_and_select(ed)
+        check_detail(ed)
+        check_plain(ed)
+        check_close(ed)
+
+    print("PASS: all methods of the Devices interface work on a made-up "
+          "provider, and DevicesChanged follows its dialog.")
+
+
+if __name__ == "__main__":
+    run_test()
