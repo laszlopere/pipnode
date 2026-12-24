@@ -47,8 +47,10 @@ TESTS = $(PYTHON_TESTS) $(check_PROGRAMS)
 # window, but GTK wants a display, so they are not among the unit tests;
 # without a display they report themselves as skipped.  test-pn-recovery
 # needs no display; it is here because it writes files, in a temporary
-# directory, which the unit tests never do.
+# directory, which the unit tests never do.  test-pn-examples needs none
+# either; it is here because it loads the bundled plugins.
 check_PROGRAMS = \
+	test-pn-examples \
 	test-pn-palette-add \
 	test-pn-recovery \
 	test-pn-worksheet-select
@@ -63,6 +65,13 @@ LDADD = \
 	$(top_builddir)/lib/libpipnode-core.la \
 	$(GTK_LIBS) \
 	$(JSON_GLIB_LIBS)
+
+test_pn_examples_SOURCES = \
+	test-pn-examples.c \
+	pnisolate.c \
+	pnisolate.h \
+	unit/pntest.c \
+	unit/pntest.h
 
 test_pn_palette_add_SOURCES = \
 	test-pn-palette-add.c \
@@ -113,6 +122,7 @@ TESTS_ENVIRONMENT = \
 	PIPNODE='$(abs_top_builddir)/src/pipnode-editor' \
 	PIPNODE_RUN='$(abs_top_builddir)/src/pipnode-run' \
 	PIPNODE_BUILD_DIR='$(abs_top_builddir)' \
+	PIPNODE_EXAMPLES_DIR='$(abs_top_srcdir)/examples' \
 	PIPNODE_PLUGIN_DIR='$(abs_top_builddir)/tests/plugins/echo/.libs' \
 	PIPNODE_SHELL_DIR='$(abs_top_builddir)/plugins/shell/.libs' \
 	PIPNODE_SOUND_EFFECTS_DIR='$(abs_top_builddir)/plugins/sound-effects/.libs'

@@ -55,6 +55,7 @@ Makefile.in
 *.trs
 tests/__pycache__/
 /tests/test-pn-palette-add
+/tests/test-pn-examples
 /tests/test-pn-recovery
 /tests/test-pn-worksheet-select
 

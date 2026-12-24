@@ -1513,7 +1513,7 @@
                source tree.
     [x] 106.9.  Run the unit tests in a locale with a decimal comma as well; 8
                programs fail there, mostly over display text. See 107.1.
-    [ ] 106.10. A test that loads every worksheet in examples/ without problems
+    [x] 106.10. A test that loads every worksheet in examples/ without problems
                (all 84 load today).
     [ ] 106.11. Reword the rule "no filesystem" for unit tests: at least nine
                use temporary files, which is fine.
