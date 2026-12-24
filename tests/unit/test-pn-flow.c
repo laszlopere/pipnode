@@ -37,6 +37,7 @@
 #include "pn-wire.h"
 #include "pn-wire-store.h"
 #include "pn-node-store.h"
+#include "pn-placeholder.h"
 #include "pn-desktop-geometry.h"
 
 #include <json-glib/json-glib.h>
@@ -1270,6 +1271,68 @@ test_extras_paste (void)
 }
 
 /* ------------------------------------------------------------------ */
+/*  Type names of peth-nodes                                           */
+/* ------------------------------------------------------------------ */
+
+/* A node we have too is loaded by its peth-nodes name and saved by ours. */
+static void
+test_type_alias (void)
+{
+    static const gchar json[] =
+        "{\"format\": \"pipnode\", \"version\": 1, \"nodes\": ["
+        "  {\"type\": \"PnInject\", \"uuid\": \"" UUID_A "\"},"
+        "  {\"type\": \"PethInverter\", \"uuid\": \"" UUID_B "\"}],"
+        " \"connections\": [{\"source_id\": \"" UUID_A "\","
+        "                    \"target_id\": \"" UUID_B "\"}]}";
+    PnFlow *flow = pn_flow_new ();
+    gchar  *saved;
+
+    PN_CHECK (pn_flow_load_from_data (flow, json, NULL));
+    PN_CHECK_CMPINT (n_problems (flow), ==, 0u);
+    PN_CHECK_CMPINT (pn_wire_store_get_length (pn_flow_get_wires (flow)),
+                     ==, 1u);
+    PN_CHECK_CMPSTR (G_OBJECT_TYPE_NAME (pn_node_store_get_node (
+                             pn_flow_get_nodes (flow), 1)),
+                     ==, "PnInverter");
+
+    saved = pn_flow_to_string (flow);
+    PN_CHECK (strstr (saved, "\"PnInverter\"") != NULL);
+    PN_CHECK (strstr (saved, "PethInverter") == NULL);
+
+    g_free (saved);
+    g_object_unref (flow);
+}
+
+/* A node only peth-nodes has keeps its name, the old one with Pn too. */
+static void
+test_type_foreign (void)
+{
+    static const gchar json[] =
+        "{\"format\": \"pipnode\", \"version\": 1, \"nodes\": ["
+        "  {\"type\": \"PnZigbeeEvent\", \"uuid\": \"" UUID_A "\"},"
+        "  {\"type\": \"PethZigbeeEvent\", \"uuid\": \"" UUID_B "\"}],"
+        " \"connections\": []}";
+    PnFlow *flow = pn_flow_new ();
+    gchar  *saved;
+    guint   i;
+
+    PN_CHECK (pn_flow_load_from_data (flow, json, NULL));
+    PN_CHECK_CMPINT (n_problems (flow), ==, 2u);
+    PN_CHECK (has_problem (flow, "unknown node type \"PnZigbeeEvent\""));
+    PN_CHECK (has_problem (flow, "unknown node type \"PethZigbeeEvent\""));
+    for (i = 0; i < 2; i++)
+        PN_CHECK (PN_IS_PLACEHOLDER (pn_node_store_get_node (
+                pn_flow_get_nodes (flow), i)));
+
+    saved = pn_flow_to_string (flow);
+    PN_CHECK (strstr (saved, "\"PnZigbeeEvent\"") != NULL);
+    PN_CHECK (strstr (saved, "\"PethZigbeeEvent\"") != NULL);
+
+    g_free (saved);
+    g_object_unref (flow);
+}
+
+/* ------------------------------------------------------------------ */
 /*  Load problems                                                      */
 /* ------------------------------------------------------------------ */
 
@@ -1595,6 +1658,8 @@ main (int argc, char **argv)
     pn_test_add ("load_drops_stale_ports", test_load_drops_stale_port_wires);
     pn_test_add ("extras_roundtrip",      test_extras_roundtrip);
     pn_test_add ("extras_paste",          test_extras_paste);
+    pn_test_add ("type_alias",            test_type_alias);
+    pn_test_add ("type_foreign",          test_type_foreign);
     pn_test_add ("problem_kinds",         test_problem_kinds);
     pn_test_add ("problems_lifetime",     test_problems_lifetime);
     pn_test_add ("property_string",       test_property_string);

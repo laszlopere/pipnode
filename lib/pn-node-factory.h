@@ -105,6 +105,9 @@ GType          pn_node_factory_get_type_at (PnNodeFactory *self, guint index);
  * registered type carries that name, even if the type system itself
  * knows about a matching #GType — the factory is the source of truth
  * for "is this node class available right now".
+ *
+ * The name peth-nodes has for a node of ours (e.g. "PethInverter") gives
+ * our type too.
  */
 GType          pn_node_factory_lookup (PnNodeFactory *self,
                                        const gchar   *type_name);

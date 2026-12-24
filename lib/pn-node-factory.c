@@ -605,7 +605,14 @@ pn_node_factory_get_type_at (PnNodeFactory *self, guint index)
     return g_array_index (self->entries, Entry, index).type;
 }
 
-/* Names the same node has in worksheet files written by peth-nodes. */
+/* Names the same node has in worksheet files written by peth-nodes, where
+ * a node of its own is named Peth...  Once pipnode has the node, its Pn...
+ * name is the one both projects write; the Peth... name is only read.
+ *
+ * Add an entry only for a node with the same ports, property names and
+ * behaviour.  Any other is better left to the placeholder, which keeps the
+ * node's entry unchanged.  The type may be a plugin's: without the plugin
+ * the lookup fails and the node is a placeholder under its original name. */
 static const struct {
     const gchar *alias;
     const gchar *type_name;

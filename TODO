@@ -1260,6 +1260,18 @@
          import there without loss, but a sheet exported from there often does
          not open here. What peth-nodes has to change is item 85 in its own
          TODO.txt.
+         Decided on the type names (2026-12-24), for both projects:
+         - A node only peth-nodes has is named Peth... there. Once pipnode has
+           the same node, its Pn... name is the shared one: both write it, and
+           both still read the Peth... name.
+         - PethInverter is now PnInverter. pipnode reads both and writes
+           PnInverter; peth-nodes has to do the same, as it does not know
+           PnInverter yet and such a node does nothing there.
+         - PnZigbeeEvent becomes PethZigbeeEvent in peth-nodes, which still
+           reads the old name (85.8 there). pipnode gets no such node.
+         - Names for planned nodes: PethAutoSwitch will be PnAutoSwitch (98.1).
+           The generic Zigbee sensor will be PnZigbeeSensor (100.1). Until
+           pipnode has them, peth-nodes keeps its Peth... names.
     [x] 95.1.  Placeholder node for an unknown node type. Today one unknown
                type fails the whole load (also paste and pipnode-run), so a
                missing plugin or a peth-nodes-only node makes the file
@@ -1275,7 +1287,7 @@
                Convert where safe, else warn and keep the default.
     [x] 95.5.  Check "format" and "version" on load; neither is looked at now.
                Warn on a version newer than ours.
-    [ ] 95.6.  Agree on the type names of the nodes only one side has: when
+    [x] 95.6.  Agree on the type names of the nodes only one side has: when
                one is added here (98.1, 100.1, 94), use one name in both, or a
                load alias for the Peth... name. PnZigbeeEvent exists only in
                peth-nodes in spite of its Pn name.
@@ -1317,7 +1329,8 @@
     [ ] 98.1.  Three-way switch, Off / Auto / On: Off and On send 0 or 1 and
                block the input, Auto sends the last input again and then passes
                everything on. The position is saved. For heating and lights
-               with a manual override; Switch and Mux do not cover it.
+               with a manual override; Switch and Mux do not cover it. Type
+               name PnAutoSwitch, with PethAutoSwitch as its load alias.
     [ ] 98.2.  Threshold "invert" property: 0 at or above the threshold, 1
                below, same hysteresis. Also a safety matter: an inverted
                Threshold from peth-nodes runs un-inverted here, so a heater
@@ -1367,7 +1380,9 @@
                both, on change only) for motion, door, smoke, gas and
                measurements, where peth-nodes has a node for each. Sends a
                number in data.value, open door = 1, with the unit from the
-               device's exposes.
+               device's exposes. Type name PnZigbeeSensor. The peth-nodes
+               nodes have other properties, so a load alias alone is not
+               enough: translate their settings on load.
     [ ] 100.2. Offline alarm: a device silent for N hours (25 by default)
                raises one alarm, and one message when it is back. Watchdog is
                limited to an hour, repeats, and never reports recovery.
