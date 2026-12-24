@@ -1500,7 +1500,7 @@
     [x] 106.5.  Harness: fail a test case without checks, a program without test
                cases, and any g_critical (G_DEBUG=fatal-criticals; all 168
                unit tests already pass with it).
-    [ ] 106.6.  Configure options for sanitizers and for coverage, and a CI job
+    [x] 106.6.  Configure options for sanitizers and for coverage, and a CI job
                that runs the unit tests, and the GUI tests under Xvfb.
                Mention the tests in CONTRIBUTING.md.
     [ ] 106.7.  Add the two forgotten tests to tests/Makefile.am:

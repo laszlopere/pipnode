@@ -208,6 +208,47 @@ AS_IF([test "x$have_panel_plugins" = "xyes"], [
 ])
 AM_CONDITIONAL([BUILD_PANEL_PLUGINS], [test "x$have_panel_plugins" = "xyes"])
 
+# Test builds.  The flags go into CFLAGS/LDFLAGS themselves, and only here
+# at the end: most targets have CFLAGS of their own, which replace
+# AM_CFLAGS, and the checks above must not run with them.
+#
+# -fno-sanitize-recover makes undefined behaviour end the program as a bad
+# memory access does; a message alone would not fail a test.
+AC_ARG_ENABLE([sanitizers],
+    [AS_HELP_STRING([--enable-sanitizers@<:@=LIST@:>@],
+        [build with the compiler's sanitizers, for the tests
+         @<:@default=no; LIST=address,undefined@:>@])],
+    [], [enable_sanitizers=no])
+AS_IF([test "x$enable_sanitizers" = "xyes"],
+    [enable_sanitizers=address,undefined])
+AS_IF([test "x$enable_sanitizers" != "xno"], [
+    sanitizer_flags="-fsanitize=$enable_sanitizers -fno-sanitize-recover=all"
+    CFLAGS="$CFLAGS $sanitizer_flags -fno-omit-frame-pointer"
+    LDFLAGS="$LDFLAGS $sanitizer_flags"
+    AC_MSG_CHECKING([whether $CC can link with $sanitizer_flags])
+    AC_LINK_IFELSE([AC_LANG_PROGRAM([], [])],
+        [AC_MSG_RESULT([yes])],
+        [AC_MSG_RESULT([no])
+         AC_MSG_ERROR([--enable-sanitizers=$enable_sanitizers does not work with $CC])])
+])
+
+# -O0 keeps the line counts true: the flag comes last, so it wins over the
+# -O2 of the default CFLAGS.
+AC_ARG_ENABLE([coverage],
+    [AS_HELP_STRING([--enable-coverage],
+        [record which lines the tests run, for gcov and lcov
+         @<:@default=no@:>@])],
+    [], [enable_coverage=no])
+AS_IF([test "x$enable_coverage" != "xno"], [
+    CFLAGS="$CFLAGS --coverage -O0"
+    LDFLAGS="$LDFLAGS --coverage"
+    AC_MSG_CHECKING([whether $CC can link with --coverage])
+    AC_LINK_IFELSE([AC_LANG_PROGRAM([], [])],
+        [AC_MSG_RESULT([yes])],
+        [AC_MSG_RESULT([no])
+         AC_MSG_ERROR([--enable-coverage does not work with $CC])])
+])
+
 AC_CONFIG_FILES([
     Makefile
     pipnode.pc

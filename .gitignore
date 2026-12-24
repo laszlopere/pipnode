@@ -58,6 +58,12 @@ tests/__pycache__/
 /tests/test-pn-recovery
 /tests/test-pn-worksheet-select
 
+# Test coverage (configure --enable-coverage, lcov, genhtml)
+*.gcno
+*.gcda
+/coverage.info
+/coverage/
+
 # The built program
 /src/pipnode-editor
 /src/pipnode-run

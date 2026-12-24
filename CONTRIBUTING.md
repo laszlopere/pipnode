@@ -37,6 +37,42 @@ Runtime/build dependencies (GTK 3, GLib/GModule, GtkSourceView 4, JSON-GLib,
 libsoup 3, GnuTLS, PLplot, libmosquitto; WebKit2GTK optional) are listed in
 `configure.ac`. See `INSTALL` for notes on optional voice/TTS data.
 
+## Running the tests
+
+The unit tests are C programs in `tests/unit/`. They need no display and no
+network:
+
+```sh
+./run-unit-tests.sh        # builds what is needed first; -v lists every check
+```
+
+The GUI tests in `tests/` start the editor and talk to it over D-Bus. They need
+a display; to keep their windows off your own, run them under Xvfb, after a
+full `make`:
+
+```sh
+xvfb-run -a -s '-screen 0 1920x1080x24' \
+    dbus-run-session -- make -C tests SUBDIRS= check
+```
+
+They need the Python bindings of GTK 3 and AT-SPI as well (`python3-gi`,
+`gir1.2-gtk-3.0`, `gir1.2-atspi-2.0` and `at-spi2-core` on Debian and Ubuntu).
+
+Two configure options are meant for the tests. Use them in a separate clone, so
+that your normal build stays as it is:
+
+- `--enable-sanitizers` builds with AddressSanitizer and
+  UndefinedBehaviorSanitizer; `--enable-sanitizers=LIST` takes others. Memory
+  leaks are reported too, and some are still known; set
+  `ASAN_OPTIONS=detect_leaks=0` to see the other faults only.
+- `--enable-coverage` records which lines the tests run. After the tests,
+  `lcov --capture --directory . --output-file coverage.info` collects the
+  result and `genhtml coverage.info --output-directory coverage` makes web
+  pages of it.
+
+GitHub runs the unit tests, the GUI tests, and the unit tests with the
+sanitizers for every pull request (`.github/workflows/tests.yml`).
+
 ## Writing plugins vs. changing the core
 
 - **New node types or other plugin functionality** should usually be a
@@ -50,6 +86,7 @@ libsoup 3, GnuTLS, PLplot, libmosquitto; WebKit2GTK optional) are listed in
 
 - [ ] I have read and agreed to [`CLA.md`](CLA.md).
 - [ ] `autoreconf -fi && ./configure && make` builds cleanly.
+- [ ] The tests pass, and new behaviour has a test where one is possible.
 - [ ] New source files carry the standard license header (see any existing
       file for the exact block).
 - [ ] Code matches the style of the surrounding code.

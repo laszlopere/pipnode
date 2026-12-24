@@ -1,0 +1,77 @@
+# Builds pipnode and runs its tests.  CONTRIBUTING.md tells how to run the
+# same tests by hand.
+name: tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BUILD_PACKAGES: >-
+    autoconf automake libtool pkg-config gcc make
+    libglib2.0-dev libgtk-3-dev libgtksourceview-4-dev libgtksheet-4.0-dev
+    libjson-glib-dev libsoup-3.0-dev libgnutls28-dev libgdk-pixbuf-2.0-dev
+    libplplot-dev plplot-driver-cairo libmgl-dev libmosquitto-dev
+    libwebkit2gtk-4.1-dev libqrencode-dev libsndfile1-dev libpulse-dev
+    libxfce4panel-2.0-dev libxfce4util-dev
+
+jobs:
+  tests:
+    name: unit and GUI tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $BUILD_PACKAGES \
+            xvfb xauth dbus at-spi2-core adwaita-icon-theme fonts-dejavu-core \
+            python3-gi gir1.2-gtk-3.0 gir1.2-atspi-2.0
+      - name: Build
+        run: |
+          autoreconf -i
+          ./configure
+          make -j"$(nproc)"
+      - name: Unit tests
+        run: make -C tests/unit -j"$(nproc)" check
+      # One at a time: the tests share the display and its keyboard focus.
+      # SUBDIRS= leaves out the unit tests, which have run already.
+      - name: GUI tests
+        run: >-
+          xvfb-run -a -s '-screen 0 1920x1080x24'
+          dbus-run-session -- make -C tests SUBDIRS= check
+      - name: Logs of the failed tests
+        if: failure()
+        run: cat tests/unit/test-suite.log tests/test-suite.log || true
+
+  sanitizers:
+    name: unit tests with sanitizers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $BUILD_PACKAGES
+      # The unit tests need the core library only.
+      - name: Build
+        run: |
+          autoreconf -i
+          ./configure --enable-sanitizers
+          make -C lib -j"$(nproc)" libpipnode-core.la
+      # Memory that is never freed is not reported: this job looks for bad
+      # memory accesses and undefined behaviour.
+      - name: Unit tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: make -C tests/unit -j"$(nproc)" check
+      - name: Logs of the failed tests
+        if: failure()
+        run: cat tests/unit/test-suite.log || true
