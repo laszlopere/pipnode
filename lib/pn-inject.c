@@ -30,6 +30,11 @@ struct _PnInject
     gdouble   value;
     gboolean  success;
 
+    /* Send once when the worksheet starts.  @start_emit_id is that
+     * one-shot idle, 0 once it has run or been cancelled. */
+    gboolean  at_start;
+    guint     start_emit_id;
+
     /* Freedesktop icon name displayed on the worksheet's fire button.
      * Empty / NULL keeps the legacy 16-px tab with the cairo-drawn play
      * triangle; any other value swaps the triangle for the named theme
@@ -45,6 +50,7 @@ enum {
     PROP_TEXT,
     PROP_VALUE,
     PROP_SUCCESS,
+    PROP_AT_START,
     PROP_BUTTON_ICON,
     N_PROPS,
 };
@@ -88,6 +94,9 @@ pn_inject_get_property (
     case PROP_SUCCESS:
         g_value_set_boolean (value, self->success);
         break;
+    case PROP_AT_START:
+        g_value_set_boolean (value, self->at_start);
+        break;
     case PROP_BUTTON_ICON:
         g_value_set_string (value, self->button_icon);
         break;
@@ -130,6 +139,16 @@ pn_inject_set_property (
             }
         }
         break;
+    case PROP_AT_START:
+        {
+            gboolean v = g_value_get_boolean (value);
+            if (self->at_start != v)
+            {
+                self->at_start = v;
+                g_object_notify_by_pspec (object, props[PROP_AT_START]);
+            }
+        }
+        break;
     case PROP_BUTTON_ICON:
         {
             const gchar *new_icon = g_value_get_string (value);
@@ -157,8 +176,55 @@ pn_inject_set_property (
 }
 
 /* ------------------------------------------------------------------ */
+/*  Sending at the start                                               */
+/*                                                                     */
+/*  Deferred to an idle: at construction the loader has neither        */
+/*  applied the saved properties nor connected the wires.  For the     */
+/*  same reason the idle is always scheduled, and reads "at-start"     */
+/*  only when it runs.                                                 */
+/* ------------------------------------------------------------------ */
+
+static gboolean
+emit_at_start (gpointer data)
+{
+    PnInject *self = PN_INJECT (data);
+
+    self->start_emit_id = 0;
+
+    if (self->at_start)
+        pn_inject_fire (self);
+
+    return G_SOURCE_REMOVE;
+}
+
+/* ------------------------------------------------------------------ */
 /*  GObject lifecycle                                                  */
 /* ------------------------------------------------------------------ */
+
+static void
+pn_inject_constructed (GObject *object)
+{
+    PnInject *self = PN_INJECT (object);
+
+    G_OBJECT_CLASS (pn_inject_parent_class)->constructed (object);
+
+    /* Holds no reference; dispose() cancels it. */
+    self->start_emit_id = g_idle_add (emit_at_start, self);
+}
+
+static void
+pn_inject_dispose (GObject *object)
+{
+    PnInject *self = PN_INJECT (object);
+
+    if (self->start_emit_id != 0)
+    {
+        g_source_remove (self->start_emit_id);
+        self->start_emit_id = 0;
+    }
+
+    G_OBJECT_CLASS (pn_inject_parent_class)->dispose (object);
+}
 
 static void
 pn_inject_finalize (GObject *object)
@@ -179,6 +245,8 @@ pn_inject_class_init (PnInjectClass *klass)
 
     object_class->get_property = pn_inject_get_property;
     object_class->set_property = pn_inject_set_property;
+    object_class->constructed  = pn_inject_constructed;
+    object_class->dispose      = pn_inject_dispose;
     object_class->finalize     = pn_inject_finalize;
 
     node_class->class_name     = "Injector";
@@ -212,6 +280,13 @@ pn_inject_class_init (PnInjectClass *klass)
             TRUE,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
+    props[PROP_AT_START] = g_param_spec_boolean (
+            "at-start", "At start",
+            "Send the message once when the worksheet starts, as if the "
+            "button were clicked then",
+            FALSE,
+            G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
     props[PROP_BUTTON_ICON] = g_param_spec_string (
             "button-icon", "Icon",
             "Freedesktop icon name shown on the worksheet's fire "
@@ -234,6 +309,7 @@ pn_inject_init (PnInject *self)
     self->text        = NULL;
     self->value       = 0.0;
     self->success     = TRUE;
+    self->at_start    = FALSE;
     self->button_icon = NULL;
 
     pn_node_set_class_name (node, "Injector");

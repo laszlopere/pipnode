@@ -57,10 +57,11 @@ in both `class_init` and `init`.
 
 **Purpose** — Manual one-shot source. Emits a single configured message when
 the user clicks its fire button on the worksheet (`pn_inject_fire`,
-`lib/pn-inject.c:261`).
+`lib/pn-inject.c`), and, with `at-start` on, once when the worksheet starts.
 
 **When to use** — To kick a flow by hand — testing, triggering an action,
-injecting a fixed payload on demand. The auto-firing cousin is AutoInjector
+injecting a fixed payload on demand — or, with `at-start`, as a one-shot
+constant source. The auto-firing cousin is AutoInjector
 (no button, ticks on a timer); use Injector when you want a manual one-shot.
 
 **Ports** — `has_input = FALSE`, `has_output = TRUE` (`pn-inject.c:188`).
@@ -71,16 +72,18 @@ injecting a fixed payload on demand. The auto-firing cousin is AutoInjector
   is then `""`.
 - `value` (double, default 0.0) — number emitted as `data.value`.
 - `success` (boolean, default TRUE) — emitted as `data.success`.
+- `at-start` (boolean, default FALSE) — fire once when the worksheet starts.
 - `button-icon` (string, default NULL/empty) — freedesktop icon name shown on
   the worksheet fire button; empty keeps the legacy compact play-triangle tab,
   a name swaps in a wider themed-icon button. Picked via the Settings dialog's
   icon combo in the `pn-inject-gui.c` companion.
 
-**Emits** — On `pn_inject_fire()` (user click). Topic: default. Writes
+**Emits** — On `pn_inject_fire()` (user click, or the start with `at-start`). Topic: default. Writes
 `output` (text), `value`, `success`.
 
-**Gotchas** — No startup-announce — Injector only ever fires on
-an explicit click.
+**Gotchas** — `at-start` is read by a one-shot idle scheduled in
+`constructed()`, so turning it on later sends nothing until the next load.
+Undo/redo and paste rebuild the node, so they fire it again.
 
 ## FileDrop
 

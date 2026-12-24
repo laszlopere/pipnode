@@ -1321,7 +1321,7 @@
                without it.
     [x] 98.6.  Knob: turn by dragging, not only by the wheel, and show the
                value while turning.
-    [ ] 98.7.  Inject "at-start": send once when the worksheet starts. There
+    [x] 98.7.  Inject "at-start": send once when the worksheet starts. There
                is no one-shot constant source now.
     [ ] 98.8.  Route on a text member of the message: a "path" property on
                Topic Demux, "/topic" by default. Value Router takes numbers

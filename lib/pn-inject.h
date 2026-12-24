@@ -26,7 +26,9 @@ G_BEGIN_DECLS
 /*  Manual source node.  Carries a configurable text payload and      */
 /*  emits a #PnMessage with that text in its "output" data member    */
 /*  whenever pn_inject_fire() is called.  The text may be empty, for   */
-/*  a message where only the number matters.                           */
+/*  a message where only the number matters.  With "at-start" set it   */
+/*  also fires once when the worksheet starts, which makes it a        */
+/*  one-shot constant source.                                          */
 /* ------------------------------------------------------------------ */
 
 #define PN_TYPE_INJECT (pn_inject_get_type ())
