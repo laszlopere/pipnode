@@ -1487,7 +1487,7 @@
 
 [ ] 106. Test set-up: faulty tests, a lenient harness, and nothing that runs the
          tests by itself. From the unit test review of 2026-12-24.
-    [ ] 106.1.  Three unit tests do not link without optimisation (-O0): knob,
+    [x] 106.1.  Three unit tests do not link without optimisation (-O0): knob,
                plot and var-store use the math library and -lm is missing.
                Add it to the shared LDADD.
     [ ] 106.2.  test_dbus_editor_interface.py always fails: it expects the D-Bus

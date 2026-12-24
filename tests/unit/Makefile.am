@@ -27,11 +27,14 @@ AM_CPPFLAGS = \
 # needed drops it from every test that does not reference a gdk symbol).
 # GTK_CFLAGS stays in AM_CPPFLAGS for that test's <gtk/gtk.h> include.  No
 # display is ever opened because gtk_init() is never called.
+# -lm: some tests call the math library themselves; with optimisation the
+# compiler may fold those calls away, without it (-O0) they stay.
 LDADD = \
 	$(top_builddir)/lib/libpipnode-core.la \
 	$(GTK_LIBS) \
 	$(JSON_GLIB_LIBS) \
-	$(LIBSOUP_LIBS)
+	$(LIBSOUP_LIBS) \
+	-lm
 
 check_PROGRAMS = \
 	test-pn-expression \
@@ -243,7 +246,6 @@ test_pn_auto_switch_SOURCES  = test-pn-auto-switch.c  pntest.c pntest.h
 # Vector icons live in the gui library but need cairo only: compile them in.
 test_pn_icon_SOURCES         = test-pn-icon.c         pntest.c pntest.h \
 	$(top_srcdir)/lib/pn-icon.c
-test_pn_icon_LDADD           = $(LDADD) -lm
 test_pn_throttle_SOURCES     = test-pn-throttle.c     pntest.c pntest.h
 test_pn_prom_SOURCES         = test-pn-prom.c         pntest.c pntest.h
 test_pn_parse_SOURCES        = test-pn-parse.c        pntest.c pntest.h
