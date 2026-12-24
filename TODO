@@ -1368,7 +1368,7 @@
     [x] 100.5. Switch: accept a plain data.value, with a value / toggle input
                mode, so an Inject or a button can drive it directly. Not from
                zigbee2mqtt/ topics, to keep the loop protection.
-    [ ] 100.6. Remote and Button: set data.device and data.action.
+    [x] 100.6. Remote and Button: set data.device and data.action.
     [ ] 100.7. Water Leak: option to report a leak already active at start. It
                is deliberately silent now, so a leak that began while pipnode
                was closed is never reported.
