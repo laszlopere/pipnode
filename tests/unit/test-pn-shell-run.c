@@ -150,6 +150,7 @@ test_timeout (void)
      * output: no success. */
     run_script ("sleep 30 & echo $!", 1.5, NULL, &result);
     PN_CHECK_CMPINT (result.end, ==, PN_SHELL_RUN_TIMED_OUT);
+    PN_CHECK_CMPINT (result.status, ==, -SIGKILL);
     PN_CHECK_FALSE (pn_shell_result_success (&result));
     PN_CHECK (process_gone (result.stdout_text));
     PN_CHECK_CMPSTR (result.stderr_text, ==,

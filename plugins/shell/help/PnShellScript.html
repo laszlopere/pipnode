@@ -36,6 +36,11 @@ The emitted message carries:
   <li><code>data.success</code> &mdash; <code>true</code> when the
       script exited with status&nbsp;0, <code>false</code>
       otherwise.</li>
+  <li><code>data.value</code> &mdash; the exit status as a number: the
+      exit code, 0 for success; the negative signal number if a signal
+      ended the run, such as &minus;9 after a timeout; &minus;1 if it could
+      not start. With the <em>JSON</em> output format the output decides
+      instead, see below.</li>
   <li><code>data.output</code> &mdash; the combined stdout and
       stderr of the run, verbatim. JSON serialisation of the message
       escapes embedded newlines as the standard <code>\n</code>
@@ -88,8 +93,8 @@ outgoing message:
 </p>
 <ul>
   <li><strong>Text</strong> (default) &mdash; the combined stdout and
-      stderr land verbatim in <code>data.output</code>; nothing is put in
-      <code>data.value</code>. This is the original behaviour.</li>
+      stderr land verbatim in <code>data.output</code>, the exit status in
+      <code>data.value</code>.</li>
   <li><strong>JSON</strong> &mdash; the script's <em>stdout</em> is parsed
       as JSON so the script can define the message payload directly (the
       way a downstream gauge or clock expects it):
@@ -153,7 +158,8 @@ the node keeps the original passwordless-SSH behaviour.
           BatchMode disables every interactive prompt.</td></tr>
   <tr><td><code>output-format</code></td>
       <td><code>Text</code> (default) writes the combined stdout+stderr to
-          <code>data.output</code>. <code>JSON</code> parses stdout: an
+          <code>data.output</code> and the exit status to
+          <code>data.value</code>. <code>JSON</code> parses stdout: an
           object merges into the data bag, a bare value goes to
           <code>data.value</code>, invalid JSON becomes a
           <code>success=false</code> message. See <em>Output format</em>

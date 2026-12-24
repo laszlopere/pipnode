@@ -262,6 +262,7 @@ pn_shell_command_trigger (PnAutoTrigger *trigger)
                            result.end == PN_SHELL_RUN_EXITED
                            ? fmt : PN_SHELL_OUTPUT_TEXT,
                            pn_shell_result_success (&result),
+                           result.status,
                            result.stdout_text,
                            result.stderr_text);
 
@@ -424,10 +425,10 @@ pn_shell_command_class_init (PnShellCommandClass *klass)
     props[PROP_OUTPUT_FORMAT] = g_param_spec_enum (
             "output-format", "Output Format",
             "How the command's output becomes the message.  Text: the "
-            "combined stdout+stderr lands in data.output.  JSON: stdout "
-            "is parsed — a JSON object merges into the data bag (the "
-            "command defines the payload), a bare number/value lands in "
-            "data.value.",
+            "combined stdout+stderr lands in data.output, the exit status "
+            "in data.value.  JSON: stdout is parsed — a JSON object merges "
+            "into the data bag (the command defines the payload), a bare "
+            "number/value lands in data.value.",
             PN_TYPE_SHELL_OUTPUT_FORMAT, PN_SHELL_OUTPUT_TEXT,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 

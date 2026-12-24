@@ -1309,7 +1309,7 @@
                MESSAGE_OUTPUT and MESSAGE_SUCCESS. Periodic stays the default
                for existing files. Mind that a script from peth-nodes has no
                "period" and would start running every 5 s here.
-    [ ] 96.3.  Exit status as data.value in text mode, which sets none now.
+    [x] 96.3.  Exit status as data.value in text mode, which sets none now.
     [ ] 96.4.  Limit the captured output (64 KiB per stream there), marking
                where it was cut.
 

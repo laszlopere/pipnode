@@ -119,17 +119,20 @@ on_late_exit (GPid pid, gint wait_status, gpointer data)
     g_spawn_close_pid (pid);
 }
 
-/* Kill the program with all it started, and reap it. */
+/* Kill the program with all it started, and reap it.  Its status is of no
+ * interest: it may even have ended well, only leaving a background process
+ * behind that kept its output open. */
 static void
-child_kill (GPid pid, gint *status)
+child_kill (GPid pid)
 {
-    *status = -SIGKILL;
+    gint status;
+
     kill (-pid, SIGKILL);
 
     /* A program that runs as root (sudo) cannot be killed by us.  Leave
      * it alone then; the main loop reaps it whenever it ends. */
     if (!child_wait (pid, g_get_monotonic_time () + KILL_WAIT_US, -1,
-                     status))
+                     &status))
         g_child_watch_add (pid, on_late_exit, NULL);
 }
 
@@ -325,7 +328,10 @@ pn_shell_run (gchar        **argv,
                       ? PN_SHELL_RUN_CANCELLED : PN_SHELL_RUN_TIMED_OUT;
 
     if (result->end != PN_SHELL_RUN_EXITED)
-        child_kill (pid, &result->status);
+    {
+        child_kill (pid);
+        result->status = -SIGKILL;
+    }
     if (result->end == PN_SHELL_RUN_TIMED_OUT)
         append_timeout_note (texts[0], texts[1], timeout_s);
 

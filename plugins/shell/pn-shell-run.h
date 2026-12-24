@@ -46,7 +46,7 @@ typedef struct
     PnShellRunEnd  end;
 
     /* The exit code; the negative signal number if a signal ended the
-     * program; -1 if it did not start. */
+     * program, or if we had to kill it; -1 if it did not start. */
     gint           status;
 
     /* Never %NULL.  @stderr_text also tells why the program did not

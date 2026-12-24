@@ -366,6 +366,38 @@ test_message_values (void)
     g_ptr_array_unref (got);
 }
 
+/* A run that was killed is reported as text, whatever the format. */
+static void
+test_status_in_value (void)
+{
+    GPtrArray     *got = g_ptr_array_new_with_free_func (g_object_unref);
+    PnShellScript *s   = message_script ("echo no; exit 3", got);
+
+    send_number (s, 1);
+    pn_auto_trigger_run_once_sync (PN_AUTO_TRIGGER (s));
+
+    g_object_set (s, "shell-script", "echo 7; exec sleep 30",
+                  "output-format", PN_SHELL_OUTPUT_JSON,
+                  "timeout-s", 1.0, NULL);
+    send_number (s, 1);
+    pn_auto_trigger_run_once_sync (PN_AUTO_TRIGGER (s));
+
+    PN_CHECK_CMPINT (got->len, ==, 2);
+    if (got->len == 2)
+    {
+        PN_CHECK_NEAR (pn_test_num (got->pdata[0], "value"), 3.0, 1e-9);
+        PN_CHECK_FALSE (pn_test_bool (got->pdata[0], "success"));
+        PN_CHECK_CMPSTR (got_output (got, 0), ==, "no\n");
+        PN_CHECK_NEAR (pn_test_num (got->pdata[1], "value"), -9.0, 1e-9);
+        PN_CHECK_FALSE (pn_test_bool (got->pdata[1], "success"));
+        PN_CHECK_CMPSTR (got_output (got, 1), ==,
+                         "7\n(killed: still running after 1 s)\n");
+    }
+
+    g_object_unref (s);
+    g_ptr_array_unref (got);
+}
+
 /* With the worker thread: one after the other, in the order they came. */
 static void
 test_messages_in_order (void)
@@ -518,6 +550,7 @@ main (int argc, char **argv)
     pn_test_add ("run_on_input",      test_run_on_input);
     pn_test_add ("message_to_script", test_message_to_script);
     pn_test_add ("message_values",    test_message_values);
+    pn_test_add ("status_in_value",   test_status_in_value);
     pn_test_add ("messages_in_order", test_messages_in_order);
     pn_test_add ("too_many_waiting",  test_too_many_waiting);
     pn_test_add ("load_peth_script",  test_load_peth_script);

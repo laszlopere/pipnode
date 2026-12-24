@@ -120,6 +120,7 @@ void
 pn_shell_output_apply (PnMessage           *msg,
                        PnShellOutputFormat  format,
                        gboolean             success,
+                       gint                 status,
                        const gchar         *stdout_text,
                        const gchar         *stderr_text)
 {
@@ -176,7 +177,7 @@ pn_shell_output_apply (PnMessage           *msg,
     }
     else
     {
-        /* Text mode — the historical contract, verbatim. */
+        pn_message_set_int     (msg, "value",   status);
         pn_message_set_boolean (msg, "success", success);
         pn_message_set_string  (msg, "output",  combined);
     }

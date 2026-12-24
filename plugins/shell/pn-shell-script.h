@@ -40,6 +40,7 @@ G_BEGIN_DECLS
 /*                                                                     */
 /*  Each tick produces one message with                                */
 /*    data.success  - whether the script exited with status 0,         */
+/*    data.value    - the exit status, unless the output is JSON,      */
 /*    data.output   - the combined stdout/stderr verbatim.             */
 /*                                                                     */
 /*  With #PnShellScript:run-on set to "message" the node has an input   */

@@ -56,14 +56,17 @@ GType pn_shell_output_format_get_type (void);
  * @msg:         the message whose data bag to fill (its source already set)
  * @format:      %PN_SHELL_OUTPUT_TEXT or %PN_SHELL_OUTPUT_JSON
  * @success:     whether the command exited with status 0
+ * @status:      the exit status: the exit code, the negative number of the
+ *               signal that ended the command, or -1 if it did not start
  * @stdout_text: (nullable): captured stdout (only stdout is parsed as JSON)
  * @stderr_text: (nullable): captured stderr (diagnostics; never parsed)
  *
  * Populate @msg from a finished shell run.  In %PN_SHELL_OUTPUT_TEXT mode
- * this sets `data.success` = @success and `data.output` = stdout+stderr,
- * exactly as the runner nodes always have.
+ * this sets `data.success` = @success, `data.output` = stdout+stderr and
+ * `data.value` = @status.
  *
- * In %PN_SHELL_OUTPUT_JSON mode @stdout_text is parsed as JSON:
+ * In %PN_SHELL_OUTPUT_JSON mode @status is not used, `data.value` being up
+ * to the command, and @stdout_text is parsed as JSON:
  *  - a JSON **object** is deep-merged into `data.*` (its own `success` /
  *    `output` members, if any, override the baseline) on top of a baseline
  *    `data.success` = @success and `data.output` = the trimmed stdout;
@@ -76,6 +79,7 @@ GType pn_shell_output_format_get_type (void);
 void pn_shell_output_apply (PnMessage           *msg,
                             PnShellOutputFormat  format,
                             gboolean             success,
+                            gint                 status,
                             const gchar         *stdout_text,
                             const gchar         *stderr_text);
 

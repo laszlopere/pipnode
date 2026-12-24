@@ -30,6 +30,7 @@ G_BEGIN_DECLS
 /*                                                                     */
 /*  Each tick produces one message with                                */
 /*    data.success  - whether the command exited with status 0,        */
+/*    data.value    - the exit status, unless the output is JSON,      */
 /*    data.output   - the combined stdout/stderr verbatim; JSON's      */
 /*                    own string escaping renders embedded newlines    */
 /*                    as `\n` when the message is serialised, so the   */

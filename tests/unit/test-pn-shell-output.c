@@ -75,14 +75,40 @@ test_text_mode (void)
 {
     PnNode    *node = source_node ();
     PnMessage *msg  = pn_message_new (node, NULL);
+    gdouble    value;
 
-    pn_shell_output_apply (msg, PN_SHELL_OUTPUT_TEXT, TRUE,
+    pn_shell_output_apply (msg, PN_SHELL_OUTPUT_TEXT, TRUE, 0,
                            "hello\n", "warn\n");
 
-    /* output = stdout+stderr verbatim; success = exit status; no value. */
+    /* output = stdout+stderr verbatim; value = the exit status. */
     PN_CHECK_CMPSTR (member_string (msg, "output"), ==,
                      "hello\nwarn\n");
     PN_CHECK (member_boolean (msg, "success"));
+    PN_CHECK (member_double (msg, "value", &value));
+    PN_CHECK_NEAR (value, 0.0, 1e-9);
+    g_object_unref (msg);
+
+    msg = pn_message_new (node, NULL);
+    pn_shell_output_apply (msg, PN_SHELL_OUTPUT_TEXT, FALSE, 3, NULL, NULL);
+    PN_CHECK_FALSE (member_boolean (msg, "success"));
+    PN_CHECK (member_double (msg, "value", &value));
+    PN_CHECK_NEAR (value, 3.0, 1e-9);
+
+    g_object_unref (msg);
+    g_object_unref (node);
+}
+
+/* The exit status stays out of a JSON message that has no value. */
+static void
+test_json_no_value (void)
+{
+    PnNode    *node = source_node ();
+    PnMessage *msg  = pn_message_new (node, NULL);
+
+    pn_shell_output_apply (msg, PN_SHELL_OUTPUT_JSON, FALSE, 3,
+                           "{ \"label\": \"hi\" }", NULL);
+    PN_CHECK_CMPSTR (member_string (msg, "label"), ==, "hi");
+    PN_CHECK_FALSE (member_boolean (msg, "success"));
     PN_CHECK (pn_message_get_member (msg, "value") == NULL);
 
     g_object_unref (msg);
@@ -98,7 +124,7 @@ test_json_object_merges (void)
     PnMessage *msg  = pn_message_new (node, NULL);
     gdouble    value;
 
-    pn_shell_output_apply (msg, PN_SHELL_OUTPUT_JSON, TRUE,
+    pn_shell_output_apply (msg, PN_SHELL_OUTPUT_JSON, TRUE, 0,
                            "{ \"value\": 1700000000, \"label\": \"hi\" }\n",
                            NULL);
 
@@ -120,7 +146,7 @@ test_json_object_overrides (void)
     PnNode    *node = source_node ();
     PnMessage *msg  = pn_message_new (node, NULL);
 
-    pn_shell_output_apply (msg, PN_SHELL_OUTPUT_JSON, TRUE,
+    pn_shell_output_apply (msg, PN_SHELL_OUTPUT_JSON, TRUE, 0,
                            "{ \"success\": false, \"output\": \"nope\" }",
                            NULL);
 
@@ -141,7 +167,7 @@ test_json_bare_number (void)
     gdouble    value;
 
     /* `date +%s` style output: a bare integer with a trailing newline. */
-    pn_shell_output_apply (msg, PN_SHELL_OUTPUT_JSON, TRUE,
+    pn_shell_output_apply (msg, PN_SHELL_OUTPUT_JSON, TRUE, 0,
                            "1700000000\n", NULL);
 
     PN_CHECK (member_double (msg, "value", &value));
@@ -162,7 +188,7 @@ test_json_bare_boolean (void)
     gdouble    value;
 
     /* A bare boolean is coerced to the bag's 1.0/0.0 convention. */
-    pn_shell_output_apply (msg, PN_SHELL_OUTPUT_JSON, TRUE, "true", NULL);
+    pn_shell_output_apply (msg, PN_SHELL_OUTPUT_JSON, TRUE, 0, "true", NULL);
 
     PN_CHECK (member_double (msg, "value", &value));
     PN_CHECK_NEAR (value, 1.0, 1e-9);
@@ -180,7 +206,7 @@ test_json_parse_failure (void)
     PnMessage *msg  = pn_message_new (node, NULL);
 
     /* Not JSON: surface it as a failure carrying the raw text. */
-    pn_shell_output_apply (msg, PN_SHELL_OUTPUT_JSON, TRUE,
+    pn_shell_output_apply (msg, PN_SHELL_OUTPUT_JSON, TRUE, 0,
                            "not json at all\n", NULL);
 
     PN_CHECK_FALSE (member_boolean (msg, "success"));
@@ -201,6 +227,7 @@ main (int argc, char **argv)
     pn_test_add ("json_object_overrides", test_json_object_overrides);
     pn_test_add ("json_bare_number",     test_json_bare_number);
     pn_test_add ("json_bare_boolean",    test_json_bare_boolean);
+    pn_test_add ("json_no_value",        test_json_no_value);
     pn_test_add ("json_parse_failure",   test_json_parse_failure);
     return pn_test_run ();
 }
