@@ -4759,3 +4759,15 @@
     [x] 96.3.  Exit status as data.value in text mode, which sets none now.
     [x] 96.4.  Limit the captured output (64 KiB per stream there), marking
                where it was cut.
+
+[x] 97.  Small fixes found while comparing with peth-nodes.
+    [x] 97.1.  Filter: rules that are not valid JSON let every message
+               through. Pass nothing and show the node in error.
+    [x] 97.2.  Dial: a first reading equal to the starting target (0 by
+               default) does not repaint, so the needle stays hidden. The
+               Analog Meter handles this already.
+    [x] 97.3.  Inject with an empty text refuses to fire; let it send its
+               value, as a number-only setpoint needs no text.
+    [x] 97.4.  Threshold, Comparator, LED and Numeric ignore a number that
+               arrives as a string ("21.5"); the Dial accepts it.
+    [x] 97.5.  Comparator: name its inputs A and B instead of value1, value2.

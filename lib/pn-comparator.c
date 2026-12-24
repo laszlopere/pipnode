@@ -231,6 +231,10 @@ pn_comparator_init (PnComparator *self)
     pn_node_set_color      (node, &yellow);
     pn_node_set_n_inputs   (node, PN_COMPARATOR_N_INPUTS);  /* two inputs */
     pn_node_set_has_output (node, TRUE);
+
+    /* The output is "A >= B", so label the ports that way. */
+    pn_node_set_input_name (node, 0, "A");
+    pn_node_set_input_name (node, 1, "B");
 }
 
 /* ------------------------------------------------------------------ */

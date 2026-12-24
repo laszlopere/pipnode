@@ -10,7 +10,7 @@ Filters are `PnNode` subclasses that sit *inline* on a wire: they all set both `
 
 **When to use** — Compare two live streams against each other (e.g. tank-A level vs tank-B level, temperature vs setpoint that itself arrives on a wire). The live-reference sibling of **Threshold**, which compares against a *fixed* number instead of a second stream. Use **Filter** instead when you need a non-numeric or multi-field predicate.
 
-**Ports** — `has_input` + `has_output`; **two inputs** (`pn_node_set_n_inputs(node, 2)`). Input 0 = A, input 1 = B (`pn_node_current_input() <= 0` → A, else B). Single output.
+**Ports** — `has_input` + `has_output`; **two inputs** (`pn_node_set_n_inputs(node, 2)`). Input 0 = A, input 1 = B, and so labelled (`pn_node_current_input() <= 0` → A, else B). Single output.
 
 **Settings**
 - `hysteresis` (double, 0.0–1e9, default **0.0**): dead-band width centered on equality A==B. State turns on when A reaches `B + hysteresis/2`, off when A drops below `B − hysteresis/2`. 0 = plain "A ≥ B" on every crossing.

@@ -1299,18 +1299,6 @@
     [ ] 95.9.  A short written description of the format, and a few shared
                sample files that the tests of both projects load.
 
-[ ] 97.  Small fixes found while comparing with peth-nodes.
-    [x] 97.1.  Filter: rules that are not valid JSON let every message
-               through. Pass nothing and show the node in error.
-    [x] 97.2.  Dial: a first reading equal to the starting target (0 by
-               default) does not repaint, so the needle stays hidden. The
-               Analog Meter handles this already.
-    [x] 97.3.  Inject with an empty text refuses to fire; let it send its
-               value, as a number-only setpoint needs no text.
-    [x] 97.4.  Threshold, Comparator, LED and Numeric ignore a number that
-               arrives as a string ("21.5"); the Dial accepts it.
-    [ ] 97.5.  Comparator: name its inputs A and B instead of value1, value2.
-
 [ ] 98.  Control nodes: enhancements from peth-nodes.
     [ ] 98.1.  Three-way switch, Off / Auto / On: Off and On send 0 or 1 and
                block the input, Auto sends the last input again and then passes

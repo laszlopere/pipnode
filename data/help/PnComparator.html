@@ -17,8 +17,8 @@
 Two-input ordering comparator &mdash; the live-reference sibling of
 <a href="PnThreshold.html">Threshold</a>. Where Threshold compares the
 incoming <code>value</code> against a fixed number, Comparator compares
-two streams: <strong>input&nbsp;1</strong> (A) and
-<strong>input&nbsp;2</strong> (B) each carry a numeric
+two streams: the inputs <strong>A</strong> (upper) and
+<strong>B</strong> (lower) each carry a numeric
 <code>value</code>. The node latches the most recent value seen on each
 input and tracks a single on/off state answering &ldquo;is A at or above
 B?&rdquo;. It forwards a message only when that state changes, rewriting

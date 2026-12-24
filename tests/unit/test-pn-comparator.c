@@ -278,22 +278,22 @@ test_multi_input_footprint (void)
     g_object_unref (node);
 }
 
-/* Inputs are named "value1", "value2", … by default, and a node may
- * override (and revert) any input's name. */
+/* The inputs are named A and B.  They can be renamed like those of any
+ * node; an empty name reverts to the generic "valueN". */
 static void
 test_input_names (void)
 {
     Recorder rec;
     PnNode  *node = make_node (0.0, &rec);
 
-    PN_CHECK_CMPSTR (pn_node_get_input_name (node, 0), ==, "value1");
-    PN_CHECK_CMPSTR (pn_node_get_input_name (node, 1), ==, "value2");
-
-    pn_node_set_input_name (node, 0, "A");
     PN_CHECK_CMPSTR (pn_node_get_input_name (node, 0), ==, "A");
-    PN_CHECK_CMPSTR (pn_node_get_input_name (node, 1), ==, "value2");
+    PN_CHECK_CMPSTR (pn_node_get_input_name (node, 1), ==, "B");
 
-    pn_node_set_input_name (node, 0, NULL);   /* revert to default */
+    pn_node_set_input_name (node, 0, "level");
+    PN_CHECK_CMPSTR (pn_node_get_input_name (node, 0), ==, "level");
+    PN_CHECK_CMPSTR (pn_node_get_input_name (node, 1), ==, "B");
+
+    pn_node_set_input_name (node, 0, NULL);
     PN_CHECK_CMPSTR (pn_node_get_input_name (node, 0), ==, "value1");
 
     g_object_unref (node);
