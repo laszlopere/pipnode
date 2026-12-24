@@ -1311,7 +1311,7 @@
                not reconnect MQTT, drop delayed messages or empty graphs.
                Check these effects first: read from the code, not tried.
     [x] 99.4.  Knob on the desktop layout; it cannot be placed there now.
-    [ ] 99.5.  Shift or Ctrl click adds a node to the selection or removes it.
+    [x] 99.5.  Shift or Ctrl click adds a node to the selection or removes it.
     [ ] 99.6.  Select a wire by clicking and delete it with Delete.
     [ ] 99.7.  Double click or Enter in the palette adds the node at a free
                spot.

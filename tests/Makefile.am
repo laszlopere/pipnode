@@ -1,6 +1,6 @@
 SUBDIRS = plugins unit
 
-TESTS = \
+PYTHON_TESTS = \
 	test_auto_injector_filter_debug.py \
 	test_clipboard_ops.py \
 	test_clock_debug_format.py \
@@ -34,6 +34,29 @@ TESTS = \
 	test_no_plugins_flag.py \
 	test_topic_demux_route.py
 
+TESTS = $(PYTHON_TESTS) $(check_PROGRAMS)
+
+# Drives the worksheet widget in process with made-up mouse events.  It
+# shows no window, but GTK wants a display, so it is not one of the unit
+# tests; without a display it reports itself as skipped.
+check_PROGRAMS = test-pn-worksheet-select
+
+test_pn_worksheet_select_SOURCES = \
+	test-pn-worksheet-select.c \
+	unit/pntest.c \
+	unit/pntest.h
+
+test_pn_worksheet_select_CPPFLAGS = \
+	-I$(top_srcdir)/lib \
+	$(GTK_CFLAGS) \
+	$(JSON_GLIB_CFLAGS)
+
+test_pn_worksheet_select_LDADD = \
+	$(top_builddir)/lib/libpipnode-gui.la \
+	$(top_builddir)/lib/libpipnode-core.la \
+	$(GTK_LIBS) \
+	$(JSON_GLIB_LIBS)
+
 # pndbus.py is the shared reference client the D-Bus tests import, not a
 # test itself, so it ships in the tarball but is not in TESTS.
 #
@@ -43,7 +66,7 @@ TESTS = \
 #
 # data/ holds sheets the functional tests open: copies of examples, so
 # editing an example never breaks a test.
-EXTRA_DIST = $(TESTS) pndbus.py \
+EXTRA_DIST = $(PYTHON_TESTS) pndbus.py \
 	test_panel_engine_run.py \
 	test_desktop_engine_run.py \
 	data/figure-wheatstone-bridge.json \

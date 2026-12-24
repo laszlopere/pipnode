@@ -4905,6 +4905,13 @@ selection_add (PnWorksheet *self, PnNode *node)
     g_signal_emit (self, signals[SIG_SELECTION_CHANGED], 0);
 }
 
+static void
+selection_remove (PnWorksheet *self, PnNode *node)
+{
+    if (g_hash_table_remove (self->selection, node))
+        g_signal_emit (self, signals[SIG_SELECTION_CHANGED], 0);
+}
+
 static gboolean
 selection_contains (PnWorksheet *self, PnNode *node)
 {
@@ -5799,6 +5806,36 @@ on_button_press (
             self->zoomed_node = node;
             self->zoom_t      = 0.0;
             zoom_start_animation (self, +1);
+            return GDK_EVENT_STOP;
+        }
+    }
+
+    /* Shift or Ctrl press on a node body: add the node to the selection,
+     * or remove it, and keep the rest.  Taken before the controls on the
+     * body, so building a selection never flips a switch or turns a knob;
+     * a port still starts a wire.  A node just added can be dragged on
+     * with the group.  The second press of a quick pair toggles again,
+     * and the 2BUTTON_PRESS after it is absorbed, so it opens no dialog. */
+    if ((event->state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK)) != 0)
+    {
+        PnNode *hit = hit_test_node (self, wx, wy);
+
+        if (hit != NULL
+            && hit_test_port (self, wx, wy, &port_kind, NULL) == NULL)
+        {
+            if (event->type == GDK_BUTTON_PRESS)
+            {
+                if (selection_contains (self, hit))
+                {
+                    selection_remove (self, hit);
+                }
+                else
+                {
+                    selection_add (self, hit);
+                    drag_begin (self, hit, wx, wy);
+                }
+                gtk_widget_queue_draw (widget);
+            }
             return GDK_EVENT_STOP;
         }
     }
