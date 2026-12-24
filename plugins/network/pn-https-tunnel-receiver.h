@@ -40,8 +40,9 @@ G_BEGIN_DECLS
 /*                                                                     */
 /*  Optional HTTP Basic auth: when both #PnHttpsTunnelReceiver:username and    */
 /*  #PnHttpsTunnelReceiver:password are non-empty the server installs a basic  */
-/*  auth domain covering the entire URI space.  Either field empty    */
-/*  leaves the endpoint open.                                          */
+/*  auth domain covering the entire URI space.  Both fields empty      */
+/*  leave the endpoint open; with only one of them set the server does */
+/*  not start and the node shows an error.                             */
 /* ------------------------------------------------------------------ */
 
 #define PN_TYPE_HTTPS_TUNNEL_RECEIVER (pn_https_tunnel_receiver_get_type ())
@@ -49,6 +50,19 @@ G_BEGIN_DECLS
 G_DECLARE_FINAL_TYPE (PnHttpsTunnelReceiver, pn_https_tunnel_receiver, PN, HTTPS_SERVER, PnNode)
 
 PnHttpsTunnelReceiver *pn_https_tunnel_receiver_new (void);
+
+/**
+ * pn_https_tunnel_receiver_login_problem:
+ * @username: (nullable): the user name required of clients
+ * @password: (nullable): the password required of clients
+ *
+ * Checks a login before the server starts with it.
+ *
+ * Returns: (transfer none) (nullable): why the server must not start (only
+ *   one of the two is set), or %NULL when both are set or both are empty.
+ */
+const gchar *pn_https_tunnel_receiver_login_problem (const gchar *username,
+                                                     const gchar *password);
 
 G_END_DECLS
 

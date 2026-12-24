@@ -31,11 +31,14 @@
  * source contract (no input, one output), the class name, and the
  * property schema -- port default/range, the primary auth-profile
  * default, the secret-tagged password, and the presence of the cert/key
- * path properties. */
+ * path properties.  Also covered is the check of the login that decides
+ * whether the server may start, a pure function of the two strings. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
+
+#include <string.h>
 
 #include "pntest.h"
 #include "pn-https-tunnel-receiver.h"
@@ -118,6 +121,26 @@ test_cert_key_path_props (void)
     g_type_class_unref (oklass);
 }
 
+static void
+test_login_problem (void)
+{
+    const gchar *no_pass = pn_https_tunnel_receiver_login_problem ("joe", "");
+    const gchar *no_user = pn_https_tunnel_receiver_login_problem ("", "pw");
+
+    /* Complete, or none at all: the server may start. */
+    PN_CHECK (pn_https_tunnel_receiver_login_problem ("joe", "pw") == NULL);
+    PN_CHECK (pn_https_tunnel_receiver_login_problem ("", "")      == NULL);
+    PN_CHECK (pn_https_tunnel_receiver_login_problem (NULL, NULL)  == NULL);
+
+    /* Only one of the two: refused, and the text names what is missing. */
+    PN_CHECK (no_pass != NULL && strstr (no_pass, "no password") != NULL);
+    PN_CHECK (no_user != NULL && strstr (no_user, "no user name") != NULL);
+    PN_CHECK_CMPSTR (pn_https_tunnel_receiver_login_problem ("joe", NULL), ==,
+                     no_pass);
+    PN_CHECK_CMPSTR (pn_https_tunnel_receiver_login_problem (NULL, "pw"), ==,
+                     no_user);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -127,5 +150,6 @@ main (int argc, char **argv)
     pn_test_add ("auth_profile_default",  test_auth_profile_default);
     pn_test_add ("password_is_secret",    test_password_is_secret);
     pn_test_add ("cert_key_path_props",   test_cert_key_path_props);
+    pn_test_add ("login_problem",         test_login_problem);
     return pn_test_run ();
 }

@@ -76,6 +76,9 @@ struct _PnHttpsTunnelReceiver
     /* One-shot post-load migration idle (see PnMqtt); 0 when unscheduled. */
     guint   migrate_idle_id;
 
+    /* Pending log line about a half-filled login; 0 when unscheduled. */
+    guint   login_warning_id;
+
     /* Live SoupServer + the auth domain it currently holds, both
      * NULL while the node sits idle.  Recreated on every config
      * change through restart_server(). */
@@ -437,6 +440,44 @@ resolve_auth (PnHttpsTunnelReceiver *self,
     }
 }
 
+const gchar *
+pn_https_tunnel_receiver_login_problem (const gchar *username,
+                                        const gchar *password)
+{
+    gboolean have_user = username != NULL && *username != '\0';
+    gboolean have_pass = password != NULL && *password != '\0';
+
+    if (have_user && !have_pass)
+        return "The server is off: a user name is set but no password.";
+    if (have_pass && !have_user)
+        return "The server is off: a password is set but no user name.";
+    return NULL;
+}
+
+/** Log that the login is half-filled, if it still is.  Runs from an idle:
+ *  loading a worksheet or filling in a profile sets the user name and the
+ *  password one after the other, and a login that is complete in the end
+ *  must not be reported. */
+static gboolean
+warn_login_problem (gpointer data)
+{
+    PnHttpsTunnelReceiver *self = PN_HTTPS_SERVER (data);
+    gchar       *user = NULL;
+    gchar       *pass = NULL;
+    const gchar *problem;
+
+    self->login_warning_id = 0;
+
+    resolve_auth (self, &user, &pass);
+    problem = pn_https_tunnel_receiver_login_problem (user, pass);
+    if (problem != NULL && self->port != 0)
+        pn_node_log_error (PN_NODE (self), "%s", problem);
+
+    g_free (user);
+    g_free (pass);
+    return G_SOURCE_REMOVE;
+}
+
 static gboolean
 basic_auth_callback (
         SoupAuthDomain    *domain,
@@ -705,6 +746,7 @@ restart_server (PnHttpsTunnelReceiver *self)
     GTlsCertificate *cert;
     GError          *error   = NULL;
     gchar           *problem = NULL;
+    const gchar     *login_problem;
     gboolean         have_basic_auth;
 
     stop_server (self);
@@ -712,6 +754,25 @@ restart_server (PnHttpsTunnelReceiver *self)
     if (self->port == 0)
     {
         apply_visual_state (self, "The server is off: the port is 0.");
+        return;
+    }
+
+    /* Half a login means the user wanted one: stay closed rather than
+     * serve everybody. */
+    {
+        gchar *u = NULL, *p = NULL;
+        resolve_auth (self, &u, &p);
+        login_problem   = pn_https_tunnel_receiver_login_problem (u, p);
+        have_basic_auth = u != NULL && *u != '\0' && p != NULL && *p != '\0';
+        g_free (u);
+        g_free (p);
+    }
+
+    if (login_problem != NULL)
+    {
+        if (self->login_warning_id == 0)
+            self->login_warning_id = g_idle_add (warn_login_problem, self);
+        apply_visual_state (self, login_problem);
         return;
     }
 
@@ -729,14 +790,6 @@ restart_server (PnHttpsTunnelReceiver *self)
 
     self->server = soup_server_new ("tls-certificate", cert, NULL);
     g_object_unref (cert);
-
-    {
-        gchar *u = NULL, *p = NULL;
-        resolve_auth (self, &u, &p);
-        have_basic_auth = u != NULL && *u != '\0' && p != NULL && *p != '\0';
-        g_free (u);
-        g_free (p);
-    }
 
     if (have_basic_auth)
     {
@@ -921,6 +974,11 @@ pn_https_tunnel_receiver_dispose (GObject *object)
         g_source_remove (self->migrate_idle_id);
         self->migrate_idle_id = 0;
     }
+    if (self->login_warning_id != 0)
+    {
+        g_source_remove (self->login_warning_id);
+        self->login_warning_id = 0;
+    }
     stop_server (self);
     g_clear_object (&self->self_signed);
 
@@ -976,7 +1034,8 @@ pn_https_tunnel_receiver_class_init (PnHttpsTunnelReceiverClass *klass)
             "clients.  Empty follows the primary http-basic profile; pick "
             "another to require different credentials.  The username and "
             "password live in the host vault, not in the workflow file; with "
-            "no credentials resolved the endpoint is left open.",
+            "no credentials resolved the endpoint is left open, with only one "
+            "of the two set the server does not start.",
             "",
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
     pn_param_spec_set_profile_ref (props[PROP_AUTH_PROFILE],
@@ -985,7 +1044,8 @@ pn_https_tunnel_receiver_class_init (PnHttpsTunnelReceiverClass *klass)
     props[PROP_USERNAME] = g_param_spec_string (
             "username", "Username",
             "HTTP Basic auth username; leave empty (along with "
-            "password) to leave the endpoint open.  Legacy inline fallback — "
+            "password) to leave the endpoint open; with only one of the two "
+            "set the server does not start.  Legacy inline fallback — "
             "new configurations keep credentials in an http-basic vault "
             "profile.",
             NULL,
@@ -994,7 +1054,8 @@ pn_https_tunnel_receiver_class_init (PnHttpsTunnelReceiverClass *klass)
     props[PROP_PASSWORD] = g_param_spec_string (
             "password", "Password",
             "HTTP Basic auth password; leave empty (along with "
-            "username) to leave the endpoint open.  Tagged secret so it is "
+            "username) to leave the endpoint open; with only one of the two "
+            "set the server does not start.  Tagged secret so it is "
             "never written to the workflow file.",
             NULL,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
@@ -1035,6 +1096,7 @@ pn_https_tunnel_receiver_init (PnHttpsTunnelReceiver *self)
     self->username      = NULL;
     self->password      = NULL;
     self->migrate_idle_id = 0;
+    self->login_warning_id = 0;
     /* Default the cert/key fields to real, user-writable paths under
      * XDG_DATA_HOME so the configuration dialog shows meaningful file
      * locations from the very first instantiation, instead of empty

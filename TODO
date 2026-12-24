@@ -1430,7 +1430,7 @@
                dialog shows the credential's host, and the host monitoring
                nodes do use it (pn_ssh_login_effective_host). Until fixed,
                fill in the host of every remote shell node.
-    [ ] 104.2.  The HTTPS receiver accepts requests from anyone when a user name
+    [x] 104.2.  The HTTPS receiver accepts requests from anyone when a user name
                but no password is set, without a warning.
     [ ] 104.3.  Deeply nested JSON sent to the HTTPS receiver crashes the
                process (100,000 levels). Limit the depth and the body size,
