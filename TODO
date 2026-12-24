@@ -1490,7 +1490,7 @@
     [x] 106.1.  Three unit tests do not link without optimisation (-O0): knob,
                plot and var-store use the math library and -lm is missing.
                Add it to the shared LDADD.
-    [ ] 106.2.  test_dbus_editor_interface.py always fails: it expects the D-Bus
+    [x] 106.2.  test_dbus_editor_interface.py always fails: it expects the D-Bus
                API version 1.2, and the code has 1.3.
     [ ] 106.3.  test-pn-history.c fails about once in 200 runs: it looks for
                "ccc" in the whole JSON, which a random UUID may contain. Use
