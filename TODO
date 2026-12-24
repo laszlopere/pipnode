@@ -1298,22 +1298,3 @@
                which the plugin's nodes need.
     [ ] 95.9.  A short written description of the format, and a few shared
                sample files that the tests of both projects load.
-
-[ ] 99.  Editor and runtime: enhancements from peth-nodes. The editor here is
-         well ahead otherwise (undo, copy and paste, D-Bus editing).
-    [x] 99.1.  Error text on a node: pn_node_set_error (node, text), shown as
-               a tooltip, readable over D-Bus, printed by pipnode-run. The
-               error state is only a boolean now.
-    [x] 99.2.  Show the loop guard on the node, using 99.1; now it is only a
-               g_warning in the terminal.
-    [ ] 99.3.  Undo and redo reload the whole document and rebuild every node.
-               Keep the nodes whose JSON did not change, so undoing a move does
-               not reconnect MQTT, drop delayed messages or empty graphs.
-               Check these effects first: read from the code, not tried.
-    [x] 99.4.  Knob on the desktop layout; it cannot be placed there now.
-    [x] 99.5.  Shift or Ctrl click adds a node to the selection or removes it.
-    [x] 99.6.  Select a wire by clicking and delete it with Delete.
-    [x] 99.7.  Double click or Enter in the palette adds the node at a free
-               spot.
-    [x] 99.8.  Periodic recovery file for unsaved work, never overwriting the
-               user's document. peth-nodes saves every edit after a second.

@@ -31,8 +31,10 @@ typedef struct _PnFlow PnFlow;
 /*  whole-document JSON snapshots (the same text pn_flow_to_string()   */
 /*  produces).  Restore is the in-place pn_flow_load_from_data() load  */
 /*  the worksheet already reacts to, so a single load path covers      */
-/*  every kind of edit.                                                */
-/*                                                                      */
+/*  every kind of edit.  While restoring, that load keeps the nodes    */
+/*  whose JSON is the same, except for the position, which is set: an  */
+/*  undo does not cost them their connections or what they hold.       */
+/*                                                                     */
 /*  Edits are coalesced two ways.  Discrete mutations (add/delete/wire */
 /*  /paste/globals, even D-Bus) call pn_history_record(), which        */
 /*  schedules one idle commit so a burst becomes a single step.        */

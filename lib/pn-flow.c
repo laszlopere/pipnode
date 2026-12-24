@@ -1389,7 +1389,7 @@ on_node_removed (
     PnFlow *self = PN_FLOW (user_data);
     (void) store; (void) index;
 
-    /* A clear (close, reload, undo restore) is not a deletion: the
+    /* A clear (close, reload) or undo restore is not a deletion: the
      * document may come straight back with the same nodes. */
     if (!self->loading)
         pn_node_emit_deleted (node);
@@ -2191,6 +2191,24 @@ translate_foreign_sensor (JsonObject *obj)
     return entry;
 }
 
+/** The place on the sheet that the node entry @obj gives, 0,0 by default. */
+static PnPoint
+entry_position (JsonObject *obj)
+{
+    PnPoint     p   = { 0.0, 0.0 };
+    JsonObject *pos = json_object_has_member (obj, "position")
+        ? json_object_get_object_member (obj, "position") : NULL;
+
+    if (pos != NULL)
+    {
+        if (json_object_has_member (pos, "x"))
+            p.x = json_object_get_double_member (pos, "x");
+        if (json_object_has_member (pos, "y"))
+            p.y = json_object_get_double_member (pos, "y");
+    }
+    return p;
+}
+
 /** Build a #PnNode from its JSON representation.  An unknown type gives
  *  a #PnPlaceholder.  What is lost is added to @problems.  Returns %NULL on failure with @error set;
  *  otherwise the caller owns the new node. */
@@ -2238,16 +2256,8 @@ node_from_json (
 
     if (json_object_has_member (obj, "position"))
     {
-        JsonObject *pos = json_object_get_object_member (obj, "position");
-        PnPoint     p   = { 0.0, 0.0 };
+        PnPoint p = entry_position (obj);
 
-        if (pos != NULL)
-        {
-            if (json_object_has_member (pos, "x"))
-                p.x = json_object_get_double_member (pos, "x");
-            if (json_object_has_member (pos, "y"))
-                p.y = json_object_get_double_member (pos, "y");
-        }
         pn_node_set_position (node, &p);
     }
 
@@ -2436,23 +2446,11 @@ pn_flow_get_wires (PnFlow *self)
     return self->wires;
 }
 
-void
-pn_flow_clear (PnFlow *self)
+/** Forget the layouts and the other odds and ends of the document, and
+ *  close the layout editors. */
+static void
+flow_reset_layouts (PnFlow *self)
 {
-    guint i;
-
-    g_return_if_fail (PN_IS_FLOW (self));
-
-    /* Suppress modified-changed during the cascade of node-removed /
-     * wire-removed notifications: a clear-to-fresh-state should leave
-     * the flow reporting unmodified once it settles. */
-    self->loading = TRUE;
-    pn_node_store_clear (self->nodes);
-    pn_wire_store_clear (self->wires);
-    g_mutex_lock (&self->globals_mutex);
-    g_hash_table_remove_all (self->globals);
-    g_mutex_unlock (&self->globals_mutex);
-
     g_hash_table_remove_all (self->panel_layout);
     g_hash_table_remove_all (self->desktop_layout);
     g_clear_pointer (&self->extra_members, json_object_unref);
@@ -2475,6 +2473,26 @@ pn_flow_clear (PnFlow *self)
         self->desktop_editor_open = FALSE;
         g_signal_emit (self, signals[SIG_DESKTOP_EDITOR_VISIBLE], 0, FALSE);
     }
+}
+
+void
+pn_flow_clear (PnFlow *self)
+{
+    guint i;
+
+    g_return_if_fail (PN_IS_FLOW (self));
+
+    /* Suppress modified-changed during the cascade of node-removed /
+     * wire-removed notifications: a clear-to-fresh-state should leave
+     * the flow reporting unmodified once it settles. */
+    self->loading = TRUE;
+    pn_node_store_clear (self->nodes);
+    pn_wire_store_clear (self->wires);
+    g_mutex_lock (&self->globals_mutex);
+    g_hash_table_remove_all (self->globals);
+    g_mutex_unlock (&self->globals_mutex);
+
+    flow_reset_layouts (self);
 
     /* Tell every host that all but the canonical default sheet just
      * went away.  Walk a copy so emitting "sheet-removed" in the loop
@@ -2878,10 +2896,138 @@ check_zigbee_wiring (PnFlow *self, PnNode *node, GPtrArray *problems)
     g_free (label);
 }
 
+/* ------------------------------------------------------------------ */
+/*  Undo and redo: what stays                                          */
+/*                                                                     */
+/*  A node is more than its JSON: it has connections, timers, messages */
+/*  waiting in it, a plot drawn so far.  So a snapshot is not loaded    */
+/*  like a file.  The nodes it has just as they are now stay in the     */
+/*  flow, and so do the wires between them; only the rest is replaced.  */
+/* ------------------------------------------------------------------ */
+
+/** The node entry @obj as text, without the position: a node can be moved
+ *  as it is.  Free with g_free(). */
+static gchar *
+node_entry_text (JsonObject *obj)
+{
+    JsonObject *bare = copy_object_without (obj, "position");
+    JsonNode   *root = json_node_new (JSON_NODE_OBJECT);
+    gchar      *text;
+
+    json_node_take_object (root, bare);
+    text = json_to_string (root, FALSE);
+    json_node_free (root);
+    return text;
+}
+
+/** The node of @self that the node entry @obj of a snapshot describes, or
+ *  %NULL when it is not there or not the same.  It must come at or after
+ *  @from, which is moved behind it: nodes that stay keep their order. */
+static PnNode *
+find_unchanged_node (PnFlow *self, JsonObject *obj, guint *from)
+{
+    const gchar *uuid = peek_string (obj, "uuid");
+    const guint  n    = pn_node_store_get_length (self->nodes);
+    guint        i;
+
+    if (uuid == NULL)
+        return NULL;
+
+    for (i = *from; i < n; i++)
+    {
+        PnNode     *node = pn_node_store_get_node (self->nodes, i);
+        JsonObject *now;
+        gchar      *now_text;
+        gchar      *text;
+        gboolean    same;
+
+        if (g_strcmp0 (pn_node_get_uuid (node), uuid) != 0)
+            continue;
+
+        now      = node_to_json (node);
+        now_text = node_entry_text (now);
+        text     = node_entry_text (obj);
+        same     = strcmp (now_text, text) == 0;
+        g_free (text);
+        g_free (now_text);
+        json_object_unref (now);
+
+        if (!same)
+            return NULL;
+        *from = i + 1;
+        return node;
+    }
+    return NULL;
+}
+
+/** Do @a and @b connect the same ports, with the same unknown members? */
+static gboolean
+wires_equal (PnWire *a, PnWire *b)
+{
+    JsonObject *extra_a = get_extra (a, extra_members_quark ());
+    JsonObject *extra_b = get_extra (b, extra_members_quark ());
+    gchar      *text_a;
+    gchar      *text_b;
+    gboolean    same;
+
+    if (pn_wire_get_source        (a) != pn_wire_get_source        (b) ||
+        pn_wire_get_target        (a) != pn_wire_get_target        (b) ||
+        pn_wire_get_source_output (a) != pn_wire_get_source_output (b) ||
+        pn_wire_get_target_input  (a) != pn_wire_get_target_input  (b))
+        return FALSE;
+    if (extra_a == NULL || extra_b == NULL)
+        return extra_a == extra_b;
+
+    text_a = node_entry_text (extra_a);
+    text_b = node_entry_text (extra_b);
+    same   = strcmp (text_a, text_b) == 0;
+    g_free (text_a);
+    g_free (text_b);
+    return same;
+}
+
+/** Take the nodes that are not in @new_nodes out of the flow, and the
+ *  wires that are not in @new_wires.  A message goes over the wires of an
+ *  output in the order they were made, so from the first wire that differs
+ *  on all of them are made again.  Returns how many wires stay. */
+static guint
+flow_drop_changed (PnFlow *self, GPtrArray *new_nodes, GPtrArray *new_wires)
+{
+    GHashTable *stay = g_hash_table_new (NULL, NULL);
+    guint       n_wires;
+    guint       i;
+
+    for (i = 0; i < new_nodes->len; i++)
+        g_hash_table_add (stay, new_nodes->pdata[i]);
+
+    for (n_wires = 0;
+         n_wires < new_wires->len &&
+         n_wires < pn_wire_store_get_length (self->wires) &&
+         wires_equal (pn_wire_store_get_wire (self->wires, n_wires),
+                      new_wires->pdata[n_wires]);
+         n_wires++)
+        ;
+    for (i = pn_wire_store_get_length (self->wires); i > n_wires; i--)
+        pn_wire_store_remove (self->wires,
+                              pn_wire_store_get_wire (self->wires, i - 1));
+
+    for (i = pn_node_store_get_length (self->nodes); i > 0; i--)
+    {
+        PnNode *node = pn_node_store_get_node (self->nodes, i - 1);
+
+        if (!g_hash_table_contains (stay, node))
+            pn_node_store_remove (self->nodes, node);
+    }
+
+    g_hash_table_destroy (stay);
+    return n_wires;
+}
+
 /* Shared back end for pn_flow_load_from_file and pn_flow_load_from_data:
  * rebuilds the entire model (nodes, wires, sheets, globals, panel layout)
  * from the already-parsed document root @obj, committing atomically — a
- * structural failure along the way leaves @self untouched.  The caller
+ * structural failure along the way leaves @self untouched.  When the undo
+ * history restores a snapshot, what did not change stays.  The caller
  * owns the #JsonParser / #JsonNode that produced @obj. */
 static gboolean
 flow_load_from_object (
@@ -2896,8 +3042,15 @@ flow_load_from_object (
     GHashTable *by_name;
     GHashTable *by_uuid;
     GPtrArray  *problems;
+    GHashTable *globals;
+    gboolean    restoring;
+    guint       n_wires = 0;    /* wires that stay */
+    guint       from    = 0;
     guint       n;
     guint       i;
+
+    restoring = self->history != NULL &&
+                pn_history_is_restoring (self->history);
 
     /* Build the new model on the side and only commit once parsing has
      * fully succeeded — a malformed file leaves the existing contents
@@ -2929,7 +3082,12 @@ flow_load_from_object (
         }
 
         node_obj = json_node_get_object (entry);
-        node     = node_from_json (node_obj, problems, error);
+        node     = restoring ? find_unchanged_node (self, node_obj, &from)
+                             : NULL;
+        if (node != NULL)
+            g_object_ref (node);
+        else
+            node = node_from_json (node_obj, problems, error);
         if (node == NULL)
             goto fail;
 
@@ -3057,14 +3215,21 @@ flow_load_from_object (
      * fired by the stores below the modified-flag plumbing would
      * otherwise flip the flag to TRUE; the loading guard suppresses
      * those emissions so a freshly-loaded file reports as unmodified. */
-    pn_flow_clear (self);
+    if (restoring)
+    {
+        self->loading = TRUE;
+        n_wires = flow_drop_changed (self, new_nodes, new_wires);
+        flow_reset_layouts (self);
+    }
+    else
+        pn_flow_clear (self);
     self->loading = TRUE;
 
     self->extra_members = collect_extra_members (obj, document_members);
 
     /* Both GUI layouts must be in place BEFORE the node-add cascade
      * below: a layout editor reads each node's saved position as its
-     * node-added handler fires.  pn_flow_clear above emptied the tables.
+     * node-added handler fires.  The tables were emptied above.
      * Malformed entries are skipped so a hand-edited file degrades
      * gracefully. */
     layout_load_json (self->panel_layout,   obj, "panel_layout",
@@ -3073,7 +3238,7 @@ flow_load_from_object (
                       problems);
 
     /* The desktop window the layout above is arranged for.  Absent (or
-     * malformed) members leave the defaults pn_flow_clear just restored. */
+     * malformed) members leave the defaults that were just restored. */
     if (json_object_has_member (obj, "desktop_window") &&
         JSON_NODE_HOLDS_OBJECT (json_object_get_member (obj,
                                                         "desktop_window")))
@@ -3100,10 +3265,20 @@ flow_load_from_object (
     for (i = 0; i < new_nodes->len; i++)
     {
         PnNode *node = new_nodes->pdata[i];
+
+        /* One that stayed: those before it are in place already. */
+        if (pn_node_store_get_node (self->nodes, i) == node)
+        {
+            PnPoint p = entry_position (json_array_get_object_element (
+                    nodes_arr, i));
+
+            pn_node_set_position (node, &p);
+            continue;
+        }
         flow_assign_default_name (self, node);
-        pn_node_store_add (self->nodes, node);
+        pn_node_store_insert (self->nodes, node, i);
     }
-    for (i = 0; i < new_wires->len; i++)
+    for (i = n_wires; i < new_wires->len; i++)
         pn_wire_store_add (self->wires, new_wires->pdata[i]);
     for (i = 0; i < new_nodes->len; i++)
         check_zigbee_wiring (self, new_nodes->pdata[i], problems);
@@ -3120,11 +3295,12 @@ flow_load_from_object (
             ? json_object_get_array_member (obj, "sheets") : NULL;
         guint       s;
         const gchar *active_in_file;
+        gchar      *active;
         GPtrArray  *old_names;
 
-        /* Snapshot the current sheet names (just "Worksheet" right
-         * now, since pn_flow_clear above reset us to the default) so
-         * we can fire one "sheet-removed" per stale entry below. */
+        /* Snapshot the current sheet names (just "Worksheet" after
+         * pn_flow_clear, all of them when restoring) so we can fire one
+         * "sheet-removed" per stale entry below. */
         old_names = g_ptr_array_new_with_free_func (g_free);
         for (s = 0; s < self->sheets->len; s++)
             g_ptr_array_add (old_names,
@@ -3170,6 +3346,7 @@ flow_load_from_object (
             self->active_sheet = g_strdup (active_in_file);
         else
             self->active_sheet = g_strdup (self->sheets->pdata[0]);
+        active = g_strdup (self->active_sheet);
 
         /* Drop the stale tabs first so a "Worksheet"-only tab strip
          * left behind by pn_flow_clear above can still be replaced
@@ -3193,15 +3370,23 @@ flow_load_from_object (
                 g_signal_emit (self, signals[SIG_SHEET_ADDED], 0, new_name);
         }
         g_signal_emit (self, signals[SIG_SHEETS_REORDERED], 0);
+
+        /* A host that lost the tab in front has brought another one there,
+         * and made its sheet the active one. */
+        g_free (self->active_sheet);
+        self->active_sheet = active;
         g_signal_emit (self, signals[SIG_ACTIVE_SHEET_CHANGED], 0,
                        self->active_sheet);
         g_ptr_array_unref (old_names);
     }
 
-    /* Document globals.  pn_flow_clear above emptied the table; repopulate
-     * from the file's name-keyed "globals" object, trusting each entry's
-     * explicit type nick.  Malformed or unknown-typed entries are skipped
-     * so a hand-edited file degrades gracefully. */
+    /* Document globals, from the file's name-keyed "globals" object,
+     * trusting each entry's explicit type nick.  Malformed or unknown-typed
+     * entries are skipped so a hand-edited file degrades gracefully.  The
+     * new table replaces the old one at once: a node that stayed may be
+     * reading it from its worker thread. */
+    globals = g_hash_table_new_full (g_str_hash, g_str_equal,
+                                     g_free, free_gvalue);
     if (json_object_has_member (obj, "globals") &&
         JSON_NODE_HOLDS_OBJECT (json_object_get_member (obj, "globals")))
     {
@@ -3210,7 +3395,6 @@ flow_load_from_object (
         GList      *members = json_object_get_members (globals_obj);
         GList      *l;
 
-        g_mutex_lock (&self->globals_mutex);
         for (l = members; l != NULL; l = l->next)
         {
             const gchar *name  = l->data;
@@ -3260,10 +3444,26 @@ flow_load_from_object (
             default:
                 break;
             }
-            g_hash_table_insert (self->globals, g_strdup (name), val);
+            g_hash_table_insert (globals, g_strdup (name), val);
         }
-        g_mutex_unlock (&self->globals_mutex);
         g_list_free (members);
+    }
+    {
+        GHashTable *old;
+
+        g_mutex_lock (&self->globals_mutex);
+        old           = self->globals;
+        self->globals = globals;
+        g_mutex_unlock (&self->globals_mutex);
+        g_hash_table_destroy (old);
+    }
+
+    /* Whoever shows the layouts looks at them again when a node comes or
+     * goes, but none may have. */
+    if (restoring)
+    {
+        g_signal_emit (self, signals[SIG_PANEL_LAYOUT_CHANGED],   0);
+        g_signal_emit (self, signals[SIG_DESKTOP_LAYOUT_CHANGED], 0);
     }
 
     /* Layout-editor open/closed view-state, one flag per surface
@@ -3295,12 +3495,12 @@ flow_load_from_object (
      * starts a clean undo history baselined on the just-loaded content.
      * A snapshot replay (undo/redo) reuses this same path but manages
      * its own baseline, so leave the history alone while restoring. */
-    if (self->history != NULL && !pn_history_is_restoring (self->history))
+    if (self->history != NULL && !restoring)
         pn_history_clear (self->history);
 
     /* Undo and redo replay what the user was told about already.  An
      * empty list is news too: it retires the one of the last document. */
-    if (self->history != NULL && pn_history_is_restoring (self->history))
+    if (restoring)
         g_ptr_array_unref (problems);
     else
         flow_take_problems (self, problems, TRUE);

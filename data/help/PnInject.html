@@ -23,8 +23,9 @@ empty when only the number matters, a setpoint for example;
 <p>
 With <code>at-start</code> on, the message is also sent once, by
 itself, when the worksheet starts: a constant for the nodes that need
-one. Undo, redo and pasting the node build it anew, and that counts as
-a start too. Switching the option on in a running worksheet sends
+one. Pasting the node counts as a start too, and so does an undo or redo
+that brings the node back or changes one of its settings; one that only
+moves it, or changes other nodes, does not. Switching the option on in a running worksheet sends
 nothing until the next start.
 </p>
 <table>

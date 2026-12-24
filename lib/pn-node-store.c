@@ -108,13 +108,22 @@ pn_node_store_add (
         PnNodeStore *self,
         PnNode      *node)
 {
-    guint index;
+    g_return_if_fail (PN_IS_NODE_STORE (self));
 
+    pn_node_store_insert (self, node, self->nodes->len);
+}
+
+void
+pn_node_store_insert (
+        PnNodeStore *self,
+        PnNode      *node,
+        guint        index)
+{
     g_return_if_fail (PN_IS_NODE_STORE (self));
     g_return_if_fail (PN_IS_NODE (node));
+    g_return_if_fail (index <= self->nodes->len);
 
-    g_ptr_array_add (self->nodes, g_object_ref (node));
-    index = self->nodes->len - 1;
+    g_ptr_array_insert (self->nodes, (gint) index, g_object_ref (node));
 
     g_signal_emit (self, signals[SIG_NODE_ADDED], 0, node, index);
 }

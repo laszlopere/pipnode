@@ -44,6 +44,19 @@ PnNodeStore *pn_node_store_new        (void);
 void         pn_node_store_add        (PnNodeStore *self, PnNode *node);
 
 /**
+ * pn_node_store_insert:
+ * @self: the store
+ * @node: (transfer none): node to insert
+ * @index: its place, at most the length of the store
+ *
+ * Like pn_node_store_add(), with the node put before the one that is at
+ * @index now.  Emits "node-added".
+ */
+void         pn_node_store_insert     (PnNodeStore *self,
+                                       PnNode      *node,
+                                       guint        index);
+
+/**
  * pn_node_store_remove:
  * @self: the store
  * @node: (transfer none): node to drop

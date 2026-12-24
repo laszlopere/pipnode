@@ -13,11 +13,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* Unit tests for PnHistory — the document undo/redo stack.  Restores
- * rebuild the flow from JSON, so the old node pointers go stale: every
- * assertion therefore inspects the serialised document (does it still
- * mention a distinguishing value, how many nodes does it hold) rather
- * than reading a node directly.  The coalesced record→idle path needs a
+/* Unit tests for PnHistory — the document undo/redo stack.  A restore
+ * builds the nodes that changed anew, so their old pointers go stale:
+ * most assertions therefore inspect the serialised document (does it
+ * still mention a distinguishing value, how many nodes does it hold)
+ * rather than reading a node directly.  The nodes that did not change,
+ * or only moved, must stay the same objects, with what they hold.  The coalesced record→idle path needs a
  * main loop, so most tests drive the synchronous commit_now / freeze /
  * thaw entry points; one test pumps the loop to cover the idle path. */
 
@@ -33,6 +34,10 @@
 #include "pn-node.h"
 #include "pn-node-store.h"
 #include "pn-inject.h"
+#include "pn-delay.h"
+#include "pn-graph.h"
+#include "pn-wire.h"
+#include "pn-wire-store.h"
 
 /* TRUE iff the document's JSON currently mentions @needle. */
 static gboolean
@@ -185,7 +190,7 @@ test_new_edit_clears_redo (void)
     pn_history_undo (h);
     PN_CHECK (pn_history_can_redo (h));
 
-    /* The node pointer is stale after the undo rebuilt the flow. */
+    /* The node pointer is stale: the undo changed the node's text. */
     node = pn_node_store_get_node (pn_flow_get_nodes (flow), 0);
     g_object_set (node, "text", "two", NULL);
     pn_history_commit_now (h);
@@ -269,6 +274,350 @@ test_unsaved_until_saved (void)
     g_object_unref (flow);
 }
 
+/* ------------------------------------------------------------------ */
+/*  What a restore keeps                                               */
+/* ------------------------------------------------------------------ */
+
+static PnNode *
+flow_node (PnFlow *flow, guint index)
+{
+    return pn_node_store_get_node (pn_flow_get_nodes (flow), index);
+}
+
+static PnWire *
+flow_wire (PnFlow *flow, guint index)
+{
+    return pn_wire_store_get_wire (pn_flow_get_wires (flow), index);
+}
+
+static void
+move_node (PnNode *node, gdouble x, gdouble y)
+{
+    PnPoint p = { x, y };
+
+    pn_node_set_position (node, &p);
+}
+
+static void
+send_value (PnNode *node, const gchar *topic, gdouble value)
+{
+    PnMessage *msg = pn_message_new (NULL, topic);
+
+    pn_message_set_double (msg, "value", value);
+    pn_node_receive_message (node, msg);
+    g_object_unref (msg);
+}
+
+static void
+add_wire (PnFlow *flow, PnNode *source, PnNode *target)
+{
+    PnWire *wire = pn_wire_new (source, target);
+
+    pn_wire_store_add (pn_flow_get_wires (flow), wire);
+    g_object_unref (wire);
+}
+
+static void
+on_store_churn (gpointer store, gpointer item, guint index, gpointer counter)
+{
+    (void) store; (void) item; (void) index;
+    (*(guint *) counter)++;
+}
+
+/* Undoing and redoing a move only moves the nodes: they go on with the
+ * messages they hold and the plot they have drawn. */
+static void
+test_move_keeps_nodes (void)
+{
+    PnHistory *h;
+    PnFlow    *flow  = make_history_flow (&h);
+    PnNode    *delay = PN_NODE (pn_delay_new ());
+    PnNode    *graph = PN_NODE (pn_graph_new ());
+    PnWire    *wire;
+    guint      churn = 0;
+    gint64     end;
+
+    g_object_set (delay, "delay-ms", 50, NULL);
+    pn_flow_add_node (flow, delay);
+    pn_flow_add_node (flow, graph);
+    add_wire (flow, delay, graph);
+    wire = flow_wire (flow, 0);
+    pn_history_clear (h);
+
+    move_node (delay, 300.0, 40.0);
+    move_node (graph, 500.0, 40.0);
+    pn_history_commit_now (h);
+
+    send_value (graph, "drawn", 1.0);
+    send_value (delay, "held", 2.0);
+
+    g_signal_connect (pn_flow_get_nodes (flow), "node-added",
+                      G_CALLBACK (on_store_churn), &churn);
+    g_signal_connect (pn_flow_get_nodes (flow), "node-removed",
+                      G_CALLBACK (on_store_churn), &churn);
+    g_signal_connect (pn_flow_get_wires (flow), "wire-added",
+                      G_CALLBACK (on_store_churn), &churn);
+    g_signal_connect (pn_flow_get_wires (flow), "wire-removed",
+                      G_CALLBACK (on_store_churn), &churn);
+
+    pn_history_undo (h);
+    PN_CHECK (flow_node (flow, 1) == delay);
+    PN_CHECK (flow_node (flow, 2) == graph);
+    PN_CHECK (flow_wire (flow, 0) == wire);
+    PN_CHECK_NEAR (pn_node_get_position (flow_node (flow, 1))->x, 0.0, 1e-9);
+    PN_CHECK_NEAR (pn_node_get_position (flow_node (flow, 2))->x, 0.0, 1e-9);
+
+    pn_history_redo (h);
+    PN_CHECK (flow_node (flow, 1) == delay);
+    PN_CHECK_NEAR (pn_node_get_position (flow_node (flow, 1))->x, 300.0,
+                   1e-9);
+    PN_CHECK_NEAR (pn_node_get_position (flow_node (flow, 2))->y, 40.0, 1e-9);
+    PN_CHECK_CMPINT (churn, ==, 0);
+
+    graph = flow_node (flow, 2);
+    PN_CHECK_CMPINT (pn_graph_get_series_count (PN_GRAPH (graph)), ==, 1);
+
+    /* The held message arrives over the wire, as a second series. */
+    end = g_get_monotonic_time () + G_USEC_PER_SEC;
+    while (pn_graph_get_series_count (PN_GRAPH (graph)) < 2 &&
+           g_get_monotonic_time () < end)
+    {
+        g_main_context_iteration (NULL, FALSE);
+        g_usleep (500);
+    }
+    PN_CHECK_CMPINT (pn_graph_get_series_count (PN_GRAPH (graph)), ==, 2);
+
+    g_object_unref (flow);
+}
+
+/* A changed property still builds the node anew, and only that one; its
+ * wires lead to the new node. */
+static void
+test_change_rebuilds_one (void)
+{
+    PnHistory *h;
+    PnFlow    *flow = make_history_flow (&h);
+    PnNode    *a    = PN_NODE (pn_inject_new ());
+    PnNode    *b    = PN_NODE (pn_delay_new ());
+    PnNode    *c    = PN_NODE (pn_graph_new ());
+    guint      ms   = 0;
+
+    pn_flow_add_node (flow, a);
+    pn_flow_add_node (flow, b);
+    pn_flow_add_node (flow, c);
+    add_wire (flow, a, c);
+    add_wire (flow, a, b);
+    add_wire (flow, b, c);
+    pn_history_clear (h);
+
+    g_object_set (b, "delay-ms", 77, NULL);
+    pn_history_commit_now (h);
+    g_object_ref (b);               /* so its address is not used again */
+
+    pn_history_undo (h);
+    g_object_get (flow_node (flow, 2), "delay-ms", &ms, NULL);
+    PN_CHECK_CMPINT (ms, !=, 77);
+    PN_CHECK_CMPINT (flow_node_count (flow), ==, 4);
+    PN_CHECK (flow_node (flow, 1) == a);
+    PN_CHECK (flow_node (flow, 2) != b);
+    PN_CHECK (flow_node (flow, 3) == c);
+    PN_CHECK_CMPINT (pn_wire_store_get_length (pn_flow_get_wires (flow)),
+                     ==, 3);
+    PN_CHECK (pn_wire_get_target (flow_wire (flow, 0)) == c);
+    PN_CHECK (pn_wire_get_target (flow_wire (flow, 1)) ==
+              flow_node (flow, 2));
+    PN_CHECK (pn_wire_get_source (flow_wire (flow, 2)) ==
+              flow_node (flow, 2));
+    PN_CHECK (pn_node_get_flow (b) == NULL);
+
+    g_object_unref (b);
+    g_object_unref (flow);
+}
+
+/* A deleted node comes back to its place in the drawing order, and its
+ * wires to theirs, the order in which the targets get a message. */
+static void
+test_delete_restores_order (void)
+{
+    PnHistory *h;
+    PnFlow    *flow = make_history_flow (&h);
+    PnNode    *a    = flow_node (flow, 0);
+    PnNode    *b    = PN_NODE (pn_graph_new ());
+    PnNode    *c    = PN_NODE (pn_graph_new ());
+    gchar     *before;
+    gchar     *after;
+
+    pn_flow_add_node (flow, b);
+    pn_flow_add_node (flow, c);
+    add_wire (flow, a, b);
+    add_wire (flow, a, c);
+    pn_history_clear (h);
+    before = pn_flow_to_string (flow);
+
+    pn_wire_store_remove (pn_flow_get_wires (flow), flow_wire (flow, 0));
+    pn_node_store_remove (pn_flow_get_nodes (flow), b);
+    pn_history_commit_now (h);
+
+    pn_history_undo (h);
+    after = pn_flow_to_string (flow);
+    PN_CHECK_CMPSTR (after, ==, before);
+    PN_CHECK (flow_node (flow, 0) == a);
+    PN_CHECK (flow_node (flow, 2) == c);
+
+    pn_history_redo (h);
+    PN_CHECK_CMPINT (flow_node_count (flow), ==, 2);
+    PN_CHECK (flow_node (flow, 0) == a);
+    PN_CHECK (flow_node (flow, 1) == c);
+    PN_CHECK_CMPINT (pn_wire_store_get_length (pn_flow_get_wires (flow)),
+                     ==, 1);
+
+    g_free (before);
+    g_free (after);
+    g_object_unref (flow);
+}
+
+/* The same nodes in another order, as a document written over D-Bus may
+ * have them, are put back in the old one. */
+static void
+test_reorder_restores_order (void)
+{
+    PnHistory *h;
+    PnFlow    *flow = make_history_flow (&h);
+    PnNode    *a    = flow_node (flow, 0);
+    gchar     *before;
+    gchar     *after;
+
+    pn_flow_add_node (flow, PN_NODE (pn_graph_new ()));
+    pn_history_clear (h);
+    before = pn_flow_to_string (flow);
+
+    g_object_ref (a);
+    pn_node_store_remove (pn_flow_get_nodes (flow), a);
+    pn_node_store_add (pn_flow_get_nodes (flow), a);
+    g_object_unref (a);
+    pn_history_commit_now (h);
+    PN_CHECK (pn_history_can_undo (h));
+
+    pn_history_undo (h);
+    after = pn_flow_to_string (flow);
+    PN_CHECK_CMPSTR (after, ==, before);
+
+    g_free (before);
+    g_free (after);
+    g_object_unref (flow);
+}
+
+static void
+on_sheet_churn (PnFlow *flow, const gchar *name, gpointer log)
+{
+    (void) flow;
+    g_string_append_printf (log, "%s ", name);
+}
+
+/* The sheets and the globals follow the snapshot; a sheet that is there
+ * before and after is not taken away in between. */
+static void
+test_document_state (void)
+{
+    PnHistory *h;
+    PnFlow    *flow    = make_history_flow (&h);
+    PnNode    *node    = flow_node (flow, 0);
+    GString   *removed = g_string_new (NULL);
+    GString   *added   = g_string_new (NULL);
+    GValue     v       = G_VALUE_INIT;
+    GValue     out     = G_VALUE_INIT;
+
+    pn_flow_add_sheet (flow, "Two");
+    g_value_init (&v, G_TYPE_INT64);
+    g_value_set_int64 (&v, 1);
+    pn_flow_set_global (flow, "g", &v);
+    pn_history_clear (h);
+
+    pn_flow_add_sheet (flow, "Three");
+    pn_flow_set_active_sheet (flow, "Three");
+    g_value_set_int64 (&v, 2);
+    pn_flow_set_global (flow, "g", &v);
+    pn_flow_set_global (flow, "h", &v);
+    pn_history_commit_now (h);
+
+    g_signal_connect (flow, "sheet-removed",
+                      G_CALLBACK (on_sheet_churn), removed);
+    g_signal_connect (flow, "sheet-added",
+                      G_CALLBACK (on_sheet_churn), added);
+
+    pn_history_undo (h);
+    PN_CHECK_CMPSTR (removed->str, ==, "Three ");
+    PN_CHECK_CMPSTR (added->str, ==, "");
+    PN_CHECK_CMPSTR (pn_flow_get_active_sheet (flow), ==, "Worksheet");
+    PN_CHECK (flow_node (flow, 0) == node);
+    PN_CHECK (pn_flow_get_global (flow, "g", &out));
+    PN_CHECK_CMPINT (g_value_get_int64 (&out), ==, 1);
+    g_value_unset (&out);
+    PN_CHECK_FALSE (pn_flow_get_global (flow, "h", &out));
+
+    pn_history_redo (h);
+    PN_CHECK_CMPSTR (added->str, ==, "Three ");
+    PN_CHECK_CMPSTR (pn_flow_get_active_sheet (flow), ==, "Three");
+    PN_CHECK (pn_flow_get_global (flow, "h", &out));
+    g_value_unset (&out);
+
+    g_value_unset (&v);
+    g_string_free (removed, TRUE);
+    g_string_free (added, TRUE);
+    g_object_unref (flow);
+}
+
+/* The layout placements of kept nodes follow the snapshot, and whoever
+ * shows them is told, although no node comes or goes. */
+static void
+test_layout_follows (void)
+{
+    PnHistory   *h;
+    PnFlow      *flow  = make_history_flow (&h);
+    const gchar *uuid  = pn_node_get_uuid (flow_node (flow, 0));
+    guint        told  = 0;
+    gdouble      x     = 0.0;
+
+    pn_flow_set_panel_position   (flow, uuid, 10.0, 0.0);
+    pn_flow_set_desktop_position (flow, uuid, 20.0, 0.0);
+    pn_history_clear (h);
+    pn_flow_set_panel_position   (flow, uuid, 110.0, 0.0);
+    pn_flow_set_desktop_position (flow, uuid, 120.0, 0.0);
+    pn_history_commit_now (h);
+
+    g_signal_connect_swapped (flow, "panel-layout-changed",
+                              G_CALLBACK (g_atomic_int_inc), &told);
+    g_signal_connect_swapped (flow, "desktop-layout-changed",
+                              G_CALLBACK (g_atomic_int_inc), &told);
+
+    pn_history_undo (h);
+    PN_CHECK_CMPINT (told, ==, 2);
+    uuid = pn_node_get_uuid (flow_node (flow, 0));
+    PN_CHECK (pn_flow_get_panel_position (flow, uuid, &x, NULL));
+    PN_CHECK_NEAR (x, 10.0, 1e-9);
+    PN_CHECK (pn_flow_get_desktop_position (flow, uuid, &x, NULL));
+    PN_CHECK_NEAR (x, 20.0, 1e-9);
+
+    g_object_unref (flow);
+}
+
+/* Loading a document is no restore: every node starts anew, even one
+ * that is already there with the same JSON. */
+static void
+test_load_rebuilds (void)
+{
+    PnFlow *flow = make_history_flow (NULL);
+    PnNode *node = g_object_ref (flow_node (flow, 0));
+    gchar  *json = pn_flow_to_string (flow);
+
+    PN_CHECK (pn_flow_load_from_data (flow, json, NULL));
+    PN_CHECK (flow_node (flow, 0) != node);
+
+    g_free (json);
+    g_object_unref (node);
+    g_object_unref (flow);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -281,5 +630,12 @@ main (int argc, char **argv)
     pn_test_add ("idle_coalesces",        test_idle_coalesces_one_step);
     pn_test_add ("modified_saved_point",  test_modified_tracks_saved_point);
     pn_test_add ("unsaved_until_saved",   test_unsaved_until_saved);
+    pn_test_add ("move_keeps_nodes",      test_move_keeps_nodes);
+    pn_test_add ("change_rebuilds_one",   test_change_rebuilds_one);
+    pn_test_add ("delete_restores_order", test_delete_restores_order);
+    pn_test_add ("reorder_restores_order", test_reorder_restores_order);
+    pn_test_add ("document_state",        test_document_state);
+    pn_test_add ("layout_follows",        test_layout_follows);
+    pn_test_add ("load_rebuilds",         test_load_rebuilds);
     return pn_test_run ();
 }

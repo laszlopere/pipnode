@@ -83,7 +83,8 @@ constant source. The auto-firing cousin is AutoInjector
 
 **Gotchas** — `at-start` is read by a one-shot idle scheduled in
 `constructed()`, so turning it on later sends nothing until the next load.
-Undo/redo and paste rebuild the node, so they fire it again.
+Paste fires it again, and so does an undo/redo that rebuilds the node: one
+that brings it back or changes its JSON other than the position.
 
 ## FileDrop
 
