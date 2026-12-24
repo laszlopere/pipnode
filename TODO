@@ -1521,6 +1521,9 @@
                unit tests (test-pn-mesh-qr, test-pn-logger, test-pn-ws), and
                turn the leak reports on in .github/workflows/tests.yml (now
                detect_leaks=0). Update CONTRIBUTING.md.
+    [ ] 106.13. Four unit tests leave a temporary directory behind on every
+               run: test-pn-mqtt-resolve, test-pn-ssh-build-argv,
+               test-pn-vault and test-pn-ws. Remove it at the end.
 
 [ ] 107. Editor: two faults, and no tests of saving, undo, wires and sheet tabs.
          From the unit test review of 2026-12-24.
