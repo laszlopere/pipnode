@@ -1498,7 +1498,7 @@
     [x] 107.4.  Tests of wire dragging: forward, backward, and refusal of
                duplicates, self-loops and wires between sheets. Extend
                test-pn-worksheet-select.c.
-    [ ] 107.5.  Tests of undo from the menu, and that a drag, a resize or a
+    [x] 107.5.  Tests of undo from the menu, and that a drag, a resize or a
                dialog edit is one step.
     [ ] 107.6.  Tests of the Devices D-Bus interface (none of its 9 methods is
                tested), with a made-up provider from a test plugin.
