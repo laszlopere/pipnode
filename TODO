@@ -1515,7 +1515,7 @@
                programs fail there, mostly over display text. See 107.1.
     [x] 106.10. A test that loads every worksheet in examples/ without problems
                (all 84 load today).
-    [ ] 106.11. Reword the rule "no filesystem" for unit tests: at least nine
+    [x] 106.11. Reword the rule "no filesystem" for unit tests: at least nine
                use temporary files, which is fine.
     [ ] 106.12. After 107.2: fix the other leaks the sanitizers report in the
                unit tests (test-pn-mesh-qr, test-pn-logger, test-pn-ws), and

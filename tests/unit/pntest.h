@@ -36,9 +36,10 @@
 /*  comma.  Without it they run in the "C" locale.                     */
 /*                                                                     */
 /*  These tests construct nodes and feed them messages in process:     */
-/*  they never touch the filesystem, the network, or open a GUI        */
-/*  (gtk_init() is never called), so they are safe to run on a         */
-/*  headless box.                                                      */
+/*  they never use the network or open a GUI (gtk_init() is never      */
+/*  called), so they are safe to run on a headless box.  A test may    */
+/*  write files, but only temporary ones of its own, and should remove */
+/*  them; it never depends on the files of whoever runs it.            */
 /* ------------------------------------------------------------------ */
 
 #ifndef PNTEST_H

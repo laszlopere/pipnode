@@ -40,7 +40,7 @@ libsoup 3, GnuTLS, PLplot, libmosquitto; WebKit2GTK optional) are listed in
 ## Running the tests
 
 The unit tests are C programs in `tests/unit/`. They need no display and no
-network:
+network. A test may write files, but only temporary ones, and should remove them:
 
 ```sh
 ./run-unit-tests.sh        # builds what is needed first; -v lists every check

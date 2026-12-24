@@ -2,9 +2,9 @@
 #
 # Compile and run all pipnode C unit tests (tests/unit/test-*.c).
 #
-# These are the headless, in-process node tests: they never touch the
-# filesystem, the network, or open a GUI, so this is safe to run on a
-# server.  The separate Python functional tests under tests/ — which
+# These are the headless, in-process node tests: they never use the
+# network or open a GUI, and write temporary files only, so this is safe
+# to run on a server.  The separate Python functional tests under tests/ — which
 # drive the GTK editor over D-Bus and need a display — are NOT run here.
 #
 # They run twice: in the "C" locale, and with the numbers of a locale that

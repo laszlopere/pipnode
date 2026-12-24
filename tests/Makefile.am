@@ -46,8 +46,7 @@ TESTS = $(PYTHON_TESTS) $(check_PROGRAMS)
 # These drive the worksheet and the palette in process.  They show no
 # window, but GTK wants a display, so they are not among the unit tests;
 # without a display they report themselves as skipped.  test-pn-recovery
-# needs no display; it is here because it writes files, in a temporary
-# directory, which the unit tests never do.  test-pn-examples needs none
+# needs none, and could be a unit test too.  test-pn-examples needs none
 # either; it is here because it loads the bundled plugins.
 check_PROGRAMS = \
 	test-pn-examples \

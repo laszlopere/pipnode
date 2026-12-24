@@ -1,7 +1,8 @@
 # C unit tests for individual nodes.  Each program drives one node in
 # process — constructing it, feeding it messages, and asserting on what
-# it emits — without touching the filesystem, the network, or a display
-# (gtk_init() is never called).  Built and run by `make check`.
+# it emits — without the network or a display (gtk_init() is never
+# called), and with no files but temporary ones of its own.  Built and
+# run by `make check`.
 #
 # The shared harness (pntest.[ch]) layers a minimal, one-line-per-binary
 # reporter on top of GLib's GTest helpers; pass --verbose to a test for
