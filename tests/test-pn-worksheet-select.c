@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* Test for selecting nodes on the worksheet with the mouse.
+/* Test for selecting nodes and wires on the worksheet with the mouse.
  *
  * The worksheet is a real widget, but it is never shown and the clicks
  * are made-up events handed straight to it: no window appears and the
@@ -23,7 +23,11 @@
  * Pinned here: Shift and Ctrl click add a node to the selection or remove
  * it, a plain click keeps its meaning, a node just added drags the group
  * with it, and a click with a modifier works no control of the node and
- * opens no dialog. */
+ * opens no dialog.
+ *
+ * For wires: a click selects one, Delete removes that one only, a wire
+ * and nodes are never selected together, and a rectangle pulled from a
+ * wire selects no wire. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -32,10 +36,12 @@
 #include <gtk/gtk.h>
 
 #include "unit/pntest.h"
-#include "pn-counter.h"
 #include "pn-flow.h"
+#include "pn-inverter.h"
 #include "pn-node.h"
 #include "pn-switch.h"
+#include "pn-wire.h"
+#include "pn-wire-store.h"
 #include "pn-worksheet.h"
 
 /* Exit status that tells automake the test was skipped. */
@@ -74,8 +80,8 @@ static void
 setup (Fixture *f)
 {
     f->sheet = g_object_ref_sink (pn_worksheet_new ());
-    f->a     = add_node (f, PN_NODE (pn_counter_new ()), 100.0, 100.0);
-    f->b     = add_node (f, PN_NODE (pn_counter_new ()), 100.0, 300.0);
+    f->a     = add_node (f, PN_NODE (pn_inverter_new ()), 100.0, 100.0);
+    f->b     = add_node (f, PN_NODE (pn_inverter_new ()), 100.0, 300.0);
     f->sw    = add_node (f, PN_NODE (pn_switch_new ()),  100.0, 500.0);
     f->n_changed = 0;
     g_signal_connect (f->sheet, "selection-changed",
@@ -319,6 +325,265 @@ test_double_click (void)
     teardown (&f);
 }
 
+/* ---- wires ---- */
+
+static PnWire *
+add_wire (Fixture *f, PnNode *from, PnNode *to)
+{
+    PnWire *wire = pn_wire_new_ports (from, 0, to, 0);
+
+    pn_wire_store_add (pn_worksheet_get_wires (PN_WORKSHEET (f->sheet)), wire);
+    g_object_unref (wire);   /* the store holds it */
+    return wire;
+}
+
+static guint
+count_wires (Fixture *f)
+{
+    return pn_wire_store_get_length (
+            pn_worksheet_get_wires (PN_WORKSHEET (f->sheet)));
+}
+
+static void
+move_node (PnNode *node, double x, double y)
+{
+    const PnPoint at = { x, y };
+
+    pn_node_set_position (node, &at);
+}
+
+/* A point on the wire from @from to @to, both with their ports on the
+ * header; @t goes along it from 0 to 1. */
+static void
+on_wire (PnNode *from, PnNode *to, double t, double *x, double *y)
+{
+    const PnPoint *a = pn_node_get_position (from);
+    const PnPoint *b = pn_node_get_position (to);
+    const double   u = 1.0 - t;
+    double         w, h, x1, y1, x2, y2, dx;
+
+    pn_node_get_size (from, &w, &h);
+    x1 = a->x + w;
+    y1 = a->y + pn_node_get_header_height (from) / 2.0;
+    x2 = b->x;
+    y2 = b->y + pn_node_get_header_height (to) / 2.0;
+    dx = MAX (ABS (x2 - x1) / 2.0, 30.0);
+
+    *x = u * u * u * x1 + 3 * u * u * t * (x1 + dx)
+         + 3 * u * t * t * (x2 - dx) + t * t * t * x2;
+    *y = (u * u * u + 3 * u * u * t) * y1 + (3 * u * t * t + t * t * t) * y2;
+}
+
+static void
+click_at (Fixture *f, double x, double y)
+{
+    send_button (f, GDK_BUTTON_PRESS,   x, y, 0);
+    send_button (f, GDK_BUTTON_RELEASE, x, y, GDK_BUTTON1_MASK);
+}
+
+/* Returns whether the worksheet used the key. */
+static gboolean
+press_delete (Fixture *f)
+{
+    GdkEvent *event   = gdk_event_new (GDK_KEY_PRESS);
+    gboolean  handled = FALSE;
+
+    event->key.keyval = GDK_KEY_Delete;
+    g_signal_emit_by_name (f->sheet, "key-press-event", event, &handled);
+    gdk_event_free (event);
+    return handled;
+}
+
+static void
+test_wire_delete (void)
+{
+    Fixture f;
+    PnWire *a_sw;
+    double  x, y;
+
+    setup (&f);
+    move_node (f.b, 500.0, 300.0);
+    move_node (f.sw, 500.0, 100.0);
+    add_wire (&f, f.a, f.b);
+    a_sw = add_wire (&f, f.a, f.sw);
+
+    PN_CHECK_FALSE (press_delete (&f));     /* nothing selected */
+
+    on_wire (f.a, f.b, 0.5, &x, &y);
+    click_at (&f, x, y);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 2);
+    PN_CHECK (press_delete (&f));
+    PN_CHECK_CMPINT (count_wires (&f), ==, 1);
+    PN_CHECK (pn_wire_store_get_wire (
+            pn_worksheet_get_wires (PN_WORKSHEET (f.sheet)), 0) == a_sw);
+
+    PN_CHECK_FALSE (press_delete (&f));     /* the selection went with it */
+    PN_CHECK_CMPINT (count_wires (&f), ==, 1);
+
+    /* Beside the wire: nothing is selected. */
+    on_wire (f.a, f.sw, 0.5, &x, &y);
+    click_at (&f, x, y);
+    click_at (&f, x, y + 60.0);
+    PN_CHECK_FALSE (press_delete (&f));
+    PN_CHECK_CMPINT (count_wires (&f), ==, 1);
+
+    teardown (&f);
+}
+
+static void
+test_wire_or_nodes (void)
+{
+    Fixture            f;
+    double             x, y;
+    const gchar *const no_uuids[] = { NULL };
+
+    setup (&f);
+    move_node (f.b, 500.0, 300.0);
+    add_wire (&f, f.a, f.b);
+    on_wire (f.a, f.b, 0.5, &x, &y);
+
+    /* The wire takes over from the nodes ... */
+    click (&f, f.a, 0);
+    click_at (&f, x, y);
+    PN_CHECK_FALSE (pn_worksheet_has_selection (PN_WORKSHEET (f.sheet)));
+
+    /* ... and the nodes from the wire. */
+    click (&f, f.sw, 0);
+    PN_CHECK (press_delete (&f));
+    PN_CHECK_CMPINT (count_wires (&f), ==, 1);
+    PN_CHECK_CMPINT (pn_node_store_get_length (
+            pn_worksheet_get_nodes (PN_WORKSHEET (f.sheet))), ==, 2);
+
+    /* So do the calls behind the D-Bus methods. */
+    click_at (&f, x, y);
+    pn_worksheet_clear_selection (PN_WORKSHEET (f.sheet));
+    PN_CHECK_FALSE (press_delete (&f));
+    click_at (&f, x, y);
+    pn_worksheet_select_nodes_by_uuid (PN_WORKSHEET (f.sheet), no_uuids, 0);
+    PN_CHECK_FALSE (press_delete (&f));
+
+    /* The wire goes with its node; no trace is left in the selection. */
+    click_at (&f, x, y);
+    pn_worksheet_delete_node (PN_WORKSHEET (f.sheet), f.a);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 0);
+    PN_CHECK_FALSE (press_delete (&f));
+
+    teardown (&f);
+}
+
+/* A long wire can be hit anywhere, not only at some points of it. */
+static void
+test_wire_long (void)
+{
+    Fixture f;
+    guint   i, n_missed = 0;
+
+    setup (&f);
+    move_node (f.b, 4000.0, 1000.0);
+    add_wire (&f, f.a, f.b);
+
+    for (i = 0; i <= 200; i++)
+    {
+        double x, y;
+
+        on_wire (f.a, f.b, 0.1 + 0.8 * i / 200.0, &x, &y);
+        click_at (&f, x, y);
+        if (!press_delete (&f))
+            n_missed++;
+        else
+            add_wire (&f, f.a, f.b);
+    }
+    PN_CHECK_CMPINT (n_missed, ==, 0);
+
+    teardown (&f);
+}
+
+static void
+test_wire_marquee (void)
+{
+    Fixture f;
+    double  x, y;
+
+    setup (&f);
+    move_node (f.b, 500.0, 300.0);
+    add_wire (&f, f.a, f.b);
+    on_wire (f.a, f.b, 0.5, &x, &y);
+
+    /* A shaky click is still a click. */
+    send_button (&f, GDK_BUTTON_PRESS, x, y, 0);
+    send_motion (&f, x + 2.0, y + 1.0, 0);
+    send_button (&f, GDK_BUTTON_RELEASE, x + 2.0, y + 1.0, GDK_BUTTON1_MASK);
+    PN_CHECK (press_delete (&f));
+    add_wire (&f, f.a, f.b);
+
+    /* Around nothing: nothing is selected. */
+    send_button (&f, GDK_BUTTON_PRESS, x, y, 0);
+    send_motion (&f, x + 40.0, y - 40.0, 0);
+    send_button (&f, GDK_BUTTON_RELEASE, x + 40.0, y - 40.0,
+                 GDK_BUTTON1_MASK);
+    PN_CHECK_FALSE (press_delete (&f));
+
+    /* Up to a node: the node is selected. */
+    send_button (&f, GDK_BUTTON_PRESS, x, y, 0);
+    send_motion (&f, 110.0, 110.0, 0);
+    send_button (&f, GDK_BUTTON_RELEASE, 110.0, 110.0, GDK_BUTTON1_MASK);
+    PN_CHECK (is_selected (&f, f.a));
+    PN_CHECK_CMPINT (count_wires (&f), ==, 1);
+
+    teardown (&f);
+}
+
+/* How many red pixels the worksheet paints. */
+static guint
+count_red (Fixture *f)
+{
+    cairo_surface_t *surface = cairo_image_surface_create (
+            CAIRO_FORMAT_RGB24, 800, 600);
+    cairo_t         *cr      = cairo_create (surface);
+    const guint8    *data;
+    gboolean         handled = FALSE;
+    guint            n       = 0;
+    int              x, y;
+
+    g_signal_emit_by_name (f->sheet, "draw", cr, &handled);
+    cairo_destroy (cr);
+    cairo_surface_flush (surface);
+
+    data = cairo_image_surface_get_data (surface);
+    for (y = 0; y < 600; y++)
+        for (x = 0; x < 800; x++)
+        {
+            const guint32 p = ((const guint32 *) (data
+                    + y * cairo_image_surface_get_stride (surface)))[x];
+
+            if ((p & 0xffffff) == 0xd92626)   /* 0.85, 0.15, 0.15 */
+                n++;
+        }
+
+    cairo_surface_destroy (surface);
+    return n;
+}
+
+static void
+test_wire_painted (void)
+{
+    Fixture f;
+    double  x, y;
+
+    setup (&f);
+    move_node (f.b, 500.0, 300.0);
+    add_wire (&f, f.a, f.b);
+    on_wire (f.a, f.b, 0.5, &x, &y);
+
+    PN_CHECK_CMPINT (count_red (&f), ==, 0);
+    click_at (&f, x, y);
+    PN_CHECK_CMPINT (count_red (&f), >, 200);
+    pn_worksheet_clear_selection (PN_WORKSHEET (f.sheet));
+    PN_CHECK_CMPINT (count_red (&f), ==, 0);
+
+    teardown (&f);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -335,5 +600,10 @@ main (int argc, char **argv)
     pn_test_add ("drag",               test_drag);
     pn_test_add ("controls_untouched", test_controls_untouched);
     pn_test_add ("double_click",       test_double_click);
+    pn_test_add ("wire_delete",        test_wire_delete);
+    pn_test_add ("wire_or_nodes",      test_wire_or_nodes);
+    pn_test_add ("wire_long",          test_wire_long);
+    pn_test_add ("wire_marquee",       test_wire_marquee);
+    pn_test_add ("wire_painted",       test_wire_painted);
     return pn_test_run ();
 }

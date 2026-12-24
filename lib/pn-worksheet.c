@@ -131,6 +131,11 @@ struct _PnWorksheet
      *  them is dragged. */
     GHashTable *selection;
 
+    /** The selected wire, owned, or %NULL.  Drawn in red and dropped by
+     *  the Delete key.  Either nodes or one wire are selected, never both:
+     *  selection_add() lets the wire go, select_wire() the nodes. */
+    PnWire *selected_wire;
+
     /** Group-drag state.  drag_pivot is %NULL when no drag is in
      *  progress; otherwise it owns a reference to the node under the
      *  cursor at button-press, drag_offset_{x,y} hold the press
@@ -479,6 +484,10 @@ static void zoom_current_rect (PnWorksheet *self,
  * whole range, and how far before the knob starts to turn at all. */
 #define PN_KNOB_DRAG_LENGTH     150.0
 #define PN_KNOB_DRAG_THRESHOLD    3.0
+
+/* How far the pointer may move, in pixels, during a click on a wire.
+ * Further away the press becomes a marquee and the wire is let go. */
+#define PN_WIRE_CLICK_SLACK       5.0
 
 /* One mouse-wheel tick over a maximized oscilloscope knob stands in for
  * this many pixels of vertical drag (the sign carries the direction), so
@@ -1846,7 +1855,8 @@ draw_wire (
         double   x1,
         double   y1,
         double   x2,
-        double   y2)
+        double   y2,
+        gboolean selected)
 {
     /* Control-point offset scales with the horizontal distance so the
      * curve stays graceful both for short and long connections. */
@@ -1854,8 +1864,11 @@ draw_wire (
     if (dx < 30.0)
         dx = 30.0;
 
-    cairo_set_source_rgb (cr, 0.50, 0.50, 0.55);
-    cairo_set_line_width (cr, 2.5);
+    if (selected)
+        cairo_set_source_rgb (cr, 0.85, 0.15, 0.15);
+    else
+        cairo_set_source_rgb (cr, 0.50, 0.50, 0.55);
+    cairo_set_line_width (cr, selected ? 3.5 : 2.5);
     cairo_set_line_cap (cr, CAIRO_LINE_CAP_ROUND);
     cairo_move_to (cr, x1, y1);
     cairo_curve_to (cr,
@@ -3493,7 +3506,18 @@ pn_worksheet_draw (
                                 clip_x0, clip_y0, clip_x1, clip_y1))
                 continue;
 
-            draw_wire (cr, x1, y1, x2, y2);
+            draw_wire (cr, x1, y1, x2, y2, FALSE);
+        }
+
+        /* The selected wire again, red and a little thicker, on top of
+         * the wires that cross it. */
+        if (self->selected_wire != NULL)
+        {
+            double x1, y1, x2, y2;
+
+            if (wire_endpoints (self, self->selected_wire,
+                                &x1, &y1, &x2, &y2))
+                draw_wire (cr, x1, y1, x2, y2, TRUE);
         }
 
         /* In-progress wire being dragged from an output port toward
@@ -3510,7 +3534,8 @@ pn_worksheet_draw (
                        ps->x + sw,
                        output_port_y (self->wire_source,
                                       self->wire_source_output),
-                       self->wire_cursor_x,   self->wire_cursor_y);
+                       self->wire_cursor_x,   self->wire_cursor_y,
+                       FALSE);
         }
 
         /* In-progress wire being dragged from an input port toward the
@@ -3524,7 +3549,8 @@ pn_worksheet_draw (
             draw_wire (cr,
                        self->wire_cursor_x, self->wire_cursor_y,
                        pt->x, input_port_y (self->wire_dest,
-                                            self->wire_dest_input));
+                                            self->wire_dest_input),
+                       FALSE);
         }
 
         /* Bodies.  Skip nodes that live on another sheet — invisible
@@ -4074,6 +4100,9 @@ on_wire_removed (
         g_signal_handlers_disconnect_by_func (
                 wire, G_CALLBACK (on_message_passed), self);
 
+    if (self->selected_wire == wire)
+        g_clear_object (&self->selected_wire);
+
     if (self->wire_pulses != NULL)
     {
         guint i;
@@ -4336,9 +4365,28 @@ bezier_eval (double a, double b, double c, double d, double t)
          + t * t * t * d;
 }
 
+/** The square of the distance from (@x, @y) to the line segment
+ *  (@x1, @y1) – (@x2, @y2). */
+static double
+segment_distance2 (double x, double y,
+                   double x1, double y1, double x2, double y2)
+{
+    const double dx   = x2 - x1;
+    const double dy   = y2 - y1;
+    const double len2 = dx * dx + dy * dy;
+    double       t    = 0.0;
+
+    if (len2 > 0.0)
+        t = CLAMP (((x - x1) * dx + (y - y1) * dy) / len2, 0.0, 1.0);
+
+    x -= x1 + t * dx;
+    y -= y1 + t * dy;
+    return x * x + y * y;
+}
+
 /** Return the topmost wire whose curve passes within a few pixels of
- *  (@x, @y), or %NULL.  The curve is sampled densely enough that the
- *  worst-case gap between samples sits inside the slop tolerance. */
+ *  (@x, @y), or %NULL.  The curve is taken as a chain of short straight
+ *  segments, so a long wire is hit between its sample points too. */
 static PnWire *
 hit_test_wire (
         PnWorksheet *self,
@@ -4358,6 +4406,7 @@ hit_test_wire (
         const PnPoint *ps;
         const PnPoint *pt;
         double         x1, y1, x2, y2, cx1, cx2, dx;
+        double         last_x, last_y;
         guint          step;
 
         if (src == NULL || dst == NULL)
@@ -4386,16 +4435,18 @@ hit_test_wire (
         cx1 = x1 + dx;
         cx2 = x2 - dx;
 
-        for (step = 0; step <= 64; step++)
+        last_x = x1;
+        last_y = y1;
+        for (step = 1; step <= 64; step++)
         {
             const double t  = step / 64.0;
             const double bx = bezier_eval (x1, cx1, cx2, x2, t);
             const double by = bezier_eval (y1, y1,  y2,  y2, t);
-            const double ddx = bx - x;
-            const double ddy = by - y;
 
-            if (ddx * ddx + ddy * ddy <= slop2)
+            if (segment_distance2 (x, y, last_x, last_y, bx, by) <= slop2)
                 return wire;
+            last_x = bx;
+            last_y = by;
         }
     }
 
@@ -4890,6 +4941,8 @@ show_wire_popup (
 static void
 selection_clear (PnWorksheet *self)
 {
+    g_clear_object (&self->selected_wire);
+
     if (g_hash_table_size (self->selection) == 0)
         return;
     g_hash_table_remove_all (self->selection);
@@ -4899,6 +4952,8 @@ selection_clear (PnWorksheet *self)
 static void
 selection_add (PnWorksheet *self, PnNode *node)
 {
+    g_clear_object (&self->selected_wire);
+
     if (g_hash_table_contains (self->selection, node))
         return;
     g_hash_table_add (self->selection, g_object_ref (node));
@@ -4916,6 +4971,16 @@ static gboolean
 selection_contains (PnWorksheet *self, PnNode *node)
 {
     return g_hash_table_contains (self->selection, node);
+}
+
+/** Select @wire instead of whatever is selected now.  Emits
+ *  "selection-changed" only for the nodes let go: that signal and the
+ *  Cut and Copy entries that follow it are about nodes. */
+static void
+select_wire (PnWorksheet *self, PnWire *wire)
+{
+    selection_clear (self);
+    self->selected_wire = g_object_ref (wire);
 }
 
 /* ------------------------------------------------------------------ */
@@ -4941,6 +5006,7 @@ pn_worksheet_select_nodes_by_uuid (PnWorksheet        *self,
     /* Manipulate the set directly and emit "selection-changed" once at
      * the end, rather than going through selection_clear/_add (which
      * each emit) so a multi-node selection is a single observable event. */
+    g_clear_object (&self->selected_wire);
     g_hash_table_remove_all (self->selection);
 
     for (i = 0; i < n_uuids; i++)
@@ -6069,9 +6135,16 @@ on_button_press (
     body_hit = hit_test_node (self, wx, wy);
     if (body_hit == NULL)
     {
-        /* Empty space: clear any existing selection and start a
-         * rubber-band marquee at the press position. */
-        selection_clear (self);
+        PnWire *wire = hit_test_wire (self, wx, wy);
+
+        /* A wire: select it.  Empty space: clear any existing selection.
+         * Either way start a rubber-band marquee at the press position,
+         * so one can be pulled from a spot crowded with wires; the wire
+         * is let go once the pointer moves away. */
+        if (wire != NULL)
+            select_wire (self, wire);
+        else
+            selection_clear (self);
         self->marquee_active = TRUE;
         self->marquee_x0 = self->marquee_x1 = wx;
         self->marquee_y0 = self->marquee_y1 = wy;
@@ -6300,6 +6373,13 @@ on_motion_notify (
     {
         self->marquee_x1 = wx;
         self->marquee_y1 = wy;
+
+        /* A marquee and no click after all. */
+        if (self->selected_wire != NULL
+            && hypot (wx - self->marquee_x0, wy - self->marquee_y0)
+                   * self->zoom >= PN_WIRE_CLICK_SLACK)
+            g_clear_object (&self->selected_wire);
+
         gtk_widget_queue_draw (widget);
         return GDK_EVENT_STOP;
     }
@@ -6583,6 +6663,13 @@ on_key_press (
     if (event->keyval == GDK_KEY_Delete ||
         event->keyval == GDK_KEY_KP_Delete)
     {
+        if (self->selected_wire != NULL)
+        {
+            /* on_wire_removed() lets go of the selection's reference. */
+            pn_wire_store_remove (self->wires, self->selected_wire);
+            return GDK_EVENT_STOP;
+        }
+
         if (g_hash_table_size (self->selection) == 0)
             return GDK_EVENT_PROPAGATE;
 
@@ -7285,6 +7372,7 @@ pn_worksheet_finalize (GObject *object)
     g_clear_object  (&self->pressed_inject);
     g_clear_pointer (&self->drag_anchors, g_array_unref);
     g_clear_pointer (&self->selection, g_hash_table_unref);
+    g_clear_object  (&self->selected_wire);
 
     if (self->zoom_tick_id != 0)
     {
