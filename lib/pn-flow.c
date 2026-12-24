@@ -32,6 +32,7 @@
 #include "pn-desktop-geometry.h"
 
 #include <json-glib/json-glib.h>
+#include <math.h>
 #include <string.h>
 
 /* Headless split (TODO #23): the serializer is GTK-free.  Every colour
@@ -1486,10 +1487,142 @@ gvalue_to_json (const GValue *value)
     return out;
 }
 
+/** Read a whole number from @json into @out: an integer, a double without
+ *  a fraction, a boolean, or a string holding nothing but an integer.
+ *  %FALSE when @json is none of these or does not fit. */
+static gboolean
+json_to_int64 (JsonNode *json, gint64 *out)
+{
+    GType type = json_node_get_value_type (json);
+
+    if (type == G_TYPE_INT64)
+        *out = json_node_get_int (json);
+    else if (type == G_TYPE_BOOLEAN)
+        *out = json_node_get_boolean (json) ? 1 : 0;
+    else if (type == G_TYPE_DOUBLE)
+    {
+        gdouble d = json_node_get_double (json);
+
+        /* The bounds are -2^63 and 2^63; the upper one does not fit. */
+        if (!(d >= -9223372036854775808.0 && d < 9223372036854775808.0) ||
+            d != floor (d))
+            return FALSE;
+        *out = (gint64) d;
+    }
+    else if (type == G_TYPE_STRING)
+        return g_ascii_string_to_signed (json_node_get_string (json), 10,
+                                         G_MININT64, G_MAXINT64, out, NULL);
+    else
+        return FALSE;
+
+    return TRUE;
+}
+
+/** Like json_to_int64(), for a number that may have a fraction. */
+static gboolean
+json_to_double (JsonNode *json, gdouble *out)
+{
+    GType type = json_node_get_value_type (json);
+
+    if (type == G_TYPE_STRING)
+    {
+        const gchar *s   = json_node_get_string (json);
+        gchar       *end = NULL;
+
+        /* Decimal numbers only: strtod() also takes "nan", "inf" and
+         * hexadecimal, and skips leading blanks. */
+        if (*s == '\0' || s[strspn (s, "0123456789+-.eE")] != '\0')
+            return FALSE;
+        *out = g_ascii_strtod (s, &end);
+        return end != s && *end == '\0' && isfinite (*out);
+    }
+
+    if (type != G_TYPE_INT64 && type != G_TYPE_DOUBLE &&
+        type != G_TYPE_BOOLEAN)
+        return FALSE;
+
+    *out = json_node_get_double (json);
+    return TRUE;
+}
+
+/** Read a boolean: true or false, also as a string, or the number 0 or 1. */
+static gboolean
+json_to_boolean (JsonNode *json, gboolean *out)
+{
+    gint64 number;
+
+    if (json_node_get_value_type (json) == G_TYPE_STRING)
+    {
+        const gchar *s = json_node_get_string (json);
+
+        if (g_ascii_strcasecmp (s, "true") == 0)
+        {
+            *out = TRUE;
+            return TRUE;
+        }
+        if (g_ascii_strcasecmp (s, "false") == 0)
+        {
+            *out = FALSE;
+            return TRUE;
+        }
+    }
+
+    if (!json_to_int64 (json, &number) || (number != 0 && number != 1))
+        return FALSE;
+    *out = number == 1;
+    return TRUE;
+}
+
+/** The scalar @json as text, a number in its shortest exact form.  Free
+ *  with g_free(); %NULL when @json is no scalar. */
+static gchar *
+json_to_text (JsonNode *json)
+{
+    GType type = json_node_get_value_type (json);
+
+    if (type == G_TYPE_STRING)
+        return g_strdup (json_node_get_string (json));
+    if (type == G_TYPE_BOOLEAN)
+        return g_strdup (json_node_get_boolean (json) ? "true" : "false");
+    if (type == G_TYPE_INT64)
+        return g_strdup_printf ("%" G_GINT64_FORMAT,
+                                json_node_get_int (json));
+    if (type == G_TYPE_DOUBLE)
+    {
+        gchar   buf[G_ASCII_DTOSTR_BUF_SIZE];
+        gdouble d = json_node_get_double (json);
+
+        g_ascii_formatd (buf, sizeof buf, "%.15g", d);
+        if (g_ascii_strtod (buf, NULL) != d)
+            g_ascii_dtostr (buf, sizeof buf, d);
+        return g_strdup (buf);
+    }
+    return NULL;
+}
+
+/** Whether g_object_set_property() would take the number in @value.  It
+ *  refuses one outside the range of @pspec, with no word to the caller. */
+static gboolean
+number_in_range (GParamSpec *pspec, const GValue *value)
+{
+    GValue   copy = G_VALUE_INIT;
+    gboolean changed;
+
+    if ((pspec->flags & G_PARAM_LAX_VALIDATION) != 0)
+        return TRUE;
+
+    g_value_init (&copy, G_VALUE_TYPE (value));
+    g_value_copy (value, &copy);
+    changed = g_param_value_validate (pspec, &copy);
+    g_value_unset (&copy);
+    return !changed;
+}
+
 /** Inverse of gvalue_to_json: pull the value out of a #JsonNode and
  *  store it in @out_value, which must already be initialised to the
- *  GType the property expects.  Returns %FALSE when the JSON shape
- *  does not match the declared type. */
+ *  GType the property expects.  A scalar of another type is converted
+ *  when that loses nothing ("7" for an integer, 7 for a string).
+ *  Returns %FALSE when the JSON value does not fit the property. */
 static gboolean
 json_to_gvalue (
         JsonNode    *json,
@@ -1546,29 +1679,83 @@ json_to_gvalue (
     switch (type)
     {
     case G_TYPE_STRING:
-        g_value_set_string (out_value, json_node_get_string (json));
+        {
+            gchar *text = json_to_text (json);
+
+            if (text == NULL)
+                return FALSE;
+            g_value_take_string (out_value, text);
+        }
         return TRUE;
     case G_TYPE_BOOLEAN:
-        g_value_set_boolean (out_value, json_node_get_boolean (json));
+        {
+            gboolean flag;
+
+            if (!json_to_boolean (json, &flag))
+                return FALSE;
+            g_value_set_boolean (out_value, flag);
+        }
         return TRUE;
     case G_TYPE_INT:
-        g_value_set_int (out_value, (gint) json_node_get_int (json));
-        return TRUE;
     case G_TYPE_UINT:
-        g_value_set_uint (out_value, (guint) json_node_get_int (json));
-        return TRUE;
     case G_TYPE_INT64:
-        g_value_set_int64 (out_value, json_node_get_int (json));
-        return TRUE;
+        {
+            gint64 number;
+
+            if (!json_to_int64 (json, &number))
+                return FALSE;
+
+            if (type == G_TYPE_INT)
+            {
+                if (number < G_MININT || number > G_MAXINT)
+                    return FALSE;
+                g_value_set_int (out_value, (gint) number);
+            }
+            else if (type == G_TYPE_UINT)
+            {
+                if (number < 0 || number > G_MAXUINT)
+                    return FALSE;
+                g_value_set_uint (out_value, (guint) number);
+            }
+            else
+                g_value_set_int64 (out_value, number);
+        }
+        return number_in_range (pspec, out_value);
     case G_TYPE_UINT64:
-        g_value_set_uint64 (out_value, (guint64) json_node_get_int (json));
-        return TRUE;
+        {
+            gint64  number;
+            guint64 big;
+
+            /* JSON integers are signed here, so gvalue_to_json() writes
+             * the upper half of the range as negative numbers. */
+            if (json_to_int64 (json, &number) &&
+                (number >= 0 ||
+                 json_node_get_value_type (json) == G_TYPE_INT64))
+                big = (guint64) number;
+            else if (json_node_get_value_type (json) != G_TYPE_STRING ||
+                     !g_ascii_string_to_unsigned (json_node_get_string (json),
+                                                  10, 0, G_MAXUINT64, &big,
+                                                  NULL))
+                return FALSE;
+            g_value_set_uint64 (out_value, big);
+        }
+        return number_in_range (pspec, out_value);
     case G_TYPE_FLOAT:
-        g_value_set_float (out_value, (gfloat) json_node_get_double (json));
-        return TRUE;
     case G_TYPE_DOUBLE:
-        g_value_set_double (out_value, json_node_get_double (json));
-        return TRUE;
+        {
+            gdouble number;
+
+            if (!json_to_double (json, &number))
+                return FALSE;
+
+            if (type == G_TYPE_DOUBLE)
+                g_value_set_double (out_value, number);
+            else if (fabs (number) > G_MAXFLOAT)
+                return FALSE;
+            else
+                g_value_set_float (out_value, (gfloat) number);
+        }
+        return number_in_range (pspec, out_value);
     default:
         return FALSE;
     }

@@ -33,6 +33,7 @@
 #include "pn-subst.h"
 #include "pn-expression2.h"
 #include "pn-shift-register.h"
+#include "pn-delay.h"
 #include "pn-wire.h"
 #include "pn-wire-store.h"
 #include "pn-node-store.h"
@@ -1371,6 +1372,131 @@ test_problems_lifetime (void)
     g_object_unref (flow);
 }
 
+/* ------------------------------------------------------------------ */
+/*  Scalar types of property values                                     */
+/* ------------------------------------------------------------------ */
+
+/* Load a lone @type node with @property set to the JSON text @value. */
+static PnFlow *
+load_with_property (const gchar *type, const gchar *property,
+                    const gchar *value)
+{
+    PnFlow *flow = pn_flow_new ();
+    gchar  *json = g_strdup_printf (
+            "{\"nodes\": [{\"type\": \"%s\", \"properties\": "
+            "{\"%s\": %s}}]}", type, property, value);
+
+    PN_CHECK (pn_flow_load_from_data (flow, json, NULL));
+    g_free (json);
+    return flow;
+}
+
+/* @value must be taken silently and read back as @expected, or, with a
+ * %NULL @expected, be reported and leave the property at its default. */
+static void
+check_property_load (const gchar *type, const gchar *property,
+                     const gchar *value, const gchar *expected)
+{
+    PnFlow     *flow  = load_with_property (type, property, value);
+    GObject    *node  = G_OBJECT (pn_node_store_get_node (
+                                pn_flow_get_nodes (flow), 0));
+    GParamSpec *pspec = g_object_class_find_property (
+                                G_OBJECT_GET_CLASS (node), property);
+    GValue      is    = G_VALUE_INIT;
+    gchar      *text;
+
+    g_value_init (&is, G_PARAM_SPEC_VALUE_TYPE (pspec));
+    g_object_get_property (node, property, &is);
+
+    if (expected == NULL)
+    {
+        gchar   *line   = g_strdup_printf ("is no value for \"%s\"",
+                                           property);
+        GObject *fresh  = g_object_new (G_OBJECT_TYPE (node), NULL);
+        GValue   deflt  = G_VALUE_INIT;
+
+        g_value_init (&deflt, G_PARAM_SPEC_VALUE_TYPE (pspec));
+        g_object_get_property (fresh, property, &deflt);
+
+        PN_CHECK_CMPINT (n_problems (flow), ==, 1u);
+        PN_CHECK (has_problem (flow, line));
+        PN_CHECK_CMPINT (g_param_values_cmp (pspec, &is, &deflt), ==, 0);
+        g_value_unset (&deflt);
+        g_object_unref (fresh);
+        g_free (line);
+    }
+    else
+    {
+        if (G_VALUE_HOLDS_STRING (&is))
+            text = g_value_dup_string (&is);
+        else
+            text = g_strdup_value_contents (&is);
+        PN_CHECK_CMPINT (n_problems (flow), ==, 0u);
+        PN_CHECK_CMPSTR (text, ==, expected);
+        g_free (text);
+    }
+
+    g_value_unset (&is);
+    g_object_unref (flow);
+}
+
+static void
+test_property_string (void)
+{
+    check_property_load ("PnInject", "text", "\"7\"",  "7");
+    check_property_load ("PnInject", "text", "7",      "7");
+    check_property_load ("PnInject", "text", "-7.25",  "-7.25");
+    check_property_load ("PnInject", "text", "0.1",    "0.1");
+    check_property_load ("PnInject", "text", "true",   "true");
+    check_property_load ("PnInject", "text", "[1]",    NULL);
+    check_property_load ("PnInject", "text", "null",   NULL);
+}
+
+static void
+test_property_integer (void)
+{
+    /* A signed one ... */
+    check_property_load ("PnShiftRegister", "outputs", "3",       "3");
+    check_property_load ("PnShiftRegister", "outputs", "3.0",     "3");
+    check_property_load ("PnShiftRegister", "outputs", "\"3\"",   "3");
+    check_property_load ("PnShiftRegister", "outputs", "3.5",     NULL);
+    check_property_load ("PnShiftRegister", "outputs", "\"3x\"",  NULL);
+    check_property_load ("PnShiftRegister", "outputs", "\"\"",    NULL);
+    check_property_load ("PnShiftRegister", "outputs", "-1",      NULL);
+    check_property_load ("PnShiftRegister", "outputs", "4294967299", NULL);
+    check_property_load ("PnShiftRegister", "outputs", "1e30",    NULL);
+
+    /* ... and an unsigned one. */
+    check_property_load ("PnDelay", "delay-ms", "\"250\"",       "250");
+    check_property_load ("PnDelay", "delay-ms", "-250",          NULL);
+    check_property_load ("PnDelay", "delay-ms", "4294967546",    NULL);
+}
+
+static void
+test_property_double (void)
+{
+    check_property_load ("PnInject", "value", "7",         "7.000000");
+    check_property_load ("PnInject", "value", "\"7.5\"",   "7.500000");
+    check_property_load ("PnInject", "value", "\"-1e3\"",  "-1000.000000");
+    check_property_load ("PnInject", "value", "\"7,5\"",   NULL);
+    check_property_load ("PnInject", "value", "\"nan\"",   NULL);
+    check_property_load ("PnInject", "value", "\"0x10\"",  NULL);
+    check_property_load ("PnInject", "value", "\"1e999\"", NULL);
+    check_property_load ("PnInject", "value", "\"\"",      NULL);
+}
+
+static void
+test_property_boolean (void)
+{
+    check_property_load ("PnInject", "success", "true",       "TRUE");
+    check_property_load ("PnInject", "success", "false",      "FALSE");
+    check_property_load ("PnInject", "success", "0",          "FALSE");
+    check_property_load ("PnInject", "success", "1.0",        "TRUE");
+    check_property_load ("PnInject", "success", "\"False\"",  "FALSE");
+    check_property_load ("PnInject", "success", "2",          NULL);
+    check_property_load ("PnInject", "success", "\"maybe\"",  NULL);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1412,5 +1538,9 @@ main (int argc, char **argv)
     pn_test_add ("extras_paste",          test_extras_paste);
     pn_test_add ("problem_kinds",         test_problem_kinds);
     pn_test_add ("problems_lifetime",     test_problems_lifetime);
+    pn_test_add ("property_string",       test_property_string);
+    pn_test_add ("property_integer",      test_property_integer);
+    pn_test_add ("property_double",       test_property_double);
+    pn_test_add ("property_boolean",      test_property_boolean);
     return pn_test_run ();
 }
