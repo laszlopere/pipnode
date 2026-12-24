@@ -83,21 +83,22 @@ Filters are `PnNode` subclasses that sit *inline* on a wire: they all set both `
 
 ## Topic Demux
 
-**Purpose** — Routes each message by its topic: one input, `outputs` outputs, one topic pattern per output; the message leaves unchanged by the **first** output whose pattern matches, or is dropped. (`lib/pn-topic-demux.c`; GUI tab in `lib/pn-topic-demux-gui.c`)
+**Purpose** — Routes each message by its topic, or by a text member of its data (`path`): one input, `outputs` outputs, one pattern per output; the message leaves unchanged by the **first** output whose pattern matches, or is dropped. (`lib/pn-topic-demux.c`; GUI tab in `lib/pn-topic-demux-gui.c`)
 
-**When to use** — Branching one stream on topic, e.g. an MQTT Source on `tele/plug/#` split into SENSOR / STATE / rest. Replaces a fan of topic **Filter** nodes (one per branch). Use **Filter** when the decision is on data-bag members, not the topic.
+**When to use** — Branching one stream on topic, e.g. an MQTT Source on `tele/plug/#` split into SENSOR / STATE / rest, or on a text such as a Zigbee remote's `action` (`path = action`). Replaces a fan of **Filter** nodes (one per branch). Use **Value Router** to branch on a number, **Filter** when one pass/block decision needs several conditions.
 
 **Ports** — 1 input; `outputs` outputs (`out1` … `outN`), each labelled on the worksheet with its pattern (tail + `…` when > 16 chars; `outN` when empty). Wire a specific output with `ConnectPorts` over D-Bus; on disk the wire carries `source_output`.
 
 **Settings**
 - `outputs` (int, `2`..`16`, default `4`).
-- `topics` (string, default `"[]"`): JSON array of pattern strings, index = output. Trailing empty entries are trimmed on save; entries beyond `outputs` are kept (shrink then grow restores them) but do not route. Non-array JSON clears all; a non-string element clears its slot. Patterns are whitespace-trimmed. The dialog shows the `outputs` spin + one entry per output instead of the raw JSON.
+- `path` (string, default `"/topic"`) — the text matched: `/topic` = the message topic (as in Filter), anything else a data-bag member, dotted path (`state.action`) into nested objects. Blank resets to `/topic`; any other `/…` path finds nothing.
+- `topics` (string, default `"[]"`): JSON array of pattern strings, index = output. Trailing empty entries are trimmed on save; entries beyond `outputs` are kept (shrink then grow restores them) but do not route. Non-array JSON clears all; a non-string element clears its slot. Patterns are whitespace-trimmed. The dialog shows the `outputs` spin, the `path` entry + one entry per output instead of the raw JSON.
 
-**Behaviour** — Patterns tried in output order. A pattern containing `*` or `?` is a glob (`GPatternSpec`, `*` crosses `/`); otherwise an MQTT filter: `+` = exactly one level (only as a whole level), trailing `#` = rest incl. none (`a/#` matches `a`), else byte-exact. Empty pattern matches nothing. A NULL topic is treated as `""`. The matched message is emitted as-is (same object, like Filter).
+**Behaviour** — Patterns tried in output order. A pattern containing `*` or `?` is a glob (`GPatternSpec`, `*` crosses `/`); otherwise an MQTT filter: `+` = exactly one level (only as a whole level), trailing `#` = rest incl. none (`a/#` matches `a`), else byte-exact. Empty pattern matches nothing. A NULL topic is treated as `""`. With a data member as `path` there are no MQTT wildcards: `+` and `#` are literal, only globs apply, else equal text; int/double/boolean compare as written (`3`, `2.5`, `true`), a missing member/null/object/array as `""` (only `*` matches). The matched message is emitted as-is (same object, like Filter).
 
 **Writes** — Nothing.
 
-**Gotchas** — First match wins: put specific patterns before catch-alls (`#`/`*` last). Only one output ever fires per message (no fan-out to every match). Pure matcher seam `pn_topic_demux_topic_matches()` and `pn_topic_demux_route()` exist for tests.
+**Gotchas** — First match wins: put specific patterns before catch-alls (`#`/`*` last; `*` only when `path` is a data member). Only one output ever fires per message (no fan-out to every match). Pure matcher seam `pn_topic_demux_topic_matches()` and `pn_topic_demux_route()` exist for tests.
 
 ---
 
@@ -105,7 +106,7 @@ Filters are `PnNode` subclasses that sit *inline* on a wire: they all set both `
 
 **Purpose** — Routes each message by a number it carries: one input, `outputs` outputs, one rule per output; the message leaves unchanged by the **first** output whose rule matches the number at `path`, or is dropped. (`lib/pn-value-router.c`; GUI tab in `lib/pn-value-router-gui.c`)
 
-**When to use** — Numeric branching: opcode dispatch (see `examples/controls-and-logic/toy-cpu-accumulator.json`, where two routers on `path = op` replace nine Filters), temperature bands, error-code classes. Replaces a fan of Filter nodes each testing one member. **Topic Demux** routes on the topic instead; **Filter** when one pass/block decision needs several ANDed conditions or string comparisons; **Threshold** for a hysteretic on/off on one level.
+**When to use** — Numeric branching: opcode dispatch (see `examples/controls-and-logic/toy-cpu-accumulator.json`, where two routers on `path = op` replace nine Filters), temperature bands, error-code classes. Replaces a fan of Filter nodes each testing one member. **Topic Demux** routes on the topic or a text member instead; **Filter** when one pass/block decision needs several ANDed conditions or string comparisons; **Threshold** for a hysteretic on/off on one level.
 
 **Ports** — 1 input; `outputs` outputs, each labelled with its rule (`== 3`, `10..20`, `else`; `outN` when unused). Wire a specific output with `ConnectPorts` / `source_output`.
 

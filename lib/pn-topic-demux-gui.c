@@ -16,13 +16,14 @@
 /* ------------------------------------------------------------------ */
 /*  PnTopicDemux — gui tier.                                           */
 /*                                                                     */
-/*  Replaces the auto-generated tab (an "outputs" spin and a raw JSON  */
-/*  "topics" entry) with the output-count spin followed by one topic   */
-/*  entry per output.  The entries are rebuilt when the count changes, */
-/*  so there are always exactly as many as the node has outputs, and   */
-/*  refreshed in place when "topics" changes from elsewhere (undo,     */
-/*  D-Bus).  Every keystroke goes straight to the node through         */
-/*  pn_topic_demux_set_topic(); the dialog edits the live node.        */
+/*  Replaces the auto-generated tab (an "outputs" spin, a "path" entry */
+/*  and a raw JSON "topics" entry) with the output-count spin, the     */
+/*  path entry, and one pattern entry per output. The entries are      */
+/*  rebuilt when the count changes, so there are always exactly as     */
+/*  many as the node has outputs, and refreshed in place when "topics" */
+/*  changes from elsewhere (undo, D-Bus). Every keystroke goes         */
+/*  straight to the node through pn_topic_demux_set_topic(); the       */
+/*  dialog edits the live node.                                        */
 /* ------------------------------------------------------------------ */
 
 #ifdef HAVE_CONFIG_H
@@ -164,15 +165,20 @@ pn_topic_demux_build_class_tab (
     pn_node_dialog_attach_row (GTK_GRID (top), 0, "Outputs",
                                pn_node_dialog_default_editor (G_OBJECT (self),
                                                               pspec));
+    pspec = g_object_class_find_property (G_OBJECT_GET_CLASS (self), "path");
+    pn_node_dialog_attach_row (GTK_GRID (top), 1, "Path",
+                               pn_node_dialog_default_editor (G_OBJECT (self),
+                                                              pspec));
     gtk_box_pack_start (GTK_BOX (outer), top, FALSE, FALSE, 0);
 
     /* Matching rules are not discoverable from a bare entry, so they are
      * spelled out where the user types the patterns. */
     hint = gtk_label_new (
-            "A message leaves by the first output whose topic matches; "
-            "unmatched messages are dropped.\n"
-            "MQTT wildcards: + matches one level, a trailing # the rest. "
-            "Globs: * and ? (when either is present).");
+            "A message leaves by the first output whose pattern matches the "
+            "text at Path: /topic, or a member of the message data such as "
+            "action. Unmatched messages are dropped.\n"
+            "Globs: * and ? (when either is present). MQTT wildcards, for "
+            "the topic only: + matches one level, a trailing # the rest.");
     gtk_label_set_xalign (GTK_LABEL (hint), 0.0);
     gtk_label_set_line_wrap (GTK_LABEL (hint), TRUE);
     gtk_widget_set_sensitive (hint, FALSE);

@@ -14,8 +14,8 @@
 <em>Group:</em> Filters/Gate. <em>Type:</em> <code>PnTopicDemux</code>.
 </p>
 <p>
-Sorts messages by their topic. The node has one input and a
-configurable number of outputs, and every output has its own topic
+Sorts messages by their topic, or by another text they carry. The node has one input and a
+configurable number of outputs, and every output has its own
 pattern. An arriving message is compared against the patterns of
 <code>out1</code>, <code>out2</code>, &hellip; in order and leaves,
 unchanged, by the <em>first</em> output whose pattern matches. A
@@ -46,8 +46,19 @@ state reports and the rest.
           (slashes included), <code>?</code> one character.</td></tr>
 </table>
 <p>
-Because the first match wins, a catch-all (<code>#</code> or
-<code>*</code>) on the last output collects every message the earlier
+To sort by a text in the message data instead, name the member in
+<code>path</code>: with <code>action</code> there, each button of a
+Zigbee remote can have an output of its own (<code>single</code>,
+<code>brightness_*</code>). Globs work as above, but <code>+</code>
+and <code>#</code> are plain characters then, so use <code>*</code> as
+the catch-all. A number or a boolean is compared as it is written
+(<code>3</code>, <code>2.5</code>, <code>true</code>), and a missing
+member as an empty text, which only <code>*</code> matches. To compare
+numbers by size, use <em>Value Router</em>.
+</p>
+<p>
+Because the first match wins, a catch-all (<code>*</code>, or
+<code>#</code> for topics) on the last output collects every message the earlier
 outputs did not claim. Each output is labelled on the worksheet with
 its pattern (the end of it, when the pattern is long) and the value
 last sent through it.
@@ -56,14 +67,20 @@ last sent through it.
   <tr><th>Property</th><th>Description</th></tr>
   <tr><td><code>outputs</code></td>
       <td>Number of outputs, 2&ndash;16. Default <code>4</code>. The
-          settings dialog shows one topic field per output. Lowering the
+          settings dialog shows one pattern field per output. Lowering the
           count keeps the patterns of the removed outputs, so raising it
           again brings them back; wires on outputs that no longer exist
           stop carrying messages.</td></tr>
+  <tr><td><code>path</code></td>
+      <td>The text the patterns are matched against. Default
+          <code>/topic</code>, the message topic; any other name is a
+          member of the message data, and a dotted path
+          (<code>state.action</code>) reaches into nested objects. An
+          empty path means <code>/topic</code>.</td></tr>
   <tr><td><code>topics</code></td>
       <td>The patterns, one per output, stored as a JSON array of
           strings (<code>["tele/+/SENSOR", "tele/#", "#"]</code>).
-          Edited through the topic fields of the settings dialog.
+          Edited through the pattern fields of the settings dialog.
           Leading and trailing spaces are ignored.</td></tr>
 </table>
 

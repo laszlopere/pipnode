@@ -37,6 +37,12 @@ G_BEGIN_DECLS
 /*      a trailing '#' matches the rest (including none), anything     */
 /*      else must match byte for byte.                                 */
 /*                                                                     */
+/*  The text compared is the topic by default; the "path" property     */
+/*  ("/topic") may name a member of the message data instead, with a   */
+/*  dotted path into nested objects.  There '+' and '#' are plain      */
+/*  characters, only globs are wildcards, and a missing member reads   */
+/*  as "".                                                             */
+/*                                                                     */
 /*  First match wins, so a catch-all ("#" or "*") on the last output   */
 /*  collects everything the earlier outputs did not claim.             */
 /*                                                                     */
@@ -92,12 +98,12 @@ gboolean      pn_topic_demux_topic_matches (const gchar *pattern,
 
 /**
  * pn_topic_demux_route:
- * @topic: (nullable): a message topic
+ * @text: (nullable): the text at "path", by default a message topic
  *
- * Index of the output a message with @topic would leave by, or -1 when
+ * Index of the output a message with @text would leave by, or -1 when
  * it would be dropped.
  */
-gint          pn_topic_demux_route (PnTopicDemux *self, const gchar *topic);
+gint          pn_topic_demux_route (PnTopicDemux *self, const gchar *text);
 
 G_END_DECLS
 

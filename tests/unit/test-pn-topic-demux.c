@@ -14,7 +14,8 @@
  */
 
 /* Unit tests for PnTopicDemux — one input, N outputs, each message
- * forwarded by the first output whose topic pattern matches.  Emission
+ * forwarded by the first output whose pattern matches its topic, or the
+ * text member of its data named by "path".  Emission
  * is synchronous in receive(), so no main loop is needed.  Headless: no
  * IO, no GUI. */
 
@@ -26,6 +27,7 @@
 #include "pn-topic-demux.h"
 #include "pn-wire.h"
 
+#include <json-glib/json-glib.h>
 #include <string.h>
 
 typedef struct
@@ -386,6 +388,148 @@ test_wires_carry_their_output (void)
     g_object_unref (td);
 }
 
+/* ------------------------------------------------------------------ */
+/*  Path                                                               */
+/* ------------------------------------------------------------------ */
+
+/* Sends a message with this data; returns the output it left by, -1 when
+ * it was dropped. */
+static gint
+route_data (PnNode *node, Recorder *rec, const gchar *data)
+{
+    PnMessage  *m      = pn_message_new (NULL, "the/topic");
+    JsonParser *parser = json_parser_new ();
+    JsonObject *obj;
+    GList      *names, *l;
+    gint        out;
+
+    PN_CHECK (json_parser_load_from_data (parser, data, -1, NULL));
+    obj   = json_node_get_object (json_parser_get_root (parser));
+    names = json_object_get_members (obj);
+    for (l = names; l != NULL; l = l->next)
+        json_object_set_member (pn_message_get_data (m), l->data,
+                                json_object_dup_member (obj, l->data));
+    g_list_free (names);
+    g_object_unref (parser);
+
+    rec->count = 0;
+    pn_node_receive_message (node, m);
+    out = rec->count > 0 ? rec->output[0] : -1;
+    g_object_unref (m);
+    return out;
+}
+
+static void
+test_path_property (void)
+{
+    PnNode *node     = PN_NODE (pn_topic_demux_new ());
+    guint   notified = 0;
+    gchar  *path     = NULL;
+
+    g_signal_connect (node, "notify::path", G_CALLBACK (count_notify),
+                      &notified);
+
+    g_object_get (node, "path", &path, NULL);
+    PN_CHECK_CMPSTR (path, ==, "/topic");
+    g_clear_pointer (&path, g_free);
+
+    g_object_set (node, "path", "  action ", NULL);
+    g_object_set (node, "path", "action", NULL);
+    PN_CHECK_CMPINT (notified, ==, 1u);
+    g_object_get (node, "path", &path, NULL);
+    PN_CHECK_CMPSTR (path, ==, "action");
+    g_clear_pointer (&path, g_free);
+
+    /* Blank goes back to the default. */
+    g_object_set (node, "path", " ", NULL);
+    g_object_get (node, "path", &path, NULL);
+    PN_CHECK_CMPSTR (path, ==, "/topic");
+    g_free (path);
+
+    g_object_unref (node);
+}
+
+static void
+test_path_data_member (void)
+{
+    Recorder rec;
+    PnNode  *node = make_node (4,
+            "[\"single\",\"brightness_*\",\"the/topic\",\"*\"]", &rec);
+
+    g_object_set (node, "path", "action", NULL);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"action\":\"single\"}"), ==, 0);
+    PN_CHECK_CMPINT (route_data (node, &rec,
+                                 "{\"action\":\"brightness_up\"}"), ==, 1);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"action\":\"hold\"}"), ==, 3);
+    /* The topic plays no part, and a missing member is an empty text. */
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"other\":\"single\"}"), ==, 3);
+
+    g_object_set (node, "outputs", 3, NULL);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{}"), ==, -1);
+
+    /* Back on the topic. */
+    g_object_set (node, "path", "/topic", NULL);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"action\":\"single\"}"), ==, 2);
+
+    g_clear_object (&rec.last);
+    g_object_unref (node);
+}
+
+static void
+test_path_dotted (void)
+{
+    Recorder rec;
+    PnNode  *node = make_node (2, "[\"arm_*\",\"disarm\"]", &rec);
+
+    g_object_set (node, "path", "state.action", NULL);
+    PN_CHECK_CMPINT (route_data (node, &rec,
+            "{\"state\":{\"action\":\"arm_away\"}}"), ==, 0);
+    PN_CHECK_CMPINT (route_data (node, &rec,
+            "{\"state\":{\"action\":\"disarm\"}}"), ==, 1);
+    PN_CHECK_CMPINT (route_data (node, &rec,
+            "{\"state\":\"disarm\"}"), ==, -1);
+
+    g_clear_object (&rec.last);
+    g_object_unref (node);
+}
+
+/* Not topics: '+' and '#' are the keys of a keypad, not wildcards. */
+static void
+test_path_no_mqtt_wildcards (void)
+{
+    Recorder rec;
+    PnNode  *node = make_node (3, "[\"+\",\"#\",\"5\"]", &rec);
+
+    g_object_set (node, "path", "key", NULL);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"key\":\"5\"}"), ==, 2);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"key\":\"#\"}"), ==, 1);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"key\":\"+\"}"), ==, 0);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"key\":\"7\"}"), ==, -1);
+
+    g_clear_object (&rec.last);
+    g_object_unref (node);
+}
+
+static void
+test_path_other_types (void)
+{
+    Recorder rec;
+    PnNode  *node = make_node (4,
+            "[\"3\",\"2.5\",\"true\",\"?*\"]", &rec);
+
+    g_object_set (node, "path", "x", NULL);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"x\":3}"), ==, 0);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"x\":3.0}"), ==, 0);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"x\":2.5}"), ==, 1);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"x\":true}"), ==, 2);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"x\":null}"), ==, -1);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"x\":[\"3\"]}"), ==, -1);
+    PN_CHECK_CMPINT (route_data (node, &rec, "{\"x\":{\"y\":3}}"), ==, -1);
+
+    g_clear_object (&rec.last);
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -405,5 +549,10 @@ main (int argc, char **argv)
     pn_test_add ("topics_bad_json",        test_topics_bad_json);
     pn_test_add ("output_names",           test_output_names_follow_topics);
     pn_test_add ("wires_carry_output",     test_wires_carry_their_output);
+    pn_test_add ("path_property",          test_path_property);
+    pn_test_add ("path_data_member",       test_path_data_member);
+    pn_test_add ("path_dotted",            test_path_dotted);
+    pn_test_add ("path_no_mqtt_wildcards", test_path_no_mqtt_wildcards);
+    pn_test_add ("path_other_types",       test_path_other_types);
     return pn_test_run ();
 }

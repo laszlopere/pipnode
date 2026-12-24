@@ -4796,3 +4796,33 @@
     [x] 100.7. Water Leak: option to report a leak already active at start. It
                is deliberately silent now, so a leak that began while pipnode
                was closed is never reported.
+
+[x] 98.  Control nodes: enhancements from peth-nodes.
+    [x] 98.1.  Three-way switch, Off / Auto / On: Off and On send 0 or 1 and
+               block the input, Auto sends the last input again and then passes
+               everything on. The position is saved. For heating and lights
+               with a manual override; Switch and Mux do not cover it. Type
+               name PnAutoSwitch, with PethAutoSwitch as its load alias.
+    [x] 98.2.  Threshold "invert" property: 0 at or above the threshold, 1
+               below, same hysteresis. Also a safety matter: an inverted
+               Threshold from peth-nodes runs un-inverted here, so a heater
+               would be on when it is hot. See also 94.
+    [x] 98.3.  Inverter (94): change only data.value and drop messages without
+               a number; the Calculator workaround overwrites output and
+               success.
+    [x] 98.4.  Knob "step" and "unit" properties. A wheel notch is always 1/24
+               of the range, so a 5..30 degree knob moves by 1.04. Step 0
+               keeps that.
+    [x] 98.5.  Knob input: a number turns the knob and is sent on, unless the
+               knob stands there already, so a knob and a device can be wired
+               in a ring. Wires into a knob in a peth-nodes file are lost
+               without it.
+    [x] 98.6.  Knob: turn by dragging, not only by the wheel, and show the
+               value while turning.
+    [x] 98.7.  Inject "at-start": send once when the worksheet starts. There
+               is no one-shot constant source now.
+    [x] 98.8.  Route on a text member of the message: a "path" property on
+               Topic Demux, "/topic" by default. Value Router takes numbers
+               only.
+    [x] 98.9.  Numeric: "key" and "unit" properties, as the gauges have. An
+               odometer look (rolling drums) is a nice-to-have.
