@@ -28,8 +28,10 @@
 #include "pn-credentials-dialog.h"
 #include "pn-node-dialog.h"
 #include "pn-file-chooser-entry.h"
+#include "pn-recovery.h"
 
 #include <json-glib/json-glib.h>
+#include <glib/gstdio.h>
 
 #include <string.h>
 
@@ -188,6 +190,21 @@ struct _PnWindow
     /** Path of the worksheet currently associated with the
      *  window, or %NULL if it has never been saved. */
     gchar *current_path;
+
+    /* Copy of the unsaved work, written by @recovery_source every few
+     * seconds while the document is modified; %NULL while there is
+     * nothing unsaved.  @recovery_failed keeps a full disk from being
+     * reported again at each try. */
+    PnRecovery *recovery;
+    guint       recovery_source;
+    gboolean    recovery_failed;
+
+    /* Copies left behind by an editor that crashed, still waiting for the
+     * user to decide (PnRecovery, owned), and the bar that offers the
+     * first of them. */
+    GList      *orphans;
+    GtkWidget  *recovery_bar;
+    GtkWidget  *recovery_label;
 
     /** Live #PnNodeDialog opened by the DBus test surface
      *  (pn_window_open_node_dialog), or %NULL when no test dialog is
@@ -1575,6 +1592,283 @@ on_flow_load_problems (
     g_object_set_data_full (G_OBJECT (self->problems_bar), "problems",
                             g_strjoinv ("\n", (gchar **) problems), g_free);
     gtk_widget_show (self->problems_bar);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Recovery of unsaved work                                           */
+/* ------------------------------------------------------------------ */
+
+#define PN_RECOVERY_INTERVAL_SECONDS 5
+
+/** Whether this instance keeps and offers recovery copies.  One started
+ *  under a --dbus-name of its own is a throwaway, for tests and
+ *  automation, and is killed with changes in it as a matter of course; it
+ *  takes part only when it is given a directory of its own too. */
+static gboolean
+recovery_enabled (PnWindow *self)
+{
+    GtkApplication *app = gtk_window_get_application (GTK_WINDOW (self));
+    const gchar    *id;
+
+    if (g_getenv ("PIPNODE_RECOVERY_DIR") != NULL)
+        return TRUE;
+    id = app != NULL
+        ? g_application_get_application_id (G_APPLICATION (app)) : NULL;
+    return g_strcmp0 (id, "org.pipas.pipnode") == 0;
+}
+
+static void
+recovery_stop_timer (PnWindow *self)
+{
+    if (self->recovery_source != 0)
+        g_source_remove (self->recovery_source);
+    self->recovery_source = 0;
+}
+
+/** The changes are saved, or thrown away because the user said so. */
+static void
+recovery_forget (PnWindow *self)
+{
+    recovery_stop_timer (self);
+    g_clear_pointer (&self->recovery, pn_recovery_discard);
+    self->recovery_failed = FALSE;
+}
+
+static void
+recovery_write (PnWindow *self)
+{
+    GError *error = NULL;
+    gchar  *json;
+
+    if (self->recovery == NULL)
+        self->recovery = pn_recovery_new (self->current_path, &error);
+
+    if (self->recovery != NULL)
+    {
+        json = pn_flow_to_string (self->flow);
+        pn_recovery_write (self->recovery, json, &error);
+        g_free (json);
+    }
+
+    if (error != NULL && !self->recovery_failed)
+    {
+        gchar *text = g_strdup_printf (
+                "Could not write the recovery file: %s", error->message);
+        status_set (self, text);
+        g_free (text);
+    }
+    self->recovery_failed = error != NULL;
+    g_clear_error (&error);
+}
+
+static gboolean
+on_recovery_timeout (gpointer user_data)
+{
+    PnWindow *self = PN_WINDOW (user_data);
+
+    /* A panel's worksheet is modified by merely turning a knob on the
+     * panel.  Only what the user edits in the window is unsaved work. */
+    if (!self->panel_backed || gtk_widget_get_visible (GTK_WIDGET (self)))
+        recovery_write (self);
+    return G_SOURCE_CONTINUE;
+}
+
+/** Follow the modified flag.  A timer rather than a signal per edit,
+ *  because the flow announces only the first change after a save. */
+static void
+recovery_update (PnWindow *self)
+{
+    if (pn_flow_is_modified (self->flow))
+    {
+        if (self->recovery_source == 0 && recovery_enabled (self))
+            self->recovery_source = g_timeout_add_seconds (
+                    PN_RECOVERY_INTERVAL_SECONDS, on_recovery_timeout, self);
+    }
+    /* Undo and redo clear the flag for a moment while they rebuild the
+     * document.  Keep the copy: they call here again when they are done. */
+    else if (!pn_history_is_restoring (pn_flow_get_history (self->flow)))
+        recovery_forget (self);
+}
+
+/** Offer the first of the copies left behind, or hide the bar. */
+static void
+recovery_show_next (PnWindow *self)
+{
+    PnRecovery  *orphan;
+    const gchar *path;
+    GDateTime   *when;
+    gchar       *when_text;
+    gchar       *text;
+    GStatBuf     st;
+
+    if (self->orphans == NULL)
+    {
+        gtk_widget_hide (self->recovery_bar);
+        return;
+    }
+
+    orphan    = self->orphans->data;
+    path      = pn_recovery_get_document_path (orphan);
+    when      = g_date_time_new_from_unix_local (
+                    pn_recovery_get_time (orphan));
+    when_text = g_date_time_format (when, "%Y-%m-%d %H:%M");
+
+    if (path != NULL)
+    {
+        gchar *name = g_filename_display_name (path);
+
+        text = g_strdup_printf (
+                "Unsaved changes to %s from %s were found.%s",
+                name, when_text,
+                g_stat (path, &st) == 0 &&
+                st.st_mtime > pn_recovery_get_time (orphan)
+                    ? " The file has been saved since then." : "");
+        g_free (name);
+    }
+    else
+        text = g_strdup_printf (
+                "A worksheet from %s that was never saved was found.",
+                when_text);
+
+    gtk_label_set_text (GTK_LABEL (self->recovery_label), text);
+    gtk_widget_set_tooltip_text (self->recovery_label, text);
+    gtk_widget_show (self->recovery_bar);
+
+    g_free (text);
+    g_free (when_text);
+    g_date_time_unref (when);
+}
+
+/** Put the copy @orphan in place of the current document, unsaved.  On
+ *  success the window goes on writing to the same copy. */
+static gboolean
+recovery_restore (PnWindow *self, PnRecovery *orphan)
+{
+    GError   *error = NULL;
+    gchar    *json  = pn_recovery_read (orphan, &error);
+    gboolean  ok    = json != NULL &&
+                      pn_flow_load_from_data (self->flow, json, &error);
+
+    g_free (json);
+    if (!ok)
+    {
+        GtkWidget *err = gtk_message_dialog_new (
+                GTK_WINDOW (self),
+                GTK_DIALOG_MODAL,
+                GTK_MESSAGE_ERROR,
+                GTK_BUTTONS_CLOSE,
+                "Could not restore the worksheet:\n%s",
+                error->message);
+        gtk_dialog_run (GTK_DIALOG (err));
+        gtk_widget_destroy (err);
+        g_error_free (error);
+        return FALSE;
+    }
+
+    recovery_forget (self);
+    self->recovery = orphan;
+    g_free (self->current_path);
+    self->current_path = g_strdup (pn_recovery_get_document_path (orphan));
+
+    pn_history_mark_unsaved (pn_flow_get_history (self->flow));
+    update_window_title (self);
+    status_set (self, "Restored unsaved work");
+    return TRUE;
+}
+
+static void
+on_recovery_bar_response (
+        GtkInfoBar *bar,
+        gint        response,
+        gpointer    user_data)
+{
+    PnWindow   *self = PN_WINDOW (user_data);
+    PnRecovery *orphan;
+    (void) bar;
+
+    if (self->orphans == NULL)
+        return;
+    orphan = self->orphans->data;
+
+    if (response == GTK_RESPONSE_ACCEPT)
+    {
+        if (!confirm_discard_changes (self) ||
+            !recovery_restore (self, orphan))
+            return;
+    }
+    else if (response == GTK_RESPONSE_REJECT)
+        pn_recovery_discard (orphan);
+    else
+    {
+        /* Closed without a decision: leave them all for the next start. */
+        g_list_free_full (self->orphans,
+                          (GDestroyNotify) pn_recovery_release);
+        self->orphans = NULL;
+        recovery_show_next (self);
+        return;
+    }
+
+    self->orphans = g_list_delete_link (self->orphans, self->orphans);
+    recovery_show_next (self);
+}
+
+/** The bar, hidden until recovery_show_next() has something for it.  Not a
+ *  dialog, for the reason the problems bar is not one. */
+static GtkWidget *
+create_recovery_bar (PnWindow *self)
+{
+    GtkWidget *bar = gtk_info_bar_new ();
+
+    gtk_info_bar_set_message_type (GTK_INFO_BAR (bar), GTK_MESSAGE_QUESTION);
+    gtk_info_bar_set_show_close_button (GTK_INFO_BAR (bar), TRUE);
+    gtk_info_bar_add_button (GTK_INFO_BAR (bar), "_Restore",
+                             GTK_RESPONSE_ACCEPT);
+    gtk_info_bar_add_button (GTK_INFO_BAR (bar), "_Discard",
+                             GTK_RESPONSE_REJECT);
+
+    self->recovery_label = gtk_label_new (NULL);
+    gtk_label_set_xalign    (GTK_LABEL (self->recovery_label), 0.0);
+    gtk_label_set_ellipsize (GTK_LABEL (self->recovery_label),
+                             PANGO_ELLIPSIZE_MIDDLE);
+    gtk_box_pack_start (
+            GTK_BOX (gtk_info_bar_get_content_area (GTK_INFO_BAR (bar))),
+            self->recovery_label, TRUE, TRUE, 0);
+
+    g_signal_connect (bar, "response",
+                      G_CALLBACK (on_recovery_bar_response), self);
+
+    gtk_widget_show_all (bar);
+    gtk_widget_hide (bar);
+    gtk_widget_set_no_show_all (bar, TRUE);
+    return bar;
+}
+
+void
+pn_window_offer_recovery (PnWindow *self)
+{
+    GList *l;
+
+    g_return_if_fail (PN_IS_WINDOW (self));
+
+    if (self->orphans != NULL || !recovery_enabled (self))
+        return;
+
+    self->orphans = pn_recovery_claim_orphans ();
+
+    /* The document that was just opened comes first. */
+    for (l = self->orphans; l != NULL && self->current_path != NULL;
+         l = l->next)
+    {
+        if (g_strcmp0 (pn_recovery_get_document_path (l->data),
+                       self->current_path) == 0)
+        {
+            self->orphans = g_list_remove_link (self->orphans, l);
+            self->orphans = g_list_concat (l, self->orphans);
+            break;
+        }
+    }
+
+    recovery_show_next (self);
 }
 
 /* ------------------------------------------------------------------ */
@@ -4601,6 +4895,7 @@ on_flow_modified_changed (
     gtk_widget_set_sensitive (self->btn_save,  modified);
 
     update_window_title (self);
+    recovery_update (self);
 }
 
 /* Keep the Undo/Redo menu items and toolbar buttons in step with the
@@ -4622,6 +4917,8 @@ on_history_changed (
         gtk_widget_set_sensitive (self->menu_redo, can_redo);
     if (self->btn_redo != NULL)
         gtk_widget_set_sensitive (self->btn_redo, can_redo);
+
+    recovery_update (self);
 }
 
 /* Guard against losing unsaved work.  Connected to "delete-event",
@@ -4653,7 +4950,20 @@ on_window_delete_event (
     /* "delete-event" semantics are the inverse of the helper: returning
      * %TRUE vetoes the close, %FALSE lets it proceed.  Veto exactly when
      * the user did not agree to discard or save the changes. */
-    return !confirm_discard_changes (self);
+    if (!confirm_discard_changes (self))
+        return TRUE;
+
+    recovery_forget (self);
+    return FALSE;
+}
+
+/* However the window goes, stop writing.  The copy itself stays unless the
+ * user agreed above to lose the changes. */
+static void
+on_window_destroy (GtkWidget *widget, gpointer user_data)
+{
+    (void) user_data;
+    recovery_stop_timer (PN_WINDOW (widget));
 }
 
 /* ------------------------------------------------------------------ */
@@ -4693,6 +5003,8 @@ pn_window_constructed (GObject *object)
                       G_CALLBACK (on_window_configure), NULL);
     g_signal_connect (self, "delete-event",
                       G_CALLBACK (on_window_delete_event), NULL);
+    g_signal_connect (self, "destroy",
+                      G_CALLBACK (on_window_destroy), NULL);
 
     vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
     gtk_container_add (GTK_CONTAINER (self), vbox);
@@ -4705,6 +5017,9 @@ pn_window_constructed (GObject *object)
 
     self->problems_bar = create_problems_bar (self);
     gtk_box_pack_start (GTK_BOX (vbox), self->problems_bar, FALSE, FALSE, 0);
+
+    self->recovery_bar = create_recovery_bar (self);
+    gtk_box_pack_start (GTK_BOX (vbox), self->recovery_bar, FALSE, FALSE, 0);
 
     /* Editor row: a horizontal pane that carries the document
      * notebook on the left and the (optionally-visible) debug pane
@@ -4882,6 +5197,9 @@ pn_window_finalize (GObject *object)
 {
     PnWindow *self = PN_WINDOW (object);
 
+    recovery_stop_timer (self);
+    g_clear_pointer (&self->recovery, pn_recovery_release);
+    g_list_free_full (self->orphans, (GDestroyNotify) pn_recovery_release);
     g_free (self->current_path);
     g_free (self->debug_search_casefold);
     g_clear_object (&self->flow);

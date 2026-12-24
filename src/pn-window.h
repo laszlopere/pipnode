@@ -45,6 +45,14 @@ PnWindow    *pn_window_new          (PnApplication *app);
  */
 PnWindow    *pn_window_new_panel    (PnApplication *app);
 
+/**
+ * pn_window_offer_recovery:
+ *
+ * Shows a bar for the unsaved work that crashed or killed editors left
+ * behind, if there is any, to restore or to discard.
+ */
+void         pn_window_offer_recovery (PnWindow *self);
+
 PnWorksheet *pn_window_get_worksheet (PnWindow *self);
 
 /* The window's document flow — its single node store spans every sheet.

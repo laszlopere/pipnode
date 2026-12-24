@@ -246,6 +246,29 @@ test_modified_tracks_saved_point (void)
     g_object_unref (flow);
 }
 
+/* A recovered document stays modified through undo and redo, until it is
+ * saved. */
+static void
+test_unsaved_until_saved (void)
+{
+    PnHistory *h;
+    PnFlow    *flow = make_history_flow (&h);
+    PnNode    *node = pn_node_store_get_node (pn_flow_get_nodes (flow), 0);
+
+    pn_history_mark_unsaved (h);
+    PN_CHECK (pn_flow_is_modified (flow));
+
+    g_object_set (node, "text", "edit1", NULL);
+    pn_history_commit_now (h);
+    pn_history_undo (h);
+    PN_CHECK (pn_flow_is_modified (flow));
+
+    pn_history_mark_saved (h);
+    PN_CHECK_FALSE (pn_flow_is_modified (flow));
+
+    g_object_unref (flow);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -257,5 +280,6 @@ main (int argc, char **argv)
     pn_test_add ("new_edit_clears_redo",  test_new_edit_clears_redo);
     pn_test_add ("idle_coalesces",        test_idle_coalesces_one_step);
     pn_test_add ("modified_saved_point",  test_modified_tracks_saved_point);
+    pn_test_add ("unsaved_until_saved",   test_unsaved_until_saved);
     return pn_test_run ();
 }

@@ -33,15 +33,19 @@ PYTHON_TESTS = \
 	test_credentials_migration.py \
 	test_no_plugins_flag.py \
 	test_palette_activate.py \
+	test_recovery.py \
 	test_topic_demux_route.py
 
 TESTS = $(PYTHON_TESTS) $(check_PROGRAMS)
 
 # These drive the worksheet and the palette in process.  They show no
 # window, but GTK wants a display, so they are not among the unit tests;
-# without a display they report themselves as skipped.
+# without a display they report themselves as skipped.  test-pn-recovery
+# needs no display; it is here because it writes files, in a temporary
+# directory, which the unit tests never do.
 check_PROGRAMS = \
 	test-pn-palette-add \
+	test-pn-recovery \
 	test-pn-worksheet-select
 
 AM_CPPFLAGS = \
@@ -57,6 +61,11 @@ LDADD = \
 
 test_pn_palette_add_SOURCES = \
 	test-pn-palette-add.c \
+	unit/pntest.c \
+	unit/pntest.h
+
+test_pn_recovery_SOURCES = \
+	test-pn-recovery.c \
 	unit/pntest.c \
 	unit/pntest.h
 

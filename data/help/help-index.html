@@ -103,6 +103,19 @@ available so you can fork the same canvas under a new name without
 making a token edit first.
 </p>
 
+<p id="recovery">
+While there are unsaved changes, Pipnode writes a copy of the worksheet
+every 5 seconds to <code>~/.local/share/pipnode/recovery</code>, never to
+your own file, and deletes the copy when you save or discard the changes.
+If the editor crashes or is killed, the next one you start shows a bar
+under the toolbar. <em>Restore</em> opens the copy as an unsaved
+worksheet, which goes to your file only when you save it;
+<em>Discard</em> deletes it; closing the bar keeps it for the next start.
+An editor started with <code>--dbus-name</code> takes no part in this,
+unless the environment variable <code>PIPNODE_RECOVERY_DIR</code> names a
+directory for its copies.
+</p>
+
 <p>
 Any node can be temporarily switched off via the <em>Disabled</em>
 checkbox in its Configure dialog or the <em>Enable</em>/<em>Disable</em>

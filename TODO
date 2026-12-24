@@ -1315,5 +1315,5 @@
     [x] 99.6.  Select a wire by clicking and delete it with Delete.
     [x] 99.7.  Double click or Enter in the palette adds the node at a free
                spot.
-    [ ] 99.8.  Periodic recovery file for unsaved work, never overwriting the
+    [x] 99.8.  Periodic recovery file for unsaved work, never overwriting the
                user's document. peth-nodes saves every edit after a second.

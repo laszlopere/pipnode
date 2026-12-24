@@ -133,6 +133,15 @@ void       pn_history_clear        (PnHistory *self);
 void       pn_history_mark_saved   (PnHistory *self);
 
 /**
+ * pn_history_mark_unsaved:
+ *
+ * Declares that no state of the document is on disk: it is reported as
+ * modified, whatever is undone or redone, until pn_history_mark_saved().
+ * For a document recovered after a crash.
+ */
+void       pn_history_mark_unsaved (PnHistory *self);
+
+/**
  * pn_history_is_restoring:
  * @self: the history
  *

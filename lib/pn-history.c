@@ -39,7 +39,8 @@ struct _PnHistory
     gchar     *baseline;
 
     /* The on-disk snapshot, refreshed on save: when @baseline equals it
-     * the document is unmodified. */
+     * the document is unmodified.  %NULL when nothing of the document is
+     * on disk (see pn_history_mark_unsaved()). */
     gchar     *saved;
 
     /* Snapshot stacks, top == last element.  Neither array owns its
@@ -386,6 +387,18 @@ pn_history_mark_saved (PnHistory *self)
 
     g_free (self->saved);
     self->saved = g_strdup (self->baseline);
+
+    sync_modified (self);
+    g_signal_emit (self, signals[SIG_CHANGED], 0);
+}
+
+void
+pn_history_mark_unsaved (PnHistory *self)
+{
+    g_return_if_fail (PN_IS_HISTORY (self));
+
+    /* No baseline ever equals %NULL. */
+    g_clear_pointer (&self->saved, g_free);
 
     sync_modified (self);
     g_signal_emit (self, signals[SIG_CHANGED], 0);

@@ -6123,6 +6123,8 @@ pn_application_activate (GApplication *app)
         }
         g_clear_pointer (&self->startup_file, g_free);
     }
+
+    pn_window_offer_recovery (window);
 }
 
 static void

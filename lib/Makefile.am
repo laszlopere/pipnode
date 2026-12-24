@@ -110,6 +110,8 @@ libpipnode_core_la_SOURCES = \
 	pn-flow.h \
 	pn-history.c \
 	pn-history.h \
+	pn-recovery.c \
+	pn-recovery.h \
 	pn-format.c \
 	pn-format.h \
 	pn-geocode.c \
