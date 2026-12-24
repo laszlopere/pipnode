@@ -199,6 +199,43 @@ test_repeated_value_deduplicated (void)
 }
 
 static void
+on_repaint_needed (PnNode *node, gpointer user_data)
+{
+    (void) node;
+    (*(guint *) user_data)++;
+}
+
+static void
+test_first_value_at_target_repaints (void)
+{
+    PnNode          *node     = PN_NODE (pn_dial_new ());
+    guint            repaints = 0;
+    PnMessage       *msg      = pn_message_new (NULL, NULL);
+    PnDialPaintState ps;
+
+    g_signal_connect (node, "repaint-needed",
+                      G_CALLBACK (on_repaint_needed), &repaints);
+
+    pn_dial_get_paint_state (PN_DIAL (node), &ps);
+    PN_CHECK_FALSE (ps.has_value);
+
+    /* 0 is where the needle is parked already, so nothing animates; the
+     * needle still has to appear. */
+    pn_message_set_double (msg, "value", 0.0);
+    pn_node_receive_message (node, msg);
+    pn_dial_get_paint_state (PN_DIAL (node), &ps);
+    PN_CHECK (ps.has_value);
+    PN_CHECK_CMPINT (repaints, ==, 1);
+
+    /* The same reading again changes nothing on the face. */
+    pn_node_receive_message (node, msg);
+    PN_CHECK_CMPINT (repaints, ==, 1);
+
+    g_object_unref (msg);
+    g_object_unref (node);
+}
+
+static void
 test_empty_key_gates_receive (void)
 {
     PnNode    *node = PN_NODE (pn_dial_new ());
@@ -227,6 +264,7 @@ main (int argc, char **argv)
     pn_test_add ("reads_custom_key",        test_reads_custom_key_path);
     pn_test_add ("string_value_drives",     test_string_value_drives_needle);
     pn_test_add ("repeated_value_dedup",    test_repeated_value_deduplicated);
+    pn_test_add ("first_value_repaints",    test_first_value_at_target_repaints);
     pn_test_add ("empty_key_gates_receive", test_empty_key_gates_receive);
     return pn_test_run ();
 }

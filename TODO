@@ -1302,7 +1302,7 @@
 [ ] 97.  Small fixes found while comparing with peth-nodes.
     [x] 97.1.  Filter: rules that are not valid JSON let every message
                through. Pass nothing and show the node in error.
-    [ ] 97.2.  Dial: a first reading equal to the starting target (0 by
+    [x] 97.2.  Dial: a first reading equal to the starting target (0 by
                default) does not repaint, so the needle stays hidden. The
                Analog Meter handles this already.
     [ ] 97.3.  Inject with an empty text refuses to fire; let it send its

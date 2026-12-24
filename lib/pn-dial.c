@@ -393,8 +393,14 @@ pn_dial_receive (PnNode *node, PnMessage *message)
     /* Mark "we have a real value now" but keep display_value parked
      * at min_value -- the spring will animate from there on the very
      * first message, the same way every subsequent message animates
-     * from wherever the needle happens to be sitting. */
-    self->has_value = TRUE;
+     * from wherever the needle happens to be sitting.  The needle is
+     * hidden until this point, so repaint even when the value equals
+     * @target_value and there is nothing to animate. */
+    if (!self->has_value)
+    {
+        self->has_value = TRUE;
+        schedule_repaint (self);
+    }
 
     if (self->target_value == value)
         return;
