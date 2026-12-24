@@ -4,7 +4,7 @@ These ten core nodes are **pure sinks**: each consumes a `PnMessage` and renders
 
 ## Numeric
 
-**Purpose** — Paints a numeric `data.value` on a row of seven-segment LED digits (the generic-number cousin of Countdown). Integer part + optional fixed-point fractional part, with a leading minus-sign cell. No captions. `lib/pn-numeric.c:120` (`receive`).
+**Purpose** — Paints a numeric `data.value` on a row of seven-segment LED digits (the generic-number cousin of Countdown). Integer part + optional fixed-point fractional part, with a leading minus-sign cell. No captions. `lib/pn-numeric.c:96` (`receive`).
 
 **When to use** — Show a single live number as a classic red-on-black LED voltmeter. Vs **Segment16/Matrix57**: those render *text* (`data.output`); Numeric renders a *number* (`data.value`) with fixed-width zero-jitter layout, sign cell, and decimal point. Vs **Dial/AnalogMeter**: digital readout instead of a needle gauge. Vs **Countdown/DigitalClock**: free-form number rather than a time breakdown.
 
@@ -12,7 +12,7 @@ These ten core nodes are **pure sinks**: each consumes a `PnMessage` and renders
 
 **Settings** (`pn-numeric.c:273`+) — `digits` (uint, 1–12, default **6**) integer cells; an integer part that doesn't fit reads as all dashes (overload). `decimal-places` (uint, 0–6, default **2**); 0 drops the decimal point and fractional block. `background-color` (default near-black `{0.04,0.04,0.05}`). `segment-color` (lit bar + decimal dot, default LED red `{0.92,0.12,0.08}`). `unlit-segment-color` (off-state ghost, dim red `{0.1472,0.0192,0.0128}`). Dialog tabs: Display (digits, decimal-places), Colours.
 
-**Renders** — `data.value` (double or int64; non-finite/non-numeric ignored) → `pn_numeric_set_value`. Painter (`pn-numeric.c` gui) rounds half-away-from-zero to `decimal-places`, lays out `[sign][int digits][.][frac digits]`. Leading integer zeros render as blank cells (`" 1.23"`, not `"001.23"`); last integer cell always lights; sign cell blank when non-negative. Unlit segments paint as ghosts so the panel always reads as an LED face. Overload (int part > 10^digits−1) lights every digit as the centre `g` bar (dashes). Before the first message: blank screen (ghosts only). `paint_plot_corner_radius = 9.0`, `paint_plot_skip_zoom = TRUE`.
+**Renders** — `data.value` (double, int64 or numeric string; non-finite/non-numeric ignored) → `pn_numeric_set_value`. Painter (`pn-numeric.c` gui) rounds half-away-from-zero to `decimal-places`, lays out `[sign][int digits][.][frac digits]`. Leading integer zeros render as blank cells (`" 1.23"`, not `"001.23"`); last integer cell always lights; sign cell blank when non-negative. Unlit segments paint as ghosts so the panel always reads as an LED face. Overload (int part > 10^digits−1) lights every digit as the centre `g` bar (dashes). Before the first message: blank screen (ghosts only). `paint_plot_corner_radius = 9.0`, `paint_plot_skip_zoom = TRUE`.
 
 **Gotchas** — `has_value` latches on the first numeric message so a fresh node reads blank rather than `0.00`. Repaint only when the stored value differs (rounding-resolution-aware in practice via the painter).
 
@@ -116,7 +116,7 @@ These ten core nodes are **pure sinks**: each consumes a `PnMessage` and renders
 
 ## LED
 
-**Purpose** — A status indicator shaped like a 5 mm through-hole LED in a black panel-mount bracket, drawn inset on the right of the node header. Four behaviour modes. `lib/pn-led.c:230` (`receive`).
+**Purpose** — A status indicator shaped like a 5 mm through-hole LED in a black panel-mount bracket, drawn inset on the right of the node header. Four behaviour modes. `lib/pn-led.c:218` (`receive`).
 
 **When to use** — Heartbeat / liveness / latched-state lamp at the end of a pipeline. **Flash** after a filter to see messages still flow; a level-driven mode after a Threshold/Comparator to show a latched on/off (Steady = quiet, Blink Slow = heartbeat, Blink Fast = draw the eye to a fault). Vs the numeric/gauge sinks: a single boolean/activity indicator, not a value readout.
 
@@ -124,7 +124,7 @@ These ten core nodes are **pure sinks**: each consumes a `PnMessage` and renders
 
 **Settings** (`pn-led.c:430`+) — `mode` (enum `PnLedMode`: Flash / Steady (level) / Blink Slow / Blink Fast, default **Flash**). `color` (lit colour, default bright green `{0.20,0.85,0.30}`; unlit face is always neutral grey). `hold-ms` (uint, floor **100**, default **250**, max 3600000) — minimum lit time after the most-recent message in **Flash mode only**; the timer resets on every message so a steady stream stays lit. The settings dialog greys out `hold-ms` unless mode == Flash (`pn_settings_schema_enable_when_eq`).
 
-**Renders** — **Flash**: every `receive` (re)arms a `hold_ms` off-timer and lights the lamp (activity blink); ignores `data.value`. **Steady / Blink Slow / Blink Fast** are level-driven: they read `data.value` (int/double) and latch **on when `value > 0.5`**, off at/below; a message with no numeric value leaves the latch as-is. Steady holds the level; Blink Slow oscillates ~1 Hz (500 ms half-period), Blink Fast ~4 Hz (125 ms). cairo dome + bracket + glow in the gui tier (`paint_header_overlay`).
+**Renders** — **Flash**: every `receive` (re)arms a `hold_ms` off-timer and lights the lamp (activity blink); ignores `data.value`. **Steady / Blink Slow / Blink Fast** are level-driven: they read `data.value` (int/double/numeric string) and latch **on when `value > 0.5`**, off at/below; a message with no numeric value leaves the latch as-is. Steady holds the level; Blink Slow oscillates ~1 Hz (500 ms half-period), Blink Fast ~4 Hz (125 ms). cairo dome + bracket + glow in the gui tier (`paint_header_overlay`).
 
 **Gotchas** — Boolean encoding is the standard `value > 0.5` midpoint test (matches Threshold/Comparator). At most one timer (off-timer or blink-tick) is ever scheduled. Switching modes resets to a clean dark lamp (cancels timers, drops the latch). 100 ms floor guarantees visibility on a 60 Hz display. Panel-applet mirrored.
 

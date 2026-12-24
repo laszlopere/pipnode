@@ -45,7 +45,8 @@ and the default.
 <code>data.value</code>: it lights when the value is above the
 0.5&nbsp;midpoint and goes dark at or below it (the same
 boolean-on-<code>value</code> convention <code>Threshold</code> and
-<code>Comparator</code> emit).  A message that carries no numeric
+<code>Comparator</code> emit).  A number that arrives as a string
+(<code>"1"</code>) counts as that number.  A message that carries no numeric
 <code>value</code> leaves the lamp where it is.  No timer is involved,
 so the lamp holds its level until the next value arrives.
 </p>

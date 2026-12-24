@@ -1307,7 +1307,7 @@
                Analog Meter handles this already.
     [x] 97.3.  Inject with an empty text refuses to fire; let it send its
                value, as a number-only setpoint needs no text.
-    [ ] 97.4.  Threshold, Comparator, LED and Numeric ignore a number that
+    [x] 97.4.  Threshold, Comparator, LED and Numeric ignore a number that
                arrives as a string ("21.5"); the Dial accepts it.
     [ ] 97.5.  Comparator: name its inputs A and B instead of value1, value2.
 

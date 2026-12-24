@@ -41,8 +41,9 @@ emits on every crossing.
 The first message that carries a numeric <code>value</code> establishes
 the initial state (on if at or above the threshold, off otherwise) and
 is always forwarded, since there is no earlier output to compare it to.
-Messages without a numeric <code>value</code> are ignored and leave the
-state untouched.
+A number that arrives as a string (<code>"21.5"</code>) counts as that
+number. Messages without a numeric <code>value</code> are ignored and
+leave the state untouched.
 </p>
 <p>
 To get the opposite, on <em>below</em> the threshold, put an

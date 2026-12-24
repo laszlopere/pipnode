@@ -181,6 +181,31 @@ test_blink_modes_are_still_sinks (void)
     }
 }
 
+static void
+test_steady_reads_numeric_string (void)
+{
+    PnNode    *node = PN_NODE (pn_led_new ());
+    PnMessage *msg  = pn_message_new (NULL, NULL);
+
+    g_object_set (node, "mode", PN_LED_MODE_STEADY, NULL);
+
+    pn_message_set_string (msg, "value", "1");
+    pn_node_receive_message (node, msg);
+    PN_CHECK (pn_led_get_lit (PN_LED (node)));
+
+    /* Not a number: the lamp stays as it is. */
+    pn_message_set_string (msg, "value", "off");
+    pn_node_receive_message (node, msg);
+    PN_CHECK (pn_led_get_lit (PN_LED (node)));
+
+    pn_message_set_string (msg, "value", "0.0");
+    pn_node_receive_message (node, msg);
+    PN_CHECK_FALSE (pn_led_get_lit (PN_LED (node)));
+
+    g_object_unref (msg);
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -191,5 +216,6 @@ main (int argc, char **argv)
     pn_test_add ("mode_default_round_trip",   test_mode_default_and_round_trip);
     pn_test_add ("steady_is_still_a_sink",    test_steady_is_still_a_sink);
     pn_test_add ("blink_modes_are_sinks",     test_blink_modes_are_still_sinks);
+    pn_test_add ("steady_numeric_string",     test_steady_reads_numeric_string);
     return pn_test_run ();
 }

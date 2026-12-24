@@ -97,8 +97,8 @@ test_negative_value (void)
     g_object_unref (nm);
 }
 
-/* An int64 value decodes the same as a double; a non-numeric value is
- * ignored and leaves the previous reading intact. */
+/* An int64 value decodes the same as a double; so does a number in
+ * a string; a non-numeric value is ignored and leaves the previous reading intact. */
 static void
 test_value_types (void)
 {
@@ -114,14 +114,22 @@ test_value_types (void)
     pn_numeric_get_paint_state (nm, &st);
     PN_CHECK         (st.value == -7.0);
 
-    /* A string value is ignored — the previous reading survives. */
+    m = pn_message_new (NULL, NULL);
+    pn_message_set_string (m, "value", "21.5");
+    pn_node_receive_message (PN_NODE (nm), m);
+    g_object_unref (m);
+
+    pn_numeric_get_paint_state (nm, &st);
+    PN_CHECK         (st.value == 21.5);
+
+    /* Any other string is ignored — the previous reading survives. */
     m = pn_message_new (NULL, NULL);
     pn_message_set_string (m, "value", "soon");
     pn_node_receive_message (PN_NODE (nm), m);
     g_object_unref (m);
 
     pn_numeric_get_paint_state (nm, &st);
-    PN_CHECK         (st.value == -7.0);
+    PN_CHECK         (st.value == 21.5);
 
     g_object_unref (nm);
 }

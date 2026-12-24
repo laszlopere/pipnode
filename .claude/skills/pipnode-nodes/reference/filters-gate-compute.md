@@ -6,7 +6,7 @@ Filters are `PnNode` subclasses that sit *inline* on a wire: they all set both `
 
 ## Comparator
 
-**Purpose** — Two-input ordering comparator with hysteresis: latches the last numeric `data.value` on each of two inputs (A, B) and tracks one on/off state answering "is A ≥ B?". Emits only on state change. (`lib/pn-comparator.c:92` receive.)
+**Purpose** — Two-input ordering comparator with hysteresis: latches the last numeric `data.value` on each of two inputs (A, B) and tracks one on/off state answering "is A ≥ B?". Emits only on state change. (`lib/pn-comparator.c:69` receive.)
 
 **When to use** — Compare two live streams against each other (e.g. tank-A level vs tank-B level, temperature vs setpoint that itself arrives on a wire). The live-reference sibling of **Threshold**, which compares against a *fixed* number instead of a second stream. Use **Filter** instead when you need a non-numeric or multi-field predicate.
 
@@ -15,7 +15,7 @@ Filters are `PnNode` subclasses that sit *inline* on a wire: they all set both `
 **Settings**
 - `hysteresis` (double, 0.0–1e9, default **0.0**): dead-band width centered on equality A==B. State turns on when A reaches `B + hysteresis/2`, off when A drops below `B − hysteresis/2`. 0 = plain "A ≥ B" on every crossing.
 
-**Behaviour** — Reads `data.value` (must be int64 or double) on the arriving input; non-numeric → ignored, state and latches untouched. No comparison until *both* inputs have carried a number; the message completing the pair sets the initial state (A ≥ B → on) and is always forwarded. Thereafter forwards only when the boolean state flips.
+**Behaviour** — Reads `data.value` (int64, double or numeric string) on the arriving input; non-numeric → ignored, state and latches untouched. No comparison until *both* inputs have carried a number; the message completing the pair sets the initial state (A ≥ B → on) and is always forwarded. Thereafter forwards only when the boolean state flips.
 
 **Writes** — On emit, overwrites `data.value` to 1.0 (A ≥ B) / 0.0 (A < B). Topic, id, other members untouched. Does **not** set `data.success`/`data.output`.
 
@@ -195,7 +195,7 @@ Filters are `PnNode` subclasses that sit *inline* on a wire: they all set both `
 
 ## Threshold
 
-**Purpose** — Schmitt-trigger comparator against a fixed number: tracks one on/off state from `data.value` vs a constant threshold (with hysteresis), forwards only on state change. (`lib/pn-threshold.c:89` receive.)
+**Purpose** — Schmitt-trigger comparator against a fixed number: tracks one on/off state from `data.value` vs a constant threshold (with hysteresis), forwards only on state change. (`lib/pn-threshold.c:66` receive.)
 
 **When to use** — Trip an output when a single reading crosses a fixed level (temp ≥ 30 → on) with chatter suppression. The fixed-reference sibling of **Comparator** (which compares two live streams). Use **Filter** for non-rewriting / multi-condition gating.
 
@@ -205,7 +205,7 @@ Filters are `PnNode` subclasses that sit *inline* on a wire: they all set both `
 - `threshold` (double, −1e9–1e9, default **0.0**): value at/above which output is on.
 - `hysteresis` (double, 0.0–1e9, default **0.0**): dead-band centered on the threshold. On when `value ≥ threshold + hysteresis/2`, off when `value < threshold − hysteresis/2`. 0 = plain "value ≥ threshold" on every crossing.
 
-**Behaviour** — Reads `data.value` (int64/double); non-numeric → ignored, state held. First numeric message sets initial state (≥ threshold → on) and always emits. Thereafter forwards only when the state flips.
+**Behaviour** — Reads `data.value` (int64/double/numeric string); non-numeric → ignored, state held. First numeric message sets initial state (≥ threshold → on) and always emits. Thereafter forwards only when the state flips.
 
 **Writes** — On emit, overwrites `data.value` to 1.0 (on) / 0.0 (off). Topic/id/other members untouched. Does **not** set `data.success`/`data.output`.
 

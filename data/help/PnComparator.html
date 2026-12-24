@@ -43,7 +43,8 @@ every crossing.
 No comparison happens until <em>both</em> inputs have carried at least
 one numeric <code>value</code>; the message that completes the pair
 establishes the initial state (on if A&nbsp;&ge;&nbsp;B, off otherwise)
-and is always forwarded. A message without a numeric <code>value</code>
+and is always forwarded. A number that arrives as a string
+(<code>"21.5"</code>) counts as that number. A message without a numeric <code>value</code>
 is ignored and leaves the latched values and state untouched.
 </p>
 <table>

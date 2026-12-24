@@ -203,6 +203,25 @@ test_non_numeric_value_ignored (void)
     g_object_unref (node);
 }
 
+/* A number that arrives as a string counts as that number. */
+static void
+test_numeric_string (void)
+{
+    Recorder   rec;
+    PnNode    *node = make_node (0.0, &rec);
+    PnMessage *m    = pn_message_new (NULL, NULL);
+
+    pn_message_set_string (m, "value", "21.5");
+    pn_node_receive_message_on_input (node, m, 0);
+    g_object_unref (m);
+
+    feed (node, 1, 22.0);  /* 21.5 < 22 -> 0.0 */
+    PN_CHECK_CMPINT (rec.count, ==, 1);
+    PN_CHECK_NEAR   (rec.seen[0], 0.0, 1e-9);
+
+    g_object_unref (node);
+}
+
 /* The forwarded message keeps its topic and unrelated data members;
  * only "value" is rewritten to the boolean state. */
 static void
@@ -290,6 +309,7 @@ main (int argc, char **argv)
     pn_test_add ("hysteresis_holds",    test_hysteresis_holds_state);
     pn_test_add ("moving_reference",    test_moving_reference_flips);
     pn_test_add ("non_numeric_ignored", test_non_numeric_value_ignored);
+    pn_test_add ("numeric_string",      test_numeric_string);
     pn_test_add ("preserves_members",   test_preserves_other_members);
     pn_test_add ("multi_input_footprint", test_multi_input_footprint);
     pn_test_add ("input_names",         test_input_names);

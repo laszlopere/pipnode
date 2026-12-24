@@ -59,30 +59,6 @@ enum {
 static GParamSpec *props[N_PROPS];
 
 /* ------------------------------------------------------------------ */
-/*  Helpers                                                            */
-/* ------------------------------------------------------------------ */
-
-/** Pull a number out of @message under "value".  Returns %TRUE only
- *  when the member exists and holds a numeric JSON value (int or
- *  double); @out is left untouched otherwise. */
-static gboolean
-read_value (PnMessage *message, gdouble *out)
-{
-    JsonNode *node = pn_message_get_member (message, "value");
-    GType     vt;
-
-    if (node == NULL || !JSON_NODE_HOLDS_VALUE (node))
-        return FALSE;
-
-    vt = json_node_get_value_type (node);
-    if (vt != G_TYPE_DOUBLE && vt != G_TYPE_INT64)
-        return FALSE;
-
-    *out = json_node_get_double (node);
-    return TRUE;
-}
-
-/* ------------------------------------------------------------------ */
 /*  Receive                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -97,7 +73,7 @@ pn_threshold_receive (
     gboolean     next;
 
     /* No usable number to compare — stay silent and keep our state. */
-    if (!read_value (message, &value))
+    if (!pn_message_get_number (message, "value", &value))
         return;
 
     if (!self->has_state)

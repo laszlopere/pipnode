@@ -71,6 +71,43 @@ test_numeric_string_value_passes (void)
 }
 
 static void
+test_get_number (void)
+{
+    static const struct { const gchar *text; gboolean ok; gdouble v; } cases[] = {
+        { "21.5",  TRUE,  21.5 },
+        { "-3",    TRUE,  -3.0 },
+        { "0x1f",  TRUE,  31.0 },
+        { " 7\n",  TRUE,  7.0  },
+        { "",      FALSE, 0.0  },
+        { "hot",   FALSE, 0.0  },
+        { "21.5C", FALSE, 0.0  },
+        { "--5",   FALSE, 0.0  },
+        { "nan",   FALSE, 0.0  },
+        { "inf",   FALSE, 0.0  },
+    };
+    g_autoptr (PnMessage) m = pn_message_new (NULL, "test");
+    gdouble               v = -1.0;
+
+    PN_CHECK_FALSE (pn_message_get_number (m, "value", &v));
+    pn_message_set_boolean (m, "value", TRUE);
+    PN_CHECK_FALSE (pn_message_get_number (m, "value", &v));
+    PN_CHECK (v == -1.0);
+
+    pn_message_set_double (m, "value", 2.5);
+    PN_CHECK (pn_message_get_number (m, "value", &v) && v == 2.5);
+    pn_message_set_int64 (m, "value", 4);
+    PN_CHECK (pn_message_get_number (m, "value", &v) && v == 4.0);
+
+    for (guint i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        v = -1.0;
+        pn_message_set_string (m, "value", cases[i].text);
+        PN_CHECK (pn_message_get_number (m, "value", &v) == cases[i].ok);
+        PN_CHECK (v == (cases[i].ok ? cases[i].v : -1.0));
+    }
+}
+
+static void
 check_missing (const gchar *to_remove)
 {
     g_autoptr (PnMessage)  m   = make_well_formed ();
@@ -331,6 +368,7 @@ main (int argc, char **argv)
 
     pn_test_add ("vec_set_writes_marker",     test_set_writes_marker);
     pn_test_add ("vec_resolve_identity",      test_resolve_identity);
+    pn_test_add ("get_number",                test_get_number);
     pn_test_add ("vec_clone_shares_buffer",   test_clone_shares_buffer);
     pn_test_add ("vec_serialize_descriptor",  test_serialize_descriptor_only);
     pn_test_add ("vec_serialize_roundtrip",   test_serialize_full_roundtrip);

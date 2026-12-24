@@ -178,6 +178,23 @@ void          pn_message_set_member     (PnMessage   *self,
 JsonNode     *pn_message_get_member     (PnMessage   *self,
                                          const gchar *name);
 
+/**
+ * pn_message_get_number:
+ * @self: the message
+ * @name: member name
+ * @out:  (out): the number
+ *
+ * Read a member as a number: a JSON number, or a string that holds
+ * exactly one ("21.5", "0x1f"), which many devices and JSON-RPC
+ * services send.  Blanks around the number are allowed.  Strings that
+ * spell "nan" or "inf" are not numbers, and neither are booleans.
+ *
+ * Returns: %TRUE when there is a number; otherwise @out is untouched.
+ */
+gboolean      pn_message_get_number     (PnMessage   *self,
+                                         const gchar *name,
+                                         gdouble     *out);
+
 /* ------------------------------------------------------------------ */
 /*  Large numeric vectors (out-of-band payloads, TODO #43)             */
 /*                                                                     */

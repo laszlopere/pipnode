@@ -17,6 +17,7 @@
 #include "config.h"
 #endif
 
+#include <math.h>
 #include <string.h>
 
 #include "pn-message.h"
@@ -567,6 +568,47 @@ pn_message_get_member (
         return NULL;
 
     return json_object_get_member (priv->data, name);
+}
+
+gboolean
+pn_message_get_number (
+        PnMessage   *self,
+        const gchar *name,
+        gdouble     *out)
+{
+    JsonNode *node = pn_message_get_member (self, name);
+    GType     vt;
+
+    g_return_val_if_fail (out != NULL, FALSE);
+
+    if (node == NULL || !JSON_NODE_HOLDS_VALUE (node))
+        return FALSE;
+
+    vt = json_node_get_value_type (node);
+    if (vt == G_TYPE_DOUBLE || vt == G_TYPE_INT64)
+    {
+        *out = json_node_get_double (node);
+        return TRUE;
+    }
+
+    if (vt == G_TYPE_STRING)
+    {
+        const gchar *text = json_node_get_string (node);
+        gchar       *end  = NULL;
+        gdouble      v    = g_ascii_strtod (text, &end);
+
+        if (end == text || !isfinite (v))
+            return FALSE;
+        while (g_ascii_isspace (*end))
+            end++;
+        if (*end != '\0')
+            return FALSE;
+
+        *out = v;
+        return TRUE;
+    }
+
+    return FALSE;
 }
 
 /* ------------------------------------------------------------------ */

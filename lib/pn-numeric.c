@@ -89,31 +89,6 @@ enum
 static GParamSpec *props[N_PROPS];
 
 /* ------------------------------------------------------------------ */
-/*  Helpers                                                            */
-/* ------------------------------------------------------------------ */
-
-/* Read the incoming number off data.value.  Accepts a double or an
- * int64.  Returns FALSE when there is no finite numeric value. */
-static gboolean
-read_value (PnMessage *message, gdouble *out)
-{
-    JsonNode *node = pn_message_get_member (message, "value");
-    GType     vt;
-
-    if (node == NULL || !JSON_NODE_HOLDS_VALUE (node))
-        return FALSE;
-
-    vt = json_node_get_value_type (node);
-    if (vt != G_TYPE_DOUBLE && vt != G_TYPE_INT64)
-        return FALSE;
-
-    *out = json_node_get_double (node);
-    if (!isfinite (*out))
-        return FALSE;
-    return TRUE;
-}
-
-/* ------------------------------------------------------------------ */
 /*  Receive                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -123,7 +98,8 @@ pn_numeric_receive (PnNode *node, PnMessage *message)
     PnNumeric *self = PN_NUMERIC (node);
     gdouble    value;
 
-    if (!read_value (message, &value))
+    if (!pn_message_get_number (message, "value", &value)
+        || !isfinite (value))
         return;   /* nothing numeric to show — leave the display as-is */
 
     pn_numeric_set_value (self, value);
