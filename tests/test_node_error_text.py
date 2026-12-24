@@ -87,9 +87,30 @@ def check_runner() -> None:
     print("runner: the error is printed once, with the name of the node")
 
 
+def check_loop() -> None:
+    def fmt(name: str) -> dict:
+        return {**node(name), "type": "PnFormat"}
+
+    got = run({"format": "pipnode", "version": 1,
+               "nodes": [{**node("Tick"), "type": "PnAutoInjector",
+                          "properties": {"period": 1.0}},
+                         fmt("Round"), fmt("About")],
+               "connections": [{"source": "Tick", "target": "Round"},
+                               {"source": "Round", "target": "About"},
+                               {"source": "About", "target": "Round"}]}, 4)
+    if got.returncode != 0:
+        fail(f"pipnode-run exited {got.returncode}: {got.stderr}")
+    lines = [l for l in got.stderr.splitlines() if "loop" in l]
+    if len(lines) != 1 or \
+       not lines[0].startswith("pipnode-run: Round: Message loop:"):
+        fail(f"a loop of wires printed {got.stderr!r}")
+    print("loop: told once, on a node of the loop")
+
+
 def main() -> None:
     os.environ.setdefault("NO_AT_BRIDGE", "1")
     check_runner()
+    check_loop()
     with PipnodeEditor.launch() as ed:
         check_editor(ed)
     print("PASS: a node in its error state tells what is wrong.")

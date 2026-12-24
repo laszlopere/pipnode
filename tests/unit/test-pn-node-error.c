@@ -19,7 +19,11 @@
  * No network, no display.  Pinned here: the text and the flag move
  * together, the bare flag of older nodes still works, both fields are
  * in place when either notification arrives, nothing is notified when
- * nothing changes, and nothing of it reaches the save file. */
+ * nothing changes, and nothing of it reaches the save file.
+ *
+ * Also the loop guard: a loop of wires marks a node on it and no node
+ * beside it, the node's own error does not touch that mark, and the mark
+ * goes when a message gets through or the loop is cut. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -178,6 +182,215 @@ test_not_saved (void)
     g_object_unref (flow);
 }
 
+/* ---- the loop guard ---- */
+
+/* Passes every message on, unless its gate is shut, and reports itself
+ * healthy on each, the way many nodes do. */
+#define TEST_TYPE_RELAY (test_relay_get_type ())
+G_DECLARE_FINAL_TYPE (TestRelay, test_relay, TEST, RELAY, PnNode)
+
+struct _TestRelay
+{
+    PnNode   parent_instance;
+    gboolean shut;
+    guint    n_received;
+};
+
+G_DEFINE_TYPE (TestRelay, test_relay, PN_TYPE_NODE)
+
+static void
+test_relay_receive (PnNode *node, PnMessage *message)
+{
+    TestRelay *self = TEST_RELAY (node);
+
+    self->n_received++;
+    if (!self->shut)
+        pn_node_emit_message (node, message);
+    pn_node_set_error (node, NULL);
+}
+
+static void
+test_relay_class_init (TestRelayClass *klass)
+{
+    PN_NODE_CLASS (klass)->receive = test_relay_receive;
+}
+
+static void
+test_relay_init (TestRelay *self)
+{
+    pn_node_set_class_name (PN_NODE (self), "Relay");
+}
+
+/* A <-> B, and Beside hanging off B. */
+typedef struct
+{
+    PnFlow    *flow;
+    TestRelay *a, *b, *beside;
+    PnWire    *back;            /* B -> A, borrowed */
+} Loop;
+
+static TestRelay *
+add_relay (PnFlow *flow)
+{
+    TestRelay *relay = g_object_new (TEST_TYPE_RELAY, NULL);
+
+    pn_flow_add_node (flow, PN_NODE (relay));
+    g_object_unref (relay);     /* the flow holds it */
+    return relay;
+}
+
+static PnWire *
+add_wire (PnFlow *flow, TestRelay *from, TestRelay *to)
+{
+    PnWire *wire = pn_wire_new (PN_NODE (from), PN_NODE (to));
+
+    pn_wire_store_add (pn_flow_get_wires (flow), wire);
+    g_object_unref (wire);
+    return wire;
+}
+
+static void
+loop_init (Loop *loop)
+{
+    loop->flow   = pn_flow_new ();
+    loop->a      = add_relay (loop->flow);
+    loop->b      = add_relay (loop->flow);
+    loop->beside = add_relay (loop->flow);
+    add_wire (loop->flow, loop->a, loop->b);
+    add_wire (loop->flow, loop->b, loop->beside);
+    loop->back = add_wire (loop->flow, loop->b, loop->a);
+}
+
+static void
+send (TestRelay *relay)
+{
+    PnMessage *message = pn_message_new (NULL, NULL);
+
+    pn_node_receive_message (PN_NODE (relay), message);
+    g_object_unref (message);
+}
+
+static gboolean
+is_marked (TestRelay *relay)
+{
+    const gchar *text = pn_node_get_error (PN_NODE (relay));
+
+    return pn_node_get_has_error (PN_NODE (relay)) &&
+           text != NULL && strstr (text, "loop") != NULL;
+}
+
+static void
+test_loop_marks_node (void)
+{
+    Loop loop;
+    Seen seen = { 0 };
+
+    loop_init (&loop);
+    send (loop.a);
+
+    /* 256 receives, then the guard stops the one going into A. */
+    PN_CHECK_CMPINT (loop.a->n_received, ==, 128);
+    PN_CHECK_CMPINT (loop.b->n_received, ==, 128);
+    PN_CHECK       (is_marked (loop.a));
+    PN_CHECK_FALSE (pn_node_get_has_error (PN_NODE (loop.b)));
+    PN_CHECK_FALSE (pn_node_get_has_error (PN_NODE (loop.beside)));
+    PN_CHECK_CMPINT (pn_node_get_log (PN_NODE (loop.a))->len, ==, 1);
+
+    /* Around again: still marked, and quietly so. */
+    watch (PN_NODE (loop.a), &seen);
+    send (loop.a);
+    PN_CHECK        (is_marked (loop.a));
+    PN_CHECK_CMPINT (seen.n_flag, ==, 0);
+    PN_CHECK_CMPINT (seen.n_text, ==, 0);
+    PN_CHECK_CMPINT (pn_node_get_log (PN_NODE (loop.a))->len, ==, 1);
+
+    g_object_unref (loop.flow);
+}
+
+static void
+test_loop_and_own_error (void)
+{
+    Loop    loop;
+    PnNode *a;
+
+    loop_init (&loop);
+    a = PN_NODE (loop.a);
+    send (loop.a);
+
+    pn_node_set_error (a, "its own");
+    PN_CHECK (is_marked (loop.a));
+    pn_node_set_error (a, NULL);
+    PN_CHECK (is_marked (loop.a));
+
+    /* The node's own error comes to light again after the loop. */
+    pn_node_set_error (a, "its own");
+    pn_node_forget_loop (a);
+    PN_CHECK        (pn_node_get_has_error (a));
+    PN_CHECK_CMPSTR (pn_node_get_error (a), ==, "its own");
+
+    g_object_unref (loop.flow);
+}
+
+static void
+test_loop_ends (void)
+{
+    Loop loop;
+
+    loop_init (&loop);
+
+    /* A message gets through. */
+    send (loop.a);
+    PN_CHECK (is_marked (loop.a));
+    loop.b->shut = TRUE;
+    send (loop.a);
+    PN_CHECK_FALSE (pn_node_get_has_error (PN_NODE (loop.a)));
+
+    /* A node on the loop is disabled. */
+    loop.b->shut = FALSE;
+    send (loop.a);
+    PN_CHECK (is_marked (loop.a));
+    pn_node_set_disabled (PN_NODE (loop.b), TRUE);
+    PN_CHECK_FALSE (pn_node_get_has_error (PN_NODE (loop.a)));
+
+    /* A wire of the loop is removed. */
+    pn_node_set_disabled (PN_NODE (loop.b), FALSE);
+    send (loop.a);
+    PN_CHECK (is_marked (loop.a));
+    pn_wire_store_remove (pn_flow_get_wires (loop.flow), loop.back);
+    PN_CHECK_FALSE (pn_node_get_has_error (PN_NODE (loop.a)));
+
+    g_object_unref (loop.flow);
+}
+
+/* No loop, only more nodes in a row than the guard lets through. */
+static void
+test_long_chain (void)
+{
+    PnFlow      *flow = pn_flow_new ();
+    TestRelay   *relays[258];
+    const gchar *text;
+    guint        i;
+
+    for (i = 0; i < G_N_ELEMENTS (relays); i++)
+    {
+        relays[i] = add_relay (flow);
+        if (i > 0)
+            add_wire (flow, relays[i - 1], relays[i]);
+    }
+
+    send (relays[0]);
+    PN_CHECK_CMPINT (relays[255]->n_received, ==, 1);
+    PN_CHECK_CMPINT (relays[256]->n_received, ==, 0);
+    PN_CHECK_FALSE  (pn_node_get_has_error (PN_NODE (relays[255])));
+    PN_CHECK        (pn_node_get_has_error (PN_NODE (relays[256])));
+    PN_CHECK_FALSE  (pn_node_get_has_error (PN_NODE (relays[257])));
+
+    text = pn_node_get_error (PN_NODE (relays[256]));
+    PN_CHECK (text != NULL && strstr (text, "loop") == NULL);
+
+    g_object_unref (flow);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -186,5 +399,9 @@ main (int argc, char **argv)
     pn_test_add ("bare_flag",     test_bare_flag);
     pn_test_add ("notify",        test_notify);
     pn_test_add ("not_saved",     test_not_saved);
+    pn_test_add ("loop_marks_node",    test_loop_marks_node);
+    pn_test_add ("loop_and_own_error", test_loop_and_own_error);
+    pn_test_add ("loop_ends",          test_loop_ends);
+    pn_test_add ("long_chain",         test_long_chain);
     return pn_test_run ();
 }

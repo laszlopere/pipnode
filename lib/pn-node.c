@@ -216,6 +216,14 @@ typedef struct
     /* What is wrong, for people to read, while has_error is set; %NULL
      * when the node gave no reason.  As transient as the flag. */
     gchar   *error_text;
+    /* The loop guard dropped a message on its way into this node.  Kept
+     * apart from the node's own error, which the node may clear at any
+     * time; while it stands it is the error the node shows.  Points to a
+     * static text, %NULL when there is nothing to tell. */
+    const gchar *guard_text;
+    /* How many receive() calls of this node are on the stack.  More than
+     * one means the wires lead back to it. */
+    gint     receiving;
     /* Transient "this node is doing work" indicator (TODO #42).  A
      * refcount, not a bool, so concurrent / overlapping work items — a
      * node may run several worker threads — compose: busy_count > 0 means
@@ -433,10 +441,10 @@ pn_node_get_property (
         g_value_set_boolean (value, priv->disabled);
         break;
     case PROP_HAS_ERROR:
-        g_value_set_boolean (value, priv->has_error);
+        g_value_set_boolean (value, pn_node_get_has_error (self));
         break;
     case PROP_ERROR_TEXT:
-        g_value_set_string (value, priv->error_text);
+        g_value_set_string (value, pn_node_get_error (self));
         break;
     case PROP_WORKSHEET:
         g_value_set_string (value, priv->worksheet);
@@ -799,6 +807,8 @@ pn_node_init (PnNode *self)
     priv->disabled   = FALSE;
     priv->has_error  = FALSE;
     priv->error_text = NULL;
+    priv->guard_text = NULL;
+    priv->receiving  = 0;
     g_mutex_init (&priv->processing_lock);
     priv->busy_count       = 0;
     priv->busy_since_us    = 0;
@@ -948,6 +958,23 @@ pn_node_get_last_output_message (PnNode *self)
 
 static __thread int pn_node_dispatch_depth = 0;
 
+/* TRUE while some node is on the dispatch stack twice, that is, while
+ * the message being dispatched has come around a loop. */
+static __thread gboolean pn_node_dispatch_looped = FALSE;
+
+/* Messages the loop guard has dropped so far on this thread.  A node
+ * whose receive() leaves it unchanged was not part of a runaway loop. */
+static __thread guint pn_node_dispatch_dropped = 0;
+
+#define PN_NODE_LOOP_TEXT \
+    "Message loop: the wires lead back to this node, so its message was " \
+    "dropped after " G_STRINGIFY (PN_NODE_MAX_DISPATCH_DEPTH) " steps."
+#define PN_NODE_CHAIN_TEXT \
+    "Message dropped: it has already passed through " \
+    G_STRINGIFY (PN_NODE_MAX_DISPATCH_DEPTH) " nodes in a row."
+
+static void pn_node_set_guard_text (PnNode *self, const gchar *text);
+
 /* Index of the input port the message currently being dispatched
  * arrived on.  Valid only for the duration of a #PnNodeClass.receive
  * call; a multi-input node reads it through pn_node_current_input().
@@ -973,26 +1000,33 @@ pn_node_receive_message_on_input (
      * until it overflows.  Counting the depth on the way in lets us
      * drop the runaway call instead of crashing.  Async paths reset
      * the counter naturally because their later emit comes from a
-     * main-loop callback on a freshly unwound stack. */
-    if (pn_node_dispatch_depth >= PN_NODE_MAX_DISPATCH_DEPTH)
-    {
-        g_warning ("pn_node_receive_message: dispatch depth exceeded "
-                   "%d on \"%s\" — suspected message loop, dropping",
-                   PN_NODE_MAX_DISPATCH_DEPTH,
-                   pn_node_get_name (self));
-        return;
-    }
-
-    /* Disabled nodes ignore their input — both the side effects of
-     * processing and any downstream emission are suppressed. */
+     * main-loop callback on a freshly unwound stack.
+     *
+     * Disabled nodes ignore their input — both the side effects of
+     * processing and any downstream emission are suppressed — so there
+     * is nothing to guard on them. */
     priv = pn_node_get_instance_private (self);
     if (priv->disabled)
         return;
 
+    if (pn_node_dispatch_depth >= PN_NODE_MAX_DISPATCH_DEPTH)
+    {
+        pn_node_dispatch_dropped++;
+        /* A node that merely hangs off a loop has nothing wrong with it:
+         * it got the message on every round before this one. */
+        if (priv->receiving > 0)
+            pn_node_set_guard_text (self, PN_NODE_LOOP_TEXT);
+        else if (!pn_node_dispatch_looped)
+            pn_node_set_guard_text (self, PN_NODE_CHAIN_TEXT);
+        return;
+    }
+
     klass = PN_NODE_GET_CLASS (self);
     if (klass->receive != NULL)
     {
-        const gint prev_input = pn_node_current_input_idx;
+        const gint     prev_input   = pn_node_current_input_idx;
+        const gboolean prev_looped  = pn_node_dispatch_looped;
+        const guint    prev_dropped = pn_node_dispatch_dropped;
 
         pn_node_current_input_idx = input;
         /* Latch this input's value for the worksheet readout and — when the
@@ -1001,6 +1035,8 @@ pn_node_receive_message_on_input (
          * nodes). */
         pn_node_latch_inputs (self, message, input);
         pn_node_dispatch_depth++;
+        if (priv->receiving++ > 0)
+            pn_node_dispatch_looped = TRUE;
         /* Bracket the handler with the processing indicator (TODO #42) so
          * every synchronous node lights up for free while its receive runs
          * — honest, since the work really is executing here.  Nested
@@ -1012,7 +1048,12 @@ pn_node_receive_message_on_input (
         klass->receive (self, message);
         pn_node_processing_end (self);
         pn_node_dispatch_depth--;
+        pn_node_dispatch_looped = prev_looped;
         pn_node_current_input_idx = prev_input;
+        /* Judged when the outermost call returns: a message went all the
+         * way through, so the loop is gone. */
+        if (--priv->receiving == 0 && pn_node_dispatch_dropped == prev_dropped)
+            pn_node_set_guard_text (self, NULL);
     }
 }
 
@@ -1946,7 +1987,7 @@ pn_node_get_has_error (PnNode *self)
     PnNodePrivate *priv;
     g_return_val_if_fail (PN_IS_NODE (self), FALSE);
     priv = pn_node_get_instance_private (self);
-    return priv->has_error;
+    return priv->has_error || priv->guard_text != NULL;
 }
 
 const gchar *
@@ -1955,23 +1996,34 @@ pn_node_get_error (PnNode *self)
     PnNodePrivate *priv;
     g_return_val_if_fail (PN_IS_NODE (self), NULL);
     priv = pn_node_get_instance_private (self);
-    return priv->error_text;
+    return priv->guard_text != NULL ? priv->guard_text : priv->error_text;
 }
 
-/* Take over a new error state.  Both fields are in place before either
- * notification goes out, so a handler of one reads the matching other. */
+/* Take over a new error state: the node's own (@has_error and @text) and
+ * the loop guard's (@guard_text, a static string).  All of it is in place
+ * before either notification goes out, so a handler of one reads the
+ * matching other, and only what changed for a reader is notified. */
 static void
 pn_node_change_error (
         PnNode      *self,
         gboolean     has_error,
-        const gchar *text)
+        const gchar *text,
+        const gchar *guard_text)
 {
-    PnNodePrivate *priv         = pn_node_get_instance_private (self);
-    const gboolean flag_changed = (priv->has_error != has_error);
-    const gboolean text_changed = (g_strcmp0 (priv->error_text, text) != 0);
+    PnNodePrivate *priv     = pn_node_get_instance_private (self);
+    const gboolean old_flag = pn_node_get_has_error (self);
+    gchar         *old_text;
+    gboolean       text_changed;
 
-    priv->has_error = has_error;
-    if (text_changed)
+    if (priv->has_error == has_error && priv->guard_text == guard_text &&
+        g_strcmp0 (priv->error_text, text) == 0)
+        return;
+
+    old_text = g_strdup (pn_node_get_error (self));
+
+    priv->has_error  = has_error;
+    priv->guard_text = guard_text;
+    if (g_strcmp0 (priv->error_text, text) != 0)
     {
         /* Copied before the old one goes: @text may point into it. */
         gchar *copy = g_strdup (text);
@@ -1980,10 +2032,35 @@ pn_node_change_error (
         priv->error_text = copy;
     }
 
-    if (flag_changed)
+    text_changed = (g_strcmp0 (old_text, pn_node_get_error (self)) != 0);
+    g_free (old_text);
+
+    if (old_flag != pn_node_get_has_error (self))
         g_object_notify_by_pspec (G_OBJECT (self), props[PROP_HAS_ERROR]);
     if (text_changed)
         g_object_notify_by_pspec (G_OBJECT (self), props[PROP_ERROR_TEXT]);
+}
+
+/* Show (or with %NULL take back) what the loop guard has to tell. */
+static void
+pn_node_set_guard_text (PnNode *self, const gchar *text)
+{
+    PnNodePrivate *priv = pn_node_get_instance_private (self);
+
+    if (priv->guard_text == text)
+        return;
+
+    if (text != NULL)
+        pn_node_log_error (self, "%s", text);
+    pn_node_change_error (self, priv->has_error, priv->error_text, text);
+}
+
+void
+pn_node_forget_loop (PnNode *self)
+{
+    g_return_if_fail (PN_IS_NODE (self));
+
+    pn_node_set_guard_text (self, NULL);
 }
 
 void
@@ -1991,11 +2068,14 @@ pn_node_set_error (
         PnNode      *self,
         const gchar *text)
 {
+    PnNodePrivate *priv;
+
     g_return_if_fail (PN_IS_NODE (self));
 
+    priv = pn_node_get_instance_private (self);
     if (text != NULL && *text == '\0')
         text = NULL;
-    pn_node_change_error (self, text != NULL, text);
+    pn_node_change_error (self, text != NULL, text, priv->guard_text);
 }
 
 void
@@ -2009,7 +2089,8 @@ pn_node_set_has_error (
 
     priv = pn_node_get_instance_private (self);
     pn_node_change_error (self, !!has_error,
-                          has_error ? priv->error_text : NULL);
+                          has_error ? priv->error_text : NULL,
+                          priv->guard_text);
 }
 
 /* ------------------------------------------------------------------ */

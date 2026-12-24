@@ -1403,7 +1403,10 @@ entirely when no window is listening, which is why a headless
       painted red with a ❗. Point at it to read what is wrong in a
       tooltip. The same text is the node's <code>error-text</code>
       property over D-Bus, and <code>pipnode-run</code> prints it on
-      standard error.</li>
+      standard error. A node on a circle of wires is marked too when a
+      message goes around without end: Pipnode drops the message after
+      256 steps and marks the node it was about to enter. The mark goes
+      when the circle is cut or a message gets through.</li>
   <li><strong>Running headless.</strong> The companion
       <code>pipnode-run</code> binary loads a saved worksheet and
       runs the same message dispatch as the GUI without opening a

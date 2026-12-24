@@ -1135,6 +1135,18 @@ on_wire_store_wire_added_mark (
     on_store_changed_mark_modified (user_data);
 }
 
+/* A loop of wires may just have been cut.  The nodes the loop guard had
+ * marked may never get another message to clear the mark with, so take it
+ * back here; a loop that is still there marks its node again. */
+static void
+forget_loops (PnFlow *self)
+{
+    guint i;
+
+    for (i = 0; i < pn_node_store_get_length (self->nodes); i++)
+        pn_node_forget_loop (pn_node_store_get_node (self->nodes, i));
+}
+
 static void
 on_wire_store_wire_removed_mark (
         PnWireStore *store,
@@ -1143,6 +1155,7 @@ on_wire_store_wire_removed_mark (
         gpointer     user_data)
 {
     (void) store; (void) wire; (void) index;
+    forget_loops (PN_FLOW (user_data));
     on_store_changed_mark_modified (user_data);
 }
 
@@ -1189,7 +1202,14 @@ on_node_any_notify_mark (
      * very sweep emits does not recurse back into it. */
     if (g_strcmp0 (pspec->name, "tag") == 0 &&
         (PN_IS_JUMP_IN (object) || PN_IS_JUMP_OUT (object)))
+    {
         pn_jump_refresh_errors (PN_FLOW (user_data));
+        forget_loops (PN_FLOW (user_data));
+    }
+
+    /* A disabled node passes nothing on, which cuts a loop too. */
+    if (g_strcmp0 (pspec->name, "disabled") == 0)
+        forget_loops (PN_FLOW (user_data));
 
     /* Ignore purely cosmetic / live-status notifications so a node
      * settling into its runtime appearance after load does not flag the

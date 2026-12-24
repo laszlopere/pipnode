@@ -940,6 +940,18 @@ const gchar    *pn_node_get_error      (PnNode *self);
 void            pn_node_set_error      (PnNode *self, const gchar *text);
 
 /**
+ * pn_node_forget_loop:
+ * @self: the node
+ *
+ * Takes back the error the loop guard put on @self when it dropped a
+ * message that came around a loop of wires.  That error is kept apart
+ * from the node's own, so pn_node_set_error() does not clear it; it goes
+ * by itself with the next message that gets through.  #PnFlow calls this
+ * when a loop may have been cut, since no further message may come.
+ */
+void            pn_node_forget_loop    (PnNode *self);
+
+/**
  * pn_node_processing_begin:
  * @self: the node
  *
