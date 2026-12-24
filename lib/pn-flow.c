@@ -33,6 +33,7 @@
 #include "pn-debug.h"
 #include "pn-desktop-geometry.h"
 
+#include <gio/gio.h>
 #include <json-glib/json-glib.h>
 #include <math.h>
 #include <string.h>
@@ -3766,6 +3767,73 @@ flow_build_root (
     return root;
 }
 
+/* The file @path stands for: where the symbolic links lead when it is one,
+ * also when there is no file yet at the end of them. */
+static gchar *
+follow_links (const gchar *path, GError **error)
+{
+    gchar *file = g_strdup (path);
+    guint  n;
+
+    /* As many as the kernel follows. */
+    for (n = 0; n < 40 && g_file_test (file, G_FILE_TEST_IS_SYMLINK); n++)
+    {
+        gchar *target = g_file_read_link (file, error);
+
+        if (target == NULL)
+        {
+            g_free (file);
+            return NULL;
+        }
+
+        /* A relative link starts at the directory it is in. */
+        if (!g_path_is_absolute (target))
+        {
+            gchar *relative = target;
+            gchar *dir      = g_path_get_dirname (file);
+
+            target = g_build_filename (dir, relative, NULL);
+            g_free (dir);
+            g_free (relative);
+        }
+        g_free (file);
+        file = target;
+    }
+
+    if (g_file_test (file, G_FILE_TEST_IS_SYMLINK))
+    {
+        g_set_error (error, G_FILE_ERROR, G_FILE_ERROR_LOOP,
+                     "Too many symbolic links: %s", path);
+        g_clear_pointer (&file, g_free);
+    }
+    return file;
+}
+
+/* Write @text to @path in the way a user expects of saving: a symbolic
+ * link stays one, and a file that is there keeps its permissions.  GIO
+ * writes a new file and renames it over the old one, so a crash does not
+ * leave half a file; only where that would lose the owner or a hard link
+ * does it write into the old one.  It does so for symbolic links too,
+ * hence they are followed first. */
+static gboolean
+write_document (const gchar *path, const gchar *text, gsize length,
+                GError **error)
+{
+    gchar   *target = follow_links (path, error);
+    GFile   *file;
+    gboolean ok;
+
+    if (target == NULL)
+        return FALSE;
+
+    file = g_file_new_for_path (target);
+    ok   = g_file_replace_contents (file, text, length, NULL, FALSE,
+                                    G_FILE_CREATE_NONE, NULL, NULL, error);
+    g_object_unref (file);
+    g_free (target);
+    return ok;
+}
+
 gboolean
 pn_flow_save_to_file (
         PnFlow      *self,
@@ -3774,6 +3842,8 @@ pn_flow_save_to_file (
 {
     JsonGenerator *gen;
     JsonNode      *root;
+    gchar         *text;
+    gsize          length;
     gboolean       ok;
 
     g_return_val_if_fail (PN_IS_FLOW (self), FALSE);
@@ -3786,8 +3856,10 @@ pn_flow_save_to_file (
     json_generator_set_pretty (gen, TRUE);
     json_generator_set_indent (gen, 2);
 
-    ok = json_generator_to_file (gen, path, error);
+    text = json_generator_to_data (gen, &length);
+    ok   = write_document (path, text, length, error);
 
+    g_free (text);
     g_object_unref (gen);
     json_node_free (root);
 

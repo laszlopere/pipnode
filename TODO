@@ -1365,7 +1365,7 @@
                placeholder nodes are capped.
     [ ] 102.8.  A plugin with an empty name crashes the process: its node types
                stay registered after the module is closed.
-    [ ] 102.9.  Saving replaces a symbolic link by a regular file and turns the
+    [x] 102.9.  Saving replaces a symbolic link by a regular file and turns the
                mode 0600 into 0664.
     [ ] 102.10. A paste that fails leaves the nodes made before the failure.
     [ ] 102.11. Undo history: a redo while an edit is not yet committed drops

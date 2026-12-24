@@ -44,6 +44,8 @@
 #include <json-glib/json-glib.h>
 #include <glib/gstdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 /* Build a flow holding a single node and clear the dirty flag the add
  * itself raised, leaving a clean baseline for the caller to perturb. */
@@ -1976,6 +1978,174 @@ test_document_version (void)
     check_document_head ("\"version\": [2],",     "version is [2], not a whole");
 }
 
+/* ---- the file that is written ------------------------------------- */
+
+/* Saves a changed flow to @dir/@name and checks that this went well. */
+static void
+check_save (const gchar *dir, const gchar *name)
+{
+    PnFlow *flow = make_clean_flow (NULL);
+    gchar  *path = g_build_filename (dir, name, NULL);
+    GError *err  = NULL;
+
+    pn_flow_set_modified (flow, TRUE);
+    PN_CHECK (pn_flow_save_to_file (flow, path, &err));
+    PN_CHECK (err == NULL);
+    PN_CHECK_FALSE (pn_flow_is_modified (flow));
+    g_clear_error (&err);
+    g_object_unref (flow);
+
+    /* What was written is the document, read through @name. */
+    flow = pn_flow_new ();
+    PN_CHECK (pn_flow_load_from_file (flow, path, NULL));
+    PN_CHECK (pn_node_store_get_node (pn_flow_get_nodes (flow), 0) != NULL);
+    g_object_unref (flow);
+    g_free (path);
+}
+
+/* The permissions of @dir/@name itself, -1 when it is no regular file. */
+static gint
+file_mode (const gchar *dir, const gchar *name)
+{
+    gchar   *path = g_build_filename (dir, name, NULL);
+    GStatBuf st;
+    gint     mode = -1;
+
+    if (g_lstat (path, &st) == 0 && S_ISREG (st.st_mode))
+        mode = st.st_mode & 07777;
+    g_free (path);
+    return mode;
+}
+
+static void
+check_link (const gchar *dir, const gchar *name, const gchar *target)
+{
+    gchar *path = g_build_filename (dir, name, NULL);
+    gchar *is   = g_file_read_link (path, NULL);
+
+    PN_CHECK_CMPSTR (is, ==, target);
+    g_free (is);
+    g_free (path);
+}
+
+static void
+make_link (const gchar *dir, const gchar *name, const gchar *target)
+{
+    gchar *path = g_build_filename (dir, name, NULL);
+
+    PN_CHECK_CMPINT (symlink (target, path), ==, 0);
+    g_free (path);
+}
+
+static void
+remove_all (const gchar *dir, const gchar *const *names)
+{
+    for (; *names != NULL; names++)
+    {
+        gchar *path = g_build_filename (dir, *names, NULL);
+
+        g_remove (path);
+        g_free (path);
+    }
+    /* Fails when something was left behind, such as a temporary file. */
+    PN_CHECK_CMPINT (g_rmdir (dir), ==, 0);
+}
+
+static void
+test_save_keeps_mode (void)
+{
+    static const gchar *const names[] = { "a.json", NULL };
+    static const gint         modes[] = { 0600, 0640, 0664, 0755 };
+    gchar  *dir  = g_dir_make_tmp ("pn-flow-save-XXXXXX", NULL);
+    gchar  *path = g_build_filename (dir, "a.json", NULL);
+    mode_t  mask = umask (0002);
+    guint   i;
+
+    /* A new file follows the umask. */
+    check_save (dir, "a.json");
+    PN_CHECK_CMPINT (file_mode (dir, "a.json"), ==, 0664);
+
+    for (i = 0; i < G_N_ELEMENTS (modes); i++)
+    {
+        g_chmod (path, modes[i]);
+        check_save (dir, "a.json");
+        PN_CHECK_CMPINT (file_mode (dir, "a.json"), ==, modes[i]);
+    }
+
+    umask (mask);
+    remove_all (dir, names);
+    g_free (path);
+    g_free (dir);
+}
+
+static void
+test_save_through_links (void)
+{
+    static const gchar *const names[] = {
+        "abs.json", "rel.json", "chain.json", "new.json",
+        "sub/real.json", "sub/new.json", "sub", NULL
+    };
+    gchar *dir  = g_dir_make_tmp ("pn-flow-save-XXXXXX", NULL);
+    gchar *sub  = g_build_filename (dir, "sub", NULL);
+    gchar *real = g_build_filename (sub, "real.json", NULL);
+
+    g_mkdir (sub, 0700);
+    check_save (sub, "real.json");
+    g_chmod (real, 0600);
+
+    make_link (dir, "abs.json",   real);
+    make_link (dir, "rel.json",   "sub/real.json");
+    make_link (dir, "chain.json", "rel.json");
+    make_link (dir, "new.json",   "sub/new.json");
+
+    /* The real file is emptied each time: it is the one written to. */
+    PN_CHECK_CMPINT (truncate (real, 0), ==, 0);
+    check_save (dir, "abs.json");
+    check_link (dir, "abs.json", real);
+    PN_CHECK_CMPINT (file_mode (sub, "real.json"), ==, 0600);
+
+    PN_CHECK_CMPINT (truncate (real, 0), ==, 0);
+    check_save (dir, "chain.json");
+    check_link (dir, "chain.json", "rel.json");
+    check_link (dir, "rel.json",   "sub/real.json");
+    PN_CHECK_CMPINT (file_mode (sub, "real.json"), ==, 0600);
+
+    /* A link to a file that is not there yet makes that file. */
+    check_save (dir, "new.json");
+    check_link (dir, "new.json", "sub/new.json");
+    PN_CHECK (file_mode (sub, "new.json") != -1);
+
+    remove_all (dir, names);
+    g_free (real);
+    g_free (sub);
+    g_free (dir);
+}
+
+static void
+test_save_link_loop (void)
+{
+    static const gchar *const names[] = { "a.json", "b.json", NULL };
+    gchar  *dir  = g_dir_make_tmp ("pn-flow-save-XXXXXX", NULL);
+    gchar  *path = g_build_filename (dir, "a.json", NULL);
+    PnFlow *flow = make_clean_flow (NULL);
+    GError *err  = NULL;
+
+    make_link (dir, "a.json", "b.json");
+    make_link (dir, "b.json", "a.json");
+
+    pn_flow_set_modified (flow, TRUE);
+    PN_CHECK_FALSE (pn_flow_save_to_file (flow, path, &err));
+    PN_CHECK (g_error_matches (err, G_FILE_ERROR, G_FILE_ERROR_LOOP));
+    PN_CHECK (pn_flow_is_modified (flow));
+    check_link (dir, "a.json", "b.json");
+
+    g_clear_error (&err);
+    g_object_unref (flow);
+    remove_all (dir, names);
+    g_free (path);
+    g_free (dir);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2028,5 +2198,8 @@ main (int argc, char **argv)
     pn_test_add ("property_boolean",      test_property_boolean);
     pn_test_add ("document_format",       test_document_format);
     pn_test_add ("document_version",      test_document_version);
+    pn_test_add ("save_keeps_mode",       test_save_keeps_mode);
+    pn_test_add ("save_through_links",    test_save_through_links);
+    pn_test_add ("save_link_loop",        test_save_link_loop);
     return pn_test_run ();
 }

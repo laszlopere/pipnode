@@ -113,7 +113,10 @@ const gchar *const *pn_flow_get_load_problems (PnFlow *self);
  * @path: filesystem path to write to
  * @error: (out) (optional): location for a #GError
  *
- * Serialises the flow to JSON and writes it to @path.
+ * Serialises the flow to JSON and writes it to @path.  When @path is a
+ * symbolic link, the file it leads to is written and the link stays; a file
+ * that exists keeps its permissions, and one that is write-protected is not
+ * replaced but reported in @error.
  */
 gboolean     pn_flow_save_to_file   (PnFlow      *self,
                                      const gchar *path,
