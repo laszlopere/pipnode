@@ -33,6 +33,12 @@ Core nodes, by category:
 - [`reference/sinks.md`](reference/sinks.md) — **Sinks** (consume/visualise): Debug Print, Logger, Graph, XY Graph, Plot, Oscilloscope, Figure, Weather Report, Sun Path, Chat, Sound, Text to Speech, Notify, FileViewer, Text View, Table, Table View, Panel Display, Pipe Writer
 - [`reference/gui-displays-gauges.md`](reference/gui-displays-gauges.md) — **GUI/Displays & Gauges + indicator sinks**: Numeric, Segment16, Matrix57, DigitalClock, Label, AnalogClock, AnalogMeter, Dial, LED, Countdown
 
+A red node labelled with a type name above its own name is a **placeholder**
+(`lib/pn-placeholder.c`, not in the factory or palette): the document names a
+type that is not known here, usually because its plugin is not installed. It
+ignores messages, has the ports the document's wires are on, and its JSON entry
+is saved back unchanged.
+
 Bundled-plugin nodes (in-tree, under `plugins/`):
 
 - [`reference/plugins-tasmota.md`](reference/plugins-tasmota.md) — **Tasmota** (smart plugs/switches/sensors over MQTT): Power, Current, Voltage, Apparent Power, Reactive Power, Power Factor, Temperature, Humidity, Switch, Relay Command, Relay Status, Status, Status Request, Probe, Concentrator

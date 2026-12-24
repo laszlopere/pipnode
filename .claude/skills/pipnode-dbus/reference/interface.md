@@ -169,6 +169,9 @@ Far cheaper than dozens of per-node round-trips; round-trips the on-disk format.
 | `SetWorksheetJson` | `(s json)` | Replaces active sheet's nodes (parse-checked first). |
 | `ValidateJson` | `(s json) → (b ok, s error)` | Parses without applying — no mutation. |
 
+An unknown node type is not an error here (only `AddNode` rejects it): the node
+becomes an inert placeholder that is saved back unchanged.
+
 ### Sheets
 
 | Method | Signature | Notes |

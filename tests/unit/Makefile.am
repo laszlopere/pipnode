@@ -98,6 +98,7 @@ check_PROGRAMS = \
 	test-pn-path \
 	test-pn-pipe-reader \
 	test-pn-pipe-writer \
+	test-pn-placeholder \
 	test-pn-text-view \
 	test-pn-rate \
 	test-pn-fiat \
@@ -285,6 +286,7 @@ test_pn_logger_SOURCES        = test-pn-logger.c        pntest.c pntest.h
 test_pn_path_SOURCES          = test-pn-path.c          pntest.c pntest.h
 test_pn_pipe_reader_SOURCES   = test-pn-pipe-reader.c   pntest.c pntest.h
 test_pn_pipe_writer_SOURCES   = test-pn-pipe-writer.c   pntest.c pntest.h
+test_pn_placeholder_SOURCES   = test-pn-placeholder.c   pntest.c pntest.h
 test_pn_text_view_SOURCES     = test-pn-text-view.c     pntest.c pntest.h
 test_pn_rate_SOURCES          = test-pn-rate.c          pntest.c pntest.h
 test_pn_fiat_SOURCES          = test-pn-fiat.c          pntest.c pntest.h

@@ -202,6 +202,8 @@ libpipnode_core_la_SOURCES = \
 	pn-pipe-reader.h \
 	pn-pipe-writer.c \
 	pn-pipe-writer.h \
+	pn-placeholder.c \
+	pn-placeholder.h \
 	pn-profile-schema.c \
 	pn-profile-schema.h \
 	pn-prom.c \
@@ -636,6 +638,7 @@ pipnode_core_headers = \
 	pn-pipe-common.h \
 	pn-pipe-reader.h \
 	pn-pipe-writer.h \
+	pn-placeholder.h \
 	pn-profile-schema.h \
 	pn-prom.h \
 	pn-query.h \

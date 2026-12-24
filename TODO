@@ -1260,7 +1260,7 @@
          import there without loss, but a sheet exported from there often does
          not open here. What peth-nodes has to change is item 85 in its own
          TODO.txt.
-    [ ] 95.1.  Placeholder node for an unknown node type. Today one unknown
+    [x] 95.1.  Placeholder node for an unknown node type. Today one unknown
                type fails the whole load (also paste and pipnode-run), so a
                missing plugin or a peth-nodes-only node makes the file
                unopenable. Load it as an inert node showing the type name,

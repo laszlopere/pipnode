@@ -38,6 +38,7 @@
 #include "pn-jump.h"
 #include "pn-jump-in.h"
 #include "pn-jump-out.h"
+#include "pn-placeholder.h"
 #include "pn-sun-path.h"
 #include "pn-oscilloscope.h"
 #include "pn-filedrop.h"
@@ -1120,6 +1121,7 @@ draw_node (
     const gchar   *label     = (name != NULL && *name != '\0')
                                    ? name
                                    : pn_node_get_class_name (node);
+    g_autofree gchar *placeholder_label = NULL;
     const gboolean has_input  = pn_node_get_has_input  (node);
     const gboolean has_output = pn_node_get_has_output (node);
     const gboolean disabled   = pn_node_get_disabled   (node);
@@ -1168,6 +1170,13 @@ draw_node (
 
     if (icon  == NULL) icon  = "";
     if (label == NULL) label = "";
+
+    /* A placeholder shows the type it stands for above its name; what is
+     * missing matters more than what the node was called. */
+    if (PN_IS_PLACEHOLDER (node) && name != NULL && *name != '\0')
+        label = placeholder_label = g_strdup_printf (
+                "%s\n%s",
+                pn_placeholder_get_type_name (PN_PLACEHOLDER (node)), name);
 
     /* The error state also swaps the node's own glyph for a warning
      * mark, mirroring the body recolour.  Disabled keeps the node's

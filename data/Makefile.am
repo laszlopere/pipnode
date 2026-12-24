@@ -68,6 +68,7 @@ pnhelp_DATA = \
 	help/PnParse.html \
 	help/PnPipeReader.html \
 	help/PnPipeWriter.html \
+	help/PnPlaceholder.html \
 	help/PnQuery.html \
 	help/PnRam.html \
 	help/PnRamp.html \

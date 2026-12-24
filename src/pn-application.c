@@ -39,6 +39,7 @@
 #include "pn-led.h"
 #include "pn-matrix57.h"
 #include "pn-numeric.h"
+#include "pn-placeholder.h"
 #include "pn-switch.h"
 #include "pn-color.h"
 #include "pn-panel-geometry.h"
@@ -5152,7 +5153,9 @@ on_bridge_node_added (PnNodeStore *store, PnNode *node,
 {
     PnSignalBridge *b    = user_data;
     const gchar    *uuid = pn_node_get_uuid (node);
-    const gchar    *type = G_OBJECT_TYPE_NAME (node);
+    const gchar    *type = PN_IS_PLACEHOLDER (node)
+        ? pn_placeholder_get_type_name (PN_PLACEHOLDER (node))
+        : G_OBJECT_TYPE_NAME (node);
 
     (void) store; (void) index;
 

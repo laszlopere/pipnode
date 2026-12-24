@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Placeholder (PnPlaceholder) - Pipnode Help</title>
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+
+<p><a href="help-index.html">&larr; Pipnode help index</a></p>
+
+<h4 id="PnPlaceholder">Placeholder</h4>
+<p>
+A red node with a type name such as <code>PnSomething</code> above its own
+name stands for a node of a type this Pipnode does not know. Usually the
+<a href="help-index.html#plugins">plugin</a> it belongs to is not installed;
+the worksheet may also come from a newer Pipnode or from another program that
+uses the same file format.
+</p>
+<p>
+The placeholder does nothing: messages sent to it are lost and it sends none.
+But the rest of the worksheet works, and nothing of the node is lost. Its
+settings are kept as they are in the file and written back when you save. You
+can move, rename, disable, copy and delete it; its settings cannot be edited
+here.
+</p>
+<p>
+It has the inputs and outputs that the wires in the file are on. An output
+that nothing was connected to is not shown.
+</p>
+<p>
+To get the real node back, install its plugin, restart Pipnode and open the
+worksheet again. The palette has no placeholder, as only opening or pasting
+makes one.
+</p>
+
+</body>
+</html>

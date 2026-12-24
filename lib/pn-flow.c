@@ -27,6 +27,7 @@
 #include "pn-jump.h"
 #include "pn-jump-in.h"
 #include "pn-jump-out.h"
+#include "pn-placeholder.h"
 #include "pn-debug.h"
 #include "pn-desktop-geometry.h"
 
@@ -1167,6 +1168,21 @@ wire_ports_in_range (
            dst_input  < pn_node_get_n_inputs  (dst);
 }
 
+/* A placeholder does not know what ports its unknown type has; give it
+ * those that a wire of the document is on. */
+static void
+wire_grow_placeholders (
+        PnNode *src,
+        gint    src_output,
+        PnNode *dst,
+        gint    dst_input)
+{
+    if (PN_IS_PLACEHOLDER (src))
+        pn_placeholder_need_output (PN_PLACEHOLDER (src), src_output);
+    if (PN_IS_PLACEHOLDER (dst))
+        pn_placeholder_need_input (PN_PLACEHOLDER (dst), dst_input);
+}
+
 /* ------------------------------------------------------------------ */
 /*  Status-message routing                                             */
 /* ------------------------------------------------------------------ */
@@ -1474,14 +1490,21 @@ json_to_gvalue (
 static JsonObject *
 node_to_json (PnNode *node)
 {
-    JsonObject    *obj   = json_object_new ();
-    JsonObject    *pos   = json_object_new ();
-    JsonObject    *props = json_object_new ();
+    JsonObject    *obj;
+    JsonObject    *pos;
+    JsonObject    *props;
     const PnPoint *p     = pn_node_get_position (node);
     const gchar   *name  = pn_node_get_name     (node);
     GParamSpec   **specs;
     guint          n_specs;
     guint          i;
+
+    if (PN_IS_PLACEHOLDER (node))
+        return pn_placeholder_to_json (PN_PLACEHOLDER (node));
+
+    obj   = json_object_new ();
+    pos   = json_object_new ();
+    props = json_object_new ();
 
     json_object_set_string_member (obj, "type", G_OBJECT_TYPE_NAME (node));
     /* Stable per-node identity carried across save/load and into the
@@ -1598,8 +1621,9 @@ node_to_json (PnNode *node)
     return obj;
 }
 
-/** Build a #PnNode from its JSON representation.  Returns %NULL on
- *  failure with @error set; otherwise the caller owns the new node. */
+/** Build a #PnNode from its JSON representation.  An unknown type gives
+ *  a #PnPlaceholder.  Returns %NULL on failure with @error set;
+ *  otherwise the caller owns the new node. */
 static PnNode *
 node_from_json (
         JsonObject *obj,
@@ -1610,7 +1634,9 @@ node_from_json (
     PnNode      *node;
     JsonObject  *props;
 
-    if (!json_object_has_member (obj, "type"))
+    if (!json_object_has_member (obj, "type") ||
+        json_node_get_value_type (json_object_get_member (obj, "type"))
+            != G_TYPE_STRING)
     {
         g_set_error_literal (error, PN_FLOW_ERROR, 0,
                              "node entry is missing required \"type\" field");
@@ -1623,13 +1649,13 @@ node_from_json (
 
     if (type == G_TYPE_INVALID || !g_type_is_a (type, PN_TYPE_NODE))
     {
-        g_set_error (error, PN_FLOW_ERROR, 0,
-                     "unknown node type \"%s\"", type_name);
-        return NULL;
+        g_warning ("pn-flow: unknown node type \"%s\"; keeping the node as "
+                   "a placeholder", type_name);
+        node = PN_NODE (pn_placeholder_new (obj));
     }
-
-    node = pn_node_factory_create_for_type (
-            pn_node_factory_get_default (), type);
+    else
+        node = pn_node_factory_create_for_type (
+                pn_node_factory_get_default (), type);
 
     if (json_object_has_member (obj, "position"))
     {
@@ -1687,7 +1713,9 @@ node_from_json (
             pn_node_set_topic (node, t);
     }
 
-    if (json_object_has_member (obj, "properties"))
+    /* A placeholder keeps its properties unread, in the entry. */
+    if (json_object_has_member (obj, "properties") &&
+        !PN_IS_PLACEHOLDER (node))
         props = json_object_get_object_member (obj, "properties");
     else
         props = NULL;
@@ -1767,7 +1795,10 @@ node_from_json (
                 JsonNode    *vn   = json_object_get_member (names, idxs);
                 gint64       idx  = g_ascii_strtoll (idxs, NULL, 10);
 
-                if (idx >= 0 && JSON_NODE_HOLDS_VALUE (vn)
+                if (idx >= 0 &&
+                    (!PN_IS_PLACEHOLDER (node) ||
+                     idx < PN_PLACEHOLDER_MAX_PORTS)
+                    && JSON_NODE_HOLDS_VALUE (vn)
                     && json_node_get_value_type (vn) == G_TYPE_STRING)
                     pn_node_set_input_name (node, (gint) idx,
                                             json_node_get_string (vn));
@@ -2244,6 +2275,7 @@ flow_load_from_object (
 
         /* A wire on a port the node no longer has (a stale wire from
          * before port-count pruning) carries nothing; drop it. */
+        wire_grow_placeholders (src, src_output, dst, dst_input);
         if (!wire_ports_in_range (src, src_output, dst, dst_input))
             continue;
 
@@ -3013,6 +3045,7 @@ pn_flow_paste_from_string (
             continue;
         }
 
+        wire_grow_placeholders (src, src_output, dst, dst_input);
         if (!wire_ports_in_range (src, src_output, dst, dst_input))
             continue;
 
