@@ -19,6 +19,8 @@
 
 #include "pntest.h"
 
+#include <errno.h>
+#include <glib/gstdio.h>
 #include <locale.h>
 #include <stdlib.h>
 
@@ -129,6 +131,32 @@ pn_test_localized (const gchar *text)
     result = g_intern_string (out->str);
     g_string_free (out, TRUE);
     return result;
+}
+
+void
+pn_test_remove_dir (const gchar *dir)
+{
+    GDir        *entries_dir;
+    const gchar *name;
+
+    g_return_if_fail (dir != NULL);
+
+    entries_dir = g_dir_open (dir, 0, NULL);
+    if (entries_dir != NULL)
+    {
+        while ((name = g_dir_read_name (entries_dir)) != NULL)
+        {
+            gchar *path = g_build_filename (dir, name, NULL);
+
+            g_unlink (path);
+            g_free (path);
+        }
+        g_dir_close (entries_dir);
+    }
+
+    if (g_rmdir (dir) != 0)
+        g_printerr ("%s: cannot remove %s: %s\n",
+                    suite_name, dir, g_strerror (errno));
 }
 
 void

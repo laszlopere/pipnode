@@ -4845,3 +4845,43 @@
                spot.
     [x] 99.8.  Periodic recovery file for unsaved work, never overwriting the
                user's document. peth-nodes saves every edit after a second.
+
+[x] 106. Test set-up: faulty tests, a lenient harness, and nothing that runs the
+         tests by itself. From the unit test review of 2026-12-24.
+    [x] 106.1.  Three unit tests do not link without optimisation (-O0): knob,
+               plot and var-store use the math library and -lm is missing.
+               Add it to the shared LDADD.
+    [x] 106.2.  test_dbus_editor_interface.py always fails: it expects the D-Bus
+               API version 1.2, and the code has 1.3.
+    [x] 106.3.  test-pn-history.c fails about once in 200 runs: it looks for
+               "ccc" in the whole JSON, which a random UUID may contain. Use
+               a marker that is not hexadecimal.
+    [x] 106.4.  run-unit-tests.sh cannot build a fresh checkout, though it says
+               so: it builds lib without panel-widgets.
+    [x] 106.5.  Harness: fail a test case without checks, a program without test
+               cases, and any g_critical (G_DEBUG=fatal-criticals; all 168
+               unit tests already pass with it).
+    [x] 106.6.  Configure options for sanitizers and for coverage, and a CI job
+               that runs the unit tests, and the GUI tests under Xvfb.
+               Mention the tests in CONTRIBUTING.md.
+    [x] 106.7.  Add the two forgotten tests to tests/Makefile.am:
+               test_node_dialog_shell_companion.py and
+               test_node_dialog_sound_effects_companion.py. Decide whether
+               the two engine tests, now run by hand, can join them.
+    [x] 106.8.  Isolate the functional tests: most use the user's own settings
+               and credentials, and may load plugins of an old installation.
+               Give each temporary XDG directories and the plugins of the
+               source tree.
+    [x] 106.9.  Run the unit tests in a locale with a decimal comma as well; 8
+               programs fail there, mostly over display text. See 107.1.
+    [x] 106.10. A test that loads every worksheet in examples/ without problems
+               (all 84 load today).
+    [x] 106.11. Reword the rule "no filesystem" for unit tests: at least nine
+               use temporary files, which is fine.
+    [x] 106.12. After 107.2: fix the other leaks the sanitizers report in the
+               unit tests (test-pn-mesh-qr, test-pn-logger, test-pn-ws), and
+               turn the leak reports on in .github/workflows/tests.yml (now
+               detect_leaks=0). Update CONTRIBUTING.md.
+    [x] 106.13. Four unit tests leave a temporary directory behind on every
+               run: test-pn-mqtt-resolve, test-pn-ssh-build-argv,
+               test-pn-vault and test-pn-ws. Remove it at the end.

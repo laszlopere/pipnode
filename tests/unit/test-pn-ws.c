@@ -400,7 +400,8 @@ register_test_schema (void)
     pn_node_factory_register_profile_type (pn_node_factory_get_default (), s);
 }
 
-static void
+/* Returns the temporary directory of the vault, to remove at the end. */
+static gchar *
 isolate_vault_singleton (void)
 {
     gchar *tmp_dir = g_dir_make_tmp ("pn-ws-XXXXXX", NULL);
@@ -408,15 +409,18 @@ isolate_vault_singleton (void)
 
     g_setenv ("PIPNODE_CREDENTIALS_FILE", cred, TRUE);
     g_free (cred);
-    g_free (tmp_dir);
+    return tmp_dir;
 }
 
 int
 main (int argc, char **argv)
 {
+    gchar *tmp_dir;
+    int    rc;
+
     /* Isolate before the first pn_vault_get_default(), the same pattern
      * test-pn-vault.c uses. */
-    isolate_vault_singleton ();
+    tmp_dir = isolate_vault_singleton ();
 
     pn_test_init (&argc, &argv, "pn-ws");
     register_test_schema ();
@@ -428,5 +432,9 @@ main (int argc, char **argv)
     pn_test_add ("connection_failed_on_malformed_url",
                  test_connection_failed_on_malformed_url);
 
-    return pn_test_run ();
+    rc = pn_test_run ();
+
+    pn_test_remove_dir (tmp_dir);
+    g_free (tmp_dir);
+    return rc;
 }

@@ -370,6 +370,7 @@ int
 main (int argc, char **argv)
 {
     gchar *cred;
+    int    rc;
 
     /* Isolate every test from the real ~/.config: a fresh temp store, with
      * the singleton bound to a file inside it BEFORE the first
@@ -390,5 +391,10 @@ main (int argc, char **argv)
     pn_test_add ("default_profile", test_default_profile);
     pn_test_add ("node_ref_resolution", test_node_ref_resolution);
     pn_test_add ("node_ref_allow_none", test_node_ref_allow_none);
-    return pn_test_run ();
+
+    rc = pn_test_run ();
+
+    pn_test_remove_dir (tmp_dir);
+    g_free (tmp_dir);
+    return rc;
 }

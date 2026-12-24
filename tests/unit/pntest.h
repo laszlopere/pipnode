@@ -76,6 +76,11 @@ int pn_test_run (void);
  * a point in every locale, so compare that one as it is.  Never freed. */
 const gchar *pn_test_localized (const gchar *text);
 
+/* Removes the temporary directory @dir with the files in it, for the end of
+ * a test program.  It does not enter subdirectories: with one in it, @dir
+ * stays, and a message says so. */
+void pn_test_remove_dir (const gchar *dir);
+
 /* Records one check.  Prefer the PN_CHECK* macros below. */
 void pn_test_check_ (gboolean ok, const gchar *expr,
                      const gchar *file, int line);

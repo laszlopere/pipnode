@@ -640,6 +640,7 @@ main (int argc, char **argv)
 
     rc = pn_test_run ();
 
+    pn_test_remove_dir (tmp_dir);
     g_free (tmp_dir);
     return rc;
 }
