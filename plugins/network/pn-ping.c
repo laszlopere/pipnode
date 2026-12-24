@@ -114,6 +114,28 @@ ping_set_host (
 }
 
 /* ------------------------------------------------------------------ */
+/*  Command line                                                       */
+/* ------------------------------------------------------------------ */
+
+/** The ping command line for one echo to @host, waiting at most
+ *  @timeout seconds.  The "--" keeps a host that starts with "-" from
+ *  being taken as an option: "-V", for one, prints the version and
+ *  exits 0, which would report a host that does not exist as
+ *  reachable.  Caller frees. */
+static gchar *
+build_ping_command (
+        const gchar *host,
+        guint        timeout)
+{
+    gchar *quoted_host = g_shell_quote (host);
+    gchar *cmd         = g_strdup_printf ("ping -c 1 -W %u -- %s",
+                                          timeout, quoted_host);
+
+    g_free (quoted_host);
+    return cmd;
+}
+
+/* ------------------------------------------------------------------ */
 /*  Output parsing                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -164,7 +186,6 @@ pn_ping_trigger (PnAutoTrigger *trigger)
     PnNode      *node        = PN_NODE (self);
     gchar       *host        = ping_dup_host_locked (self);
     gchar       *cmd         = NULL;
-    gchar       *quoted_host = NULL;
     gchar       *stdout_text = NULL;
     gchar       *stderr_text = NULL;
     gint         exit_status = 0;
@@ -191,8 +212,7 @@ pn_ping_trigger (PnAutoTrigger *trigger)
     period  = pn_auto_trigger_get_period (trigger);
     timeout = (period > 1u) ? period - 1u : 1u;
 
-    quoted_host = g_shell_quote (host);
-    cmd         = g_strdup_printf ("ping -c 1 -W %u %s", timeout, quoted_host);
+    cmd = build_ping_command (host, timeout);
 
     spawned = g_spawn_command_line_sync (cmd,
                                          &stdout_text,
@@ -262,7 +282,6 @@ pn_ping_trigger (PnAutoTrigger *trigger)
 
     pn_auto_trigger_emit_on_main (trigger, msg);
 
-    g_free (quoted_host);
     g_free (cmd);
     g_free (stdout_text);
     g_free (stderr_text);

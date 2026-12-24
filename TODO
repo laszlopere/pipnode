@@ -1460,7 +1460,7 @@
     [ ] 104.13. Unit tests of the host monitoring rates: split "sample, previous
                sample, time -> message" out of each node; first sample,
                counter reset, missing device.
-    [ ] 104.14. Unit tests of the ping, dns and ollama reply parsers. Also check
+    [x] 104.14. Unit tests of the ping, dns and ollama reply parsers. Also check
                host names that start with "-": they reach ping and dig as
                options.
 

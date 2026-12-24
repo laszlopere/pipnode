@@ -168,6 +168,17 @@ node_display_name (PnNode *node)
     return pn_node_get_class_name (node);
 }
 
+/** The string held by @node, or %NULL when it holds anything else. */
+static const gchar *
+node_get_string (JsonNode *node)
+{
+    if (node == NULL || !JSON_NODE_HOLDS_VALUE (node)
+        || json_node_get_value_type (node) != G_TYPE_STRING)
+        return NULL;
+
+    return json_node_get_string (node);
+}
+
 /** Extract the `.response` string from a non-streaming Ollama reply.
  *  Returns a freshly-allocated string the caller must free; %NULL on
  *  parse failure (with @error_out set when non-NULL). */
@@ -180,8 +191,13 @@ parse_generate_reply (
     JsonParser *parser = json_parser_new ();
     GError     *error  = NULL;
     JsonObject *root;
-    const gchar *response;
+    JsonNode   *response;
     gchar      *out = NULL;
+
+    /* An empty reply comes as a NULL body, which the parser refuses with
+     * a critical warning instead of an error. */
+    if (body == NULL)
+        body = "";
 
     if (!json_parser_load_from_data (parser, body, (gssize) len, &error))
     {
@@ -214,17 +230,27 @@ parse_generate_reply (
      * success. */
     if (json_object_has_member (root, "error"))
     {
+        JsonNode    *member = json_object_get_member (root, "error");
+        const gchar *text   = node_get_string (member);
+
+        /* Proxies in front of the server answer with an object here. */
         if (error_out)
-            *error_out = g_strdup (json_object_get_string_member (root,
-                                                                  "error"));
+            *error_out = (text != NULL) ? g_strdup (text)
+                                        : json_to_string (member, FALSE);
         g_object_unref (parser);
         return NULL;
     }
 
-    response = json_object_has_member (root, "response")
-                   ? json_object_get_string_member (root, "response")
-                   : NULL;
-    out = g_strdup (response ? response : "");
+    /* No text at all is an empty reply, but a number or an object there
+     * is not a reply of this API. */
+    response = json_object_get_member (root, "response");
+    if (response == NULL || JSON_NODE_HOLDS_NULL (response))
+        out = g_strdup ("");
+    else
+        out = g_strdup (node_get_string (response));
+
+    if (out == NULL && error_out)
+        *error_out = g_strdup ("\"response\" is not a string");
 
     g_object_unref (parser);
     return out;

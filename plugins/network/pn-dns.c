@@ -20,6 +20,8 @@
 #include "pn-dns.h"
 #include "pn-message.h"
 
+#include <string.h>
+
 #define PN_DNS_NORMAL_ICON  "\xef\x83\xa8"        /* fa-sitemap U+F0E8 */
 
 #define PN_DNS_DEFAULT_PERIOD 30u
@@ -181,6 +183,62 @@ split_names (const gchar *raw)
     return out;
 }
 
+/** The dig command line for one lookup of @name, waiting at most
+ *  @timeout seconds; without a @server dig asks the resolvers of
+ *  /etc/resolv.conf.  The name follows "-q" because dig would take a
+ *  bare "-v", "+trace", "@host" or "MX" as an option, a server or a
+ *  record type, and it does not know "--".  Caller frees. */
+static gchar *
+build_dig_command (
+        const gchar *server,
+        const gchar *name,
+        guint        timeout)
+{
+    gchar *quoted_name = g_shell_quote (name);
+    gchar *cmd;
+
+    if (server != NULL && *server != '\0')
+    {
+        gchar *quoted_server = g_shell_quote (server);
+
+        cmd = g_strdup_printf (
+                "dig +short +time=%u +tries=1 @%s -q %s",
+                timeout, quoted_server, quoted_name);
+        g_free (quoted_server);
+    }
+    else
+    {
+        cmd = g_strdup_printf (
+                "dig +short +time=%u +tries=1 -q %s",
+                timeout, quoted_name);
+    }
+
+    g_free (quoted_name);
+    return cmd;
+}
+
+/** Whether the output of "dig +short" holds at least one answer.  dig
+ *  exits 0 even when nothing was returned (NXDOMAIN, empty answer), and
+ *  it writes its remarks to stdout as lines that start with ";": when
+ *  the first server is down and the second does not know the name, such
+ *  a remark is all there is.  Records never start with ";". */
+static gboolean
+dig_output_has_answer (const gchar *output)
+{
+    const gchar *p = output;
+
+    while (p != NULL && *p != '\0')
+    {
+        while (g_ascii_isspace (*p))
+            p++;
+        if (*p != '\0' && *p != ';')
+            return TRUE;
+        p = strchr (p, '\n');
+    }
+
+    return FALSE;
+}
+
 /** Run dig for a single name and report whether at least one answer
  *  record came back.  The purpose of this node is to verify the DNS
  *  server, so we deliberately avoid NSS/getaddrinfo: that would let
@@ -195,8 +253,6 @@ query_one (
         const gchar *name,
         guint        timeout)
 {
-    gchar    *quoted_server = NULL;
-    gchar    *quoted_name;
     gchar    *cmd;
     gchar    *stdout_text = NULL;
     gchar    *stderr_text = NULL;
@@ -205,21 +261,7 @@ query_one (
     gboolean  spawned;
     gboolean  success     = FALSE;
 
-    quoted_name = g_shell_quote (name);
-
-    if (server != NULL && *server != '\0')
-    {
-        quoted_server = g_shell_quote (server);
-        cmd = g_strdup_printf (
-                "dig +short +time=%u +tries=1 @%s %s",
-                timeout, quoted_server, quoted_name);
-    }
-    else
-    {
-        cmd = g_strdup_printf (
-                "dig +short +time=%u +tries=1 %s",
-                timeout, quoted_name);
-    }
+    cmd = build_dig_command (server, name, timeout);
 
     spawned = g_spawn_command_line_sync (cmd,
                                          &stdout_text,
@@ -237,20 +279,9 @@ query_one (
     }
     else if (g_spawn_check_wait_status (exit_status, NULL))
     {
-        /* dig exits 0 even when nothing was returned (NXDOMAIN, empty
-         * answer); treat an empty stdout as a failed lookup. */
-        if (stdout_text != NULL)
-        {
-            const gchar *p = stdout_text;
-            while (*p != '\0' && g_ascii_isspace (*p))
-                p++;
-            if (*p != '\0')
-                success = TRUE;
-        }
+        success = dig_output_has_answer (stdout_text);
     }
 
-    g_free (quoted_server);
-    g_free (quoted_name);
     g_free (cmd);
     g_free (stdout_text);
     g_free (stderr_text);

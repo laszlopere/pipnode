@@ -65,6 +65,61 @@ ptr_array_strcmp (gconstpointer a, gconstpointer b)
                       *(const gchar * const *) b);
 }
 
+/** Append the model names of a GET /api/tags reply to @names, in the
+ *  order they are listed.  Entries without a usable name are skipped,
+ *  and a reply of any other shape adds nothing. */
+static void
+parse_model_list (
+        const gchar *body,
+        gsize        len,
+        GPtrArray   *names)
+{
+    JsonParser *parser;
+    JsonNode   *root;
+    JsonNode   *models = NULL;
+
+    /* An empty reply comes as a NULL body, which the parser refuses with
+     * a critical warning. */
+    if (body == NULL)
+        return;
+
+    parser = json_parser_new ();
+    if (json_parser_load_from_data (parser, body, (gssize) len, NULL))
+    {
+        root = json_parser_get_root (parser);
+        if (root != NULL && JSON_NODE_HOLDS_OBJECT (root))
+            models = json_object_get_member (json_node_get_object (root),
+                                             "models");
+    }
+
+    if (models != NULL && JSON_NODE_HOLDS_ARRAY (models))
+    {
+        JsonArray *arr = json_node_get_array (models);
+        guint      n   = json_array_get_length (arr);
+        guint      i;
+
+        for (i = 0; i < n; i++)
+        {
+            JsonNode    *entry = json_array_get_element (arr, i);
+            JsonNode    *member;
+            const gchar *name  = NULL;
+
+            if (!JSON_NODE_HOLDS_OBJECT (entry))
+                continue;
+
+            member = json_object_get_member (json_node_get_object (entry),
+                                             "name");
+            if (member != NULL && JSON_NODE_HOLDS_VALUE (member)
+                && json_node_get_value_type (member) == G_TYPE_STRING)
+                name = json_node_get_string (member);
+            if (name != NULL && *name != '\0')
+                g_ptr_array_add (names, g_strdup (name));
+        }
+    }
+
+    g_object_unref (parser);
+}
+
 /** Synchronously enumerate the model names installed on
  *  @hostname:@port via GET /api/tags.  Returns a NULL-terminated
  *  string array the caller owns (free with g_strfreev), or an empty
@@ -80,7 +135,6 @@ ollama_list_models (
     GError      *error = NULL;
     GBytes      *bytes;
     GPtrArray   *names;
-    JsonParser  *parser;
     gchar       *url;
     const gchar *host;
 
@@ -109,32 +163,7 @@ ollama_list_models (
         gsize        len = 0;
         const gchar *body = g_bytes_get_data (bytes, &len);
 
-        parser = json_parser_new ();
-        if (json_parser_load_from_data (parser, body, (gssize) len, NULL))
-        {
-            JsonNode   *root = json_parser_get_root (parser);
-            JsonObject *obj  = root ? json_node_get_object (root) : NULL;
-            JsonArray  *arr  = NULL;
-
-            if (obj != NULL && json_object_has_member (obj, "models"))
-                arr = json_object_get_array_member (obj, "models");
-
-            if (arr != NULL)
-            {
-                guint n = json_array_get_length (arr);
-                guint i;
-                for (i = 0; i < n; i++)
-                {
-                    JsonObject *m = json_array_get_object_element (arr, i);
-                    const gchar *name = m && json_object_has_member (m, "name")
-                                            ? json_object_get_string_member (m, "name")
-                                            : NULL;
-                    if (name && *name)
-                        g_ptr_array_add (names, g_strdup (name));
-                }
-            }
-        }
-        g_object_unref (parser);
+        parse_model_list (body, len, names);
     }
 
     g_clear_pointer (&bytes, g_bytes_unref);

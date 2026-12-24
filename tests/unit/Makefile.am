@@ -450,10 +450,10 @@ test_pn_connections_SOURCES   = test-pn-connections.c   pntest.c pntest.h \
 # network-plugin nodes.  The https-tunnel pair pulls in the shared profile
 # helper (pn-network-profiles.c); the receiver additionally references
 # gnutls symbols, so it gets a per-test CPPFLAGS/LDADD override.
-test_pn_ping_SOURCES          = test-pn-ping.c          pntest.c pntest.h \
-	$(top_srcdir)/plugins/network/pn-ping.c
-test_pn_dns_SOURCES           = test-pn-dns.c           pntest.c pntest.h \
-	$(top_srcdir)/plugins/network/pn-dns.c
+# test-pn-ping.c and test-pn-dns.c #include their node's .c to reach its
+# static command builder and reply parser.
+test_pn_ping_SOURCES          = test-pn-ping.c          pntest.c pntest.h
+test_pn_dns_SOURCES           = test-pn-dns.c           pntest.c pntest.h
 test_pn_https_tunnel_sender_SOURCES = test-pn-https-tunnel-sender.c \
 	pntest.c pntest.h \
 	$(top_srcdir)/plugins/network/pn-https-tunnel-sender.c \
@@ -465,9 +465,10 @@ test_pn_https_tunnel_receiver_SOURCES = test-pn-https-tunnel-receiver.c \
 test_pn_https_tunnel_receiver_CPPFLAGS = $(AM_CPPFLAGS) $(GNUTLS_CFLAGS)
 test_pn_https_tunnel_receiver_LDADD    = $(LDADD) $(GNUTLS_LIBS)
 
-# ollama node (request/response shaping; the gui half lives in the companion).
-test_pn_ollama_SOURCES        = test-pn-ollama.c        pntest.c pntest.h \
-	$(top_srcdir)/plugins/ollama/pn-ollama.c
+# ollama node: test-pn-ollama.c #includes both halves, the logic for its
+# request builder and reply parser, the gui companion for the model list
+# parser.  No widget is ever created.
+test_pn_ollama_SOURCES        = test-pn-ollama.c        pntest.c pntest.h
 
 # shell-plugin nodes: compile the node .c plus pn-shell-host.c (argv wrap).
 test_pn_shell_command_SOURCES = test-pn-shell-command.c pntest.c pntest.h \

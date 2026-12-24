@@ -22,16 +22,19 @@
  * covered: the host property round-trips (including the empty string,
  * which the project convention forbids coercing to "localhost"), the
  * unconfigured-host has-error gating, the source contract (no input,
- * one output), the relaxed 5 s default period, and that an empty host
- * emits nothing. */
+ * one output), the relaxed 5 s default period, that an empty host
+ * emits nothing, the ping command line, and the parsing of ping's
+ * output.  The last two are static, so the node's .c is included. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
 
 #include "pntest.h"
-#include "pn-ping.h"
 #include "pn-auto-trigger.h"
+
+/* The node's translation unit, static helpers and all. */
+#include "pn-ping.c"
 
 /* A quiescent ping node: autostart off, so no worker thread spawns and
  * nothing reaches ping(8) unless we explicitly drive a tick. */
@@ -146,6 +149,104 @@ test_empty_host_no_emit (void)
     g_object_unref (ping);
 }
 
+/* Check that ping gets @host as one argument, behind the "--" that ends
+ * the options. */
+static void
+check_ping_host_argument (const gchar *host)
+{
+    gchar  *cmd  = build_ping_command (host, 4);
+    gchar **argv = NULL;
+    gint    argc = 0;
+
+    PN_CHECK (g_shell_parse_argv (cmd, &argc, &argv, NULL));
+    PN_CHECK_CMPINT (argc, ==, 7);
+    if (argc == 7)
+    {
+        PN_CHECK_CMPSTR (argv[0], ==, "ping");
+        PN_CHECK_CMPSTR (argv[1], ==, "-c");
+        PN_CHECK_CMPSTR (argv[2], ==, "1");
+        PN_CHECK_CMPSTR (argv[3], ==, "-W");
+        PN_CHECK_CMPSTR (argv[4], ==, "4");
+        PN_CHECK_CMPSTR (argv[5], ==, "--");
+        PN_CHECK_CMPSTR (argv[6], ==, host);
+    }
+
+    g_strfreev (argv);
+    g_free (cmd);
+}
+
+static void
+test_command_line (void)
+{
+    check_ping_host_argument ("router.example");
+    check_ping_host_argument ("fe80::1%eth0");
+
+    /* Would be options without the "--". */
+    check_ping_host_argument ("-V");
+    check_ping_host_argument ("-f");
+    check_ping_host_argument ("--help");
+
+    /* Shell characters stay part of the one argument. */
+    check_ping_host_argument ("a b; c 'd' \"e\" $f");
+}
+
+/* @expected is negative when no round trip time may be found. */
+static void
+check_rtt (const gchar *output, gdouble expected)
+{
+    gboolean have = TRUE;
+    gdouble  rtt  = -1.0;
+
+    parse_rtt_ms (output, &have, &rtt);
+    if (expected < 0.0)
+    {
+        PN_CHECK_FALSE (have);
+        PN_CHECK_NEAR (rtt, 0.0, 1e-9);
+    }
+    else
+    {
+        PN_CHECK (have);
+        PN_CHECK_NEAR (rtt, expected, 1e-9);
+    }
+}
+
+static void
+test_parse_rtt (void)
+{
+    /* Real iputils replies: IPv4, IPv6 with a name, whole milliseconds. */
+    check_rtt ("PING 127.0.0.1 (127.0.0.1) 56(84) bytes of data.\n"
+               "64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.033 ms\n"
+               "\n"
+               "--- 127.0.0.1 ping statistics ---\n"
+               "1 packets transmitted, 1 received, 0% packet loss, time 0ms\n"
+               "rtt min/avg/max/mdev = 0.033/0.033/0.033/0.000 ms\n",
+               0.033);
+    check_rtt ("64 bytes from a.example (2001:db8::1): "
+               "icmp_seq=1 ttl=57 time=12.4 ms\n", 12.4);
+    check_rtt ("64 bytes from 10.0.0.1: icmp_seq=1 ttl=64 time=1043 ms\n",
+               1043.0);
+}
+
+static void
+test_parse_rtt_none (void)
+{
+    /* No reply: the statistics say "time 0ms", which is not a round
+     * trip time. */
+    check_rtt ("PING 10.0.0.9 (10.0.0.9) 56(84) bytes of data.\n"
+               "\n"
+               "--- 10.0.0.9 ping statistics ---\n"
+               "1 packets transmitted, 0 received, 100% packet loss, "
+               "time 0ms\n", -1.0);
+    check_rtt ("From 10.0.0.2 icmp_seq=1 Destination Host Unreachable\n",
+               -1.0);
+
+    /* Nothing, and output cut off or garbled at the number. */
+    check_rtt (NULL, -1.0);
+    check_rtt ("", -1.0);
+    check_rtt ("64 bytes from 10.0.0.1: icmp_seq=1 ttl=64 time=", -1.0);
+    check_rtt ("64 bytes from 10.0.0.1: icmp_seq=1 ttl=64 time=x ms", -1.0);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -156,5 +257,8 @@ main (int argc, char **argv)
     pn_test_add ("is_source",            test_is_source);
     pn_test_add ("default_period",       test_default_period);
     pn_test_add ("empty_host_no_emit",   test_empty_host_no_emit);
+    pn_test_add ("command_line",         test_command_line);
+    pn_test_add ("parse_rtt",            test_parse_rtt);
+    pn_test_add ("parse_rtt_none",       test_parse_rtt_none);
     return pn_test_run ();
 }
