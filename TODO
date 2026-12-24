@@ -1365,7 +1365,7 @@
     [x] 100.4. Match a device by IEEE address as well as by name, so renaming
                it does not break the sheet, and accept "device" from
                peth-nodes files (95.7).
-    [ ] 100.5. Switch: accept a plain data.value, with a value / toggle input
+    [x] 100.5. Switch: accept a plain data.value, with a value / toggle input
                mode, so an Inject or a button can drive it directly. Not from
                zigbee2mqtt/ topics, to keep the loop protection.
     [ ] 100.6. Remote and Button: set data.device and data.action.
