@@ -39,7 +39,9 @@ The emitted message carries:
       sequence on its own, so the value survives transport as one
       logical string; downstream <em>Debug Print</em> nodes in
       <em>text</em> mode render the raw bytes (i.e. multi-line
-      output prints across multiple lines).</li>
+      output prints across multiple lines).
+      Only the first 1&nbsp;MiB of stdout and of stderr is kept, with
+      <code>(output cut)</code> where the rest is missing.</li>
 </ul>
 <p>
 While <code>shell-command</code> is empty the node turns red, shows

@@ -53,7 +53,9 @@ The emitted message carries:
       <code>sudo lxc-ls -f</code> exited with status&nbsp;0,
       <code>false</code> otherwise.</li>
   <li><code>data.output</code> &mdash; the combined stdout and stderr
-      of the run, verbatim.</li>
+      of the run, verbatim.
+      Only the first 1&nbsp;MiB of stdout and of stderr is kept, with
+      <code>(output cut)</code> where the rest is missing.</li>
   <li><code>data.table</code> &mdash; the parsed table in the standard
       <code>{ "header": { "cells": [...] },
       "rows": [ { "cells": [...] }, ... ] }</code> shape.  Each cell

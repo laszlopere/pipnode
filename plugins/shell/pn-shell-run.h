@@ -33,6 +33,9 @@ G_BEGIN_DECLS
 #define PN_SHELL_TIMEOUT_MAX   3600.0
 #define PN_SHELL_TIMEOUT_DEFAULT 60.0
 
+/* Bytes of each of the two outputs that a node keeps. */
+#define PN_SHELL_OUTPUT_MAX (1024u * 1024u)
+
 typedef enum
 {
     PN_SHELL_RUN_EXITED,        /* ended by itself, or by a signal */
@@ -64,6 +67,9 @@ typedef struct
  * @stdin_text:  (nullable): what it finds on its standard input, which it
  *               need not read; %NULL for nothing
  * @timeout_s:   seconds after which the program is killed
+ * @output_max:  bytes of standard output, and of standard error, to keep;
+ *               the rest is read but dropped, and "(output cut)" put in
+ *               its place.  0 for no limit
  * @cancellable: (nullable): kills the program when cancelled
  * @result:      (out caller-allocates): what came of it; free with
  *               pn_shell_result_clear()
@@ -78,6 +84,7 @@ void       pn_shell_run                (gchar        **argv,
                                         gchar        **envp,
                                         const gchar   *stdin_text,
                                         gdouble        timeout_s,
+                                        gsize          output_max,
                                         GCancellable  *cancellable,
                                         PnShellResult *result);
 

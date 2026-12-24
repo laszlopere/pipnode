@@ -249,6 +249,7 @@ pn_shell_command_trigger (PnAutoTrigger *trigger)
     g_mutex_unlock (&self->mutex);
 
     pn_shell_run (argv, NULL, NULL, timeout_s,
+                  PN_SHELL_OUTPUT_MAX,
                   pn_auto_trigger_get_cancellable (trigger), &result);
 
     /* The node is going away: there is nobody left to tell. */

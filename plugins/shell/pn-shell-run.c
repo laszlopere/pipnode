@@ -178,9 +178,10 @@ open_input (const gchar *text, GError **error)
 /*  Output                                                             */
 /* ------------------------------------------------------------------ */
 
-/* Read what there is on @fd.  FALSE when nothing more will come. */
+/* Read what there is on @fd.  FALSE when nothing more will come.  @into
+ * grows to one byte over @max at most, which tells that there was more. */
 static gboolean
-read_output (int fd, GString *into)
+read_output (int fd, GString *into, gsize max)
 {
     gchar   chunk[4096];
     gssize  n;
@@ -192,8 +193,20 @@ read_output (int fd, GString *into)
     if (n <= 0)
         return FALSE;
 
+    if (max > 0)
+        n = MIN ((gsize) n, max + 1 - into->len);
     g_string_append_len (into, chunk, n);
     return TRUE;
+}
+
+static void
+cut_output (GString *text, gsize max)
+{
+    if (max == 0 || text->len <= max)
+        return;
+
+    g_string_truncate (text, pn_shell_text_cut (text->str, text->len, max));
+    g_string_append (text, "\n(output cut)\n");
 }
 
 static void
@@ -217,14 +230,17 @@ append_timeout_note (GString *out, GString *err, gdouble timeout_s)
 gsize
 pn_shell_text_cut (const gchar *text, gsize len, gsize max)
 {
+    gsize cut = max;
+
     if (len <= max)
         return len;
 
-    /* text[max] is the first byte to go: if it continues a character, the
-     * beginning of that one has to go too. */
-    while (max > 0 && ((guchar) text[max] & 0xc0) == 0x80)
-        max--;
-    return max;
+    /* text[cut] is the first byte to go: if it continues a character, the
+     * beginning of that one has to go too.  A character has no more than
+     * three such bytes; with more of them this is no UTF-8. */
+    while (cut > 0 && max - cut < 3 && ((guchar) text[cut] & 0xc0) == 0x80)
+        cut--;
+    return ((guchar) text[cut] & 0xc0) == 0x80 ? max : cut;
 }
 
 void
@@ -232,6 +248,7 @@ pn_shell_run (gchar        **argv,
               gchar        **envp,
               const gchar   *stdin_text,
               gdouble        timeout_s,
+              gsize          output_max,
               GCancellable  *cancellable,
               PnShellResult *result)
 {
@@ -314,7 +331,7 @@ pn_shell_run (gchar        **argv,
 
         for (i = 0; i < 2; i++)
             if (fds[i].fd >= 0 && fds[i].revents != 0 &&
-                !read_output (fds[i].fd, texts[i]))
+                !read_output (fds[i].fd, texts[i], output_max))
             {
                 close (fds[i].fd);
                 fds[i].fd = -1;
@@ -332,6 +349,8 @@ pn_shell_run (gchar        **argv,
         child_kill (pid);
         result->status = -SIGKILL;
     }
+    for (i = 0; i < 2; i++)
+        cut_output (texts[i], output_max);
     if (result->end == PN_SHELL_RUN_TIMED_OUT)
         append_timeout_note (texts[0], texts[1], timeout_s);
 

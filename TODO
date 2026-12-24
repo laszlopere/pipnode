@@ -1299,20 +1299,6 @@
     [ ] 95.9.  A short written description of the format, and a few shared
                sample files that the tests of both projects load.
 
-[ ] 96.  Shell nodes: what the Script node of peth-nodes does better.
-    [x] 96.1.  Timeout: after N seconds kill the whole process group and send
-               success false. Now a hung script stops its node for good, and
-               deleting the node waits for it. Share it with the other shell
-               nodes.
-    [x] 96.2.  Shell Script: optional input, one run per message, with the
-               message as JSON on stdin and in MESSAGE_TOPIC, MESSAGE_VALUE,
-               MESSAGE_OUTPUT and MESSAGE_SUCCESS. Periodic stays the default
-               for existing files. Mind that a script from peth-nodes has no
-               "period" and would start running every 5 s here.
-    [x] 96.3.  Exit status as data.value in text mode, which sets none now.
-    [ ] 96.4.  Limit the captured output (64 KiB per stream there), marking
-               where it was cut.
-
 [ ] 97.  Small fixes found while comparing with peth-nodes.
     [ ] 97.1.  Filter: rules that are not valid JSON let every message
                through. Pass nothing and show the node in error.

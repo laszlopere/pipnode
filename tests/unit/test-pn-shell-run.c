@@ -37,7 +37,7 @@ run_script (const gchar   *script,
     gchar  *argv[] = { "/bin/sh", "-c", (gchar *) script, NULL };
     gint64  start  = g_get_monotonic_time ();
 
-    pn_shell_run (argv, NULL, NULL, timeout_s, cancellable, result);
+    pn_shell_run (argv, NULL, NULL, timeout_s, 0, cancellable, result);
     return (g_get_monotonic_time () - start) / (gdouble) G_TIME_SPAN_SECOND;
 }
 
@@ -118,7 +118,7 @@ test_not_started (void)
     gchar        *argv[] = { "/nonexistent/program", NULL };
     PnShellResult result;
 
-    pn_shell_run (argv, NULL, NULL, 10, NULL, &result);
+    pn_shell_run (argv, NULL, NULL, 10, 0, NULL, &result);
 
     PN_CHECK_CMPINT (result.end, ==, PN_SHELL_RUN_NOT_STARTED);
     PN_CHECK_CMPINT (result.status, ==, -1);
@@ -238,19 +238,19 @@ test_input (void)
     PnShellResult result;
 
     /* More than a pipe holds. */
-    pn_shell_run (cat, NULL, big, 10, NULL, &result);
+    pn_shell_run (cat, NULL, big, 10, 0, NULL, &result);
     PN_CHECK (pn_shell_result_success (&result));
     PN_CHECK (g_strcmp0 (result.stdout_text, big) == 0);
     pn_shell_result_clear (&result);
 
     /* Nobody has to read it. */
-    pn_shell_run (ignore, envp, big, 10, NULL, &result);
+    pn_shell_run (ignore, envp, big, 10, 0, NULL, &result);
     PN_CHECK (pn_shell_result_success (&result));
     PN_CHECK_CMPSTR (result.stdout_text, ==, "a b\n");
     pn_shell_result_clear (&result);
 
     /* No input: at its end at once. */
-    pn_shell_run (cat, NULL, NULL, 10, NULL, &result);
+    pn_shell_run (cat, NULL, NULL, 10, 0, NULL, &result);
     PN_CHECK (pn_shell_result_success (&result));
     PN_CHECK_CMPSTR (result.stdout_text, ==, "");
     pn_shell_result_clear (&result);
@@ -269,6 +269,44 @@ test_text_cut (void)
     PN_CHECK_CMPINT (pn_shell_text_cut ("a\xe2\x82\xac", 4, 3), ==, 1);
     PN_CHECK_CMPINT (pn_shell_text_cut ("a\xe2\x82\xac", 4, 2), ==, 1);
     PN_CHECK_CMPINT (pn_shell_text_cut ("a\xe2\x82\xac", 4, 1), ==, 1);
+    /* No UTF-8. */
+    PN_CHECK_CMPINT (pn_shell_text_cut ("\x80\x80\x80\x80\x80\x80", 6, 5),
+                     ==, 5);
+}
+
+static void
+test_output_cut (void)
+{
+    /* The same on both outputs: 11 bytes, a euro sign from the 8th on. */
+    gchar        *argv[] = { "/bin/sh", "-c",
+                             "printf '1234567\\342\\202\\254z' | tee /dev/stderr",
+                             NULL };
+    gchar        *many[] = { "/bin/sh", "-c",
+                             "head -c 5000000 /dev/zero | tr '\\0' x; exit 5",
+                             NULL };
+    PnShellResult result;
+
+    pn_shell_run (argv, NULL, NULL, 10, 11, NULL, &result);
+    PN_CHECK_CMPSTR (result.stdout_text, ==, "1234567\xe2\x82\xacz");
+    pn_shell_result_clear (&result);
+
+    pn_shell_run (argv, NULL, NULL, 10, 10, NULL, &result);
+    PN_CHECK_CMPSTR (result.stdout_text, ==,
+                     "1234567\xe2\x82\xac\n(output cut)\n");
+    pn_shell_result_clear (&result);
+
+    pn_shell_run (argv, NULL, NULL, 10, 9, NULL, &result);
+    PN_CHECK_CMPSTR (result.stdout_text, ==, "1234567\n(output cut)\n");
+    PN_CHECK_CMPSTR (result.stderr_text, ==, "1234567\n(output cut)\n");
+    pn_shell_result_clear (&result);
+
+    /* The program is not held up by what is dropped. */
+    pn_shell_run (many, NULL, NULL, 10, PN_SHELL_OUTPUT_MAX, NULL, &result);
+    PN_CHECK_CMPINT (result.end, ==, PN_SHELL_RUN_EXITED);
+    PN_CHECK_CMPINT (result.status, ==, 5);
+    PN_CHECK_CMPINT (strlen (result.stdout_text), ==,
+                     PN_SHELL_OUTPUT_MAX + strlen ("\n(output cut)\n"));
+    pn_shell_result_clear (&result);
 }
 
 int
@@ -283,6 +321,7 @@ main (int argc, char **argv)
     pn_test_add ("timeout_busy",      test_timeout_busy);
     pn_test_add ("cancel",            test_cancel);
     pn_test_add ("input",             test_input);
+    pn_test_add ("output_cut",        test_output_cut);
     pn_test_add ("text_cut",          test_text_cut);
     return pn_test_run ();
 }

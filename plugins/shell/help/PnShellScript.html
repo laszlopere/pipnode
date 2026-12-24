@@ -47,7 +47,9 @@ The emitted message carries:
       sequence on its own, so the value survives transport as one
       logical string; a downstream <em>Debug Print</em> node in
       <em>text</em> mode renders multi-line output across multiple
-      lines.</li>
+      lines.
+      Only the first 1&nbsp;MiB of stdout and of stderr is kept, with
+      <code>(output cut)</code> where the rest is missing.</li>
 </ul>
 <p>
 While <code>shell-script</code> is empty the node turns red, shows a
