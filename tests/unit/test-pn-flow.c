@@ -38,6 +38,7 @@
 #include "pn-wire-store.h"
 #include "pn-node-store.h"
 #include "pn-placeholder.h"
+#include "pn-node-factory.h"
 #include "pn-desktop-geometry.h"
 
 #include <json-glib/json-glib.h>
@@ -1333,6 +1334,146 @@ test_type_foreign (void)
 }
 
 /* ------------------------------------------------------------------ */
+/*  Zigbee nodes without a Source and Sink                             */
+/* ------------------------------------------------------------------ */
+
+/* Stands in for the Zigbee plugin's switch, which is not loaded here. */
+typedef struct { PnNode parent_instance; gchar *device; } PnZigbeeSwitch;
+typedef struct { PnNodeClass parent_class; } PnZigbeeSwitchClass;
+
+GType pn_zigbee_switch_get_type (void);
+G_DEFINE_TYPE (PnZigbeeSwitch, pn_zigbee_switch, PN_TYPE_NODE)
+
+static void
+pn_zigbee_switch_get_property (GObject *object, guint id, GValue *value,
+                               GParamSpec *pspec)
+{
+    (void) id;
+    (void) pspec;
+    g_value_set_string (value, ((PnZigbeeSwitch *) object)->device);
+}
+
+static void
+pn_zigbee_switch_set_property (GObject *object, guint id, const GValue *value,
+                               GParamSpec *pspec)
+{
+    PnZigbeeSwitch *self = (PnZigbeeSwitch *) object;
+
+    (void) id;
+    (void) pspec;
+    g_free (self->device);
+    self->device = g_value_dup_string (value);
+}
+
+static void
+pn_zigbee_switch_finalize (GObject *object)
+{
+    g_free (((PnZigbeeSwitch *) object)->device);
+    G_OBJECT_CLASS (pn_zigbee_switch_parent_class)->finalize (object);
+}
+
+static void
+pn_zigbee_switch_class_init (PnZigbeeSwitchClass *klass)
+{
+    GObjectClass *object_class = G_OBJECT_CLASS (klass);
+
+    object_class->get_property = pn_zigbee_switch_get_property;
+    object_class->set_property = pn_zigbee_switch_set_property;
+    object_class->finalize     = pn_zigbee_switch_finalize;
+    PN_NODE_CLASS (klass)->class_name = "Zigbee Switch";
+    g_object_class_install_property (object_class, 1, g_param_spec_string (
+            "device", "Device", "Device", NULL,
+            G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+}
+
+static void
+pn_zigbee_switch_init (PnZigbeeSwitch *self)
+{
+    pn_node_set_has_input  (PN_NODE (self), TRUE);
+    pn_node_set_has_output (PN_NODE (self), TRUE);
+}
+
+#define UUID_C "33333333-3333-4333-8333-333333333333"
+#define UUID_D "44444444-4444-4444-8444-444444444444"
+
+/* An @upstream node, an inverter, the switch with @props, a @downstream
+ * node, wired in this order. */
+static gchar *
+zigbee_sheet (const gchar *format, const gchar *upstream, const gchar *props,
+              const gchar *downstream)
+{
+    return g_strdup_printf (
+        "{\"format\": \"%s\", \"version\": 1, \"nodes\": ["
+        " {\"type\": \"%s\", \"uuid\": \"" UUID_A "\"},"
+        " {\"type\": \"PnInverter\", \"uuid\": \"" UUID_B "\"},"
+        " {\"type\": \"PnZigbeeSwitch\", \"uuid\": \"" UUID_C "\","
+        "  \"name\": \"lamp\", \"properties\": {%s}},"
+        " {\"type\": \"%s\", \"uuid\": \"" UUID_D "\"}],"
+        " \"connections\": ["
+        " {\"source_id\": \"" UUID_A "\", \"target_id\": \"" UUID_B "\"},"
+        " {\"source_id\": \"" UUID_B "\", \"target_id\": \"" UUID_C "\"},"
+        " {\"source_id\": \"" UUID_C "\", \"target_id\": \"" UUID_D "\"}]}",
+        format, upstream, props, downstream);
+}
+
+static void
+check_zigbee_sheet (const gchar *upstream, const gchar *props,
+                    const gchar *downstream, gboolean no_source,
+                    gboolean no_sink)
+{
+    PnFlow *flow = pn_flow_new ();
+    gchar  *json = zigbee_sheet ("pipnode", upstream, props, downstream);
+
+    PN_CHECK (pn_flow_load_from_data (flow, json, NULL));
+    PN_CHECK_CMPINT (n_problems (flow), ==,
+                     (no_source ? 1u : 0u) + (no_sink ? 1u : 0u));
+    PN_CHECK (has_problem (flow, "\"lamp\" (PnZigbeeSwitch) hears nothing")
+              == no_source);
+    PN_CHECK (has_problem (flow, "\"lamp\" (PnZigbeeSwitch) cannot switch")
+              == no_sink);
+    g_free (json);
+    g_object_unref (flow);
+}
+
+static void
+test_zigbee_wiring (void)
+{
+    static const gchar device[] = "\"device\": \"0xa4c13860befb28ec\"";
+    PnFlow *flow = pn_flow_new ();
+    gchar  *json;
+
+    pn_node_factory_register (pn_node_factory_get_default (),
+                              pn_zigbee_switch_get_type ());
+
+    check_zigbee_sheet ("PnInject", device, "PnDebug",    TRUE,  TRUE);
+    check_zigbee_sheet ("PnMqtt",   device, "PnDebug",    FALSE, TRUE);
+    check_zigbee_sheet ("PnInject", device, "PnMqttSink", TRUE,  FALSE);
+    check_zigbee_sheet ("PnMqtt",   device, "PnMqttSink", FALSE, FALSE);
+
+    /* Where a jump leads is not followed, so nothing is claimed. */
+    check_zigbee_sheet ("PnJumpOut", device, "PnJumpIn",  FALSE, FALSE);
+
+    /* Not from peth-nodes. */
+    check_zigbee_sheet ("PnInject", "",               "PnDebug", FALSE, FALSE);
+    check_zigbee_sheet ("PnInject", "\"device\": \"\"", "PnDebug",
+                        FALSE, FALSE);
+
+    /* A pasted worksheet is told about, nodes copied in pipnode are not. */
+    json = zigbee_sheet ("pipnode", "PnInject", device, "PnDebug");
+    g_list_free (pn_flow_paste_from_string (flow, json, 0.0, 0.0, NULL));
+    PN_CHECK_CMPINT (n_problems (flow), ==, 2u);
+    g_free (json);
+    g_object_unref (flow);
+
+    flow = pn_flow_new ();
+    json = zigbee_sheet ("pipnode-clipboard", "PnInject", device, "PnDebug");
+    g_list_free (pn_flow_paste_from_string (flow, json, 0.0, 0.0, NULL));
+    PN_CHECK_CMPINT (n_problems (flow), ==, 0u);
+    g_free (json);
+    g_object_unref (flow);
+}
+
+/* ------------------------------------------------------------------ */
 /*  Load problems                                                      */
 /* ------------------------------------------------------------------ */
 
@@ -1660,6 +1801,7 @@ main (int argc, char **argv)
     pn_test_add ("extras_paste",          test_extras_paste);
     pn_test_add ("type_alias",            test_type_alias);
     pn_test_add ("type_foreign",          test_type_foreign);
+    pn_test_add ("zigbee_wiring",         test_zigbee_wiring);
     pn_test_add ("problem_kinds",         test_problem_kinds);
     pn_test_add ("problems_lifetime",     test_problems_lifetime);
     pn_test_add ("property_string",       test_property_string);

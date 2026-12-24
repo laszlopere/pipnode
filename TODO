@@ -1291,7 +1291,7 @@
                one is added here (98.1, 100.1, 94), use one name in both, or a
                load alias for the Peth... name. PnZigbeeEvent exists only in
                peth-nodes in spite of its Pn name.
-    [ ] 95.7.  Zigbee nodes: peth-nodes stores the device as "device" (IEEE
+    [x] 95.7.  Zigbee nodes: peth-nodes stores the device as "device" (IEEE
                address), the plugin as "friendly-name". A Remote or Water Leak
                from there silently listens to EVERY device here. Goes with
                100.4. An exported sheet also has no Zigbee Source and Sink,

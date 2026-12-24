@@ -27,6 +27,8 @@
 #include "pn-jump.h"
 #include "pn-jump-in.h"
 #include "pn-jump-out.h"
+#include "pn-mqtt.h"
+#include "pn-mqtt-sink.h"
 #include "pn-placeholder.h"
 #include "pn-debug.h"
 #include "pn-desktop-geometry.h"
@@ -2531,6 +2533,17 @@ pn_flow_reorder_sheet (
     pn_flow_set_modified (self, TRUE);
 }
 
+/** Does @obj say its "format" is @name? */
+static gboolean
+object_has_format (JsonObject *obj, const gchar *name)
+{
+    JsonNode *format = json_object_get_member (obj, "format");
+
+    return format != NULL && JSON_NODE_HOLDS_VALUE (format) &&
+           json_node_get_value_type (format) == G_TYPE_STRING &&
+           g_strcmp0 (json_node_get_string (format), name) == 0;
+}
+
 /** Look at the "format" and "version" of the document or clipboard payload
  *  @obj.  Neither stops the load: what cannot be used is told in @problems.
  *  Both may be missing, as in hand-written documents; a worksheet and a
@@ -2543,12 +2556,8 @@ check_document_format (JsonObject *obj, GPtrArray *problems)
 
     if (format != NULL)
     {
-        const gchar *name = JSON_NODE_HOLDS_VALUE (format) &&
-            json_node_get_value_type (format) == G_TYPE_STRING
-            ? json_node_get_string (format) : NULL;
-
-        if (g_strcmp0 (name, PN_FLOW_FILE_FORMAT) != 0 &&
-            g_strcmp0 (name, PN_FLOW_CLIPBOARD_FORMAT) != 0)
+        if (!object_has_format (obj, PN_FLOW_FILE_FORMAT) &&
+            !object_has_format (obj, PN_FLOW_CLIPBOARD_FORMAT))
         {
             gchar *text = problem_value_text (format);
 
@@ -2581,6 +2590,84 @@ check_document_format (JsonObject *obj, GPtrArray *problems)
                          "knows version %d and may misread it",
                          number, PN_FLOW_FILE_VERSION);
     }
+}
+
+/** Is @node connected, over any number of wires, to a node of @type:
+ *  one it gets messages from (@upstream), or one it sends them to?  A
+ *  jump on the way counts as such a node, as the wires end there. */
+static gboolean
+node_reaches_type (PnFlow *self, PnNode *node, GType type, gboolean upstream)
+{
+    const guint  n_wires = pn_wire_store_get_length (self->wires);
+    GHashTable  *seen    = g_hash_table_new (NULL, NULL);
+    GPtrArray   *queue   = g_ptr_array_new ();
+    gboolean     found   = FALSE;
+    guint        i;
+    guint        w;
+
+    g_hash_table_add (seen, node);
+    g_ptr_array_add (queue, node);
+
+    for (i = 0; i < queue->len && !found; i++)
+        for (w = 0; w < n_wires && !found; w++)
+        {
+            PnWire *wire = pn_wire_store_get_wire (self->wires, w);
+            PnNode *near = upstream ? pn_wire_get_target (wire)
+                                    : pn_wire_get_source (wire);
+            PnNode *far  = upstream ? pn_wire_get_source (wire)
+                                    : pn_wire_get_target (wire);
+
+            if (near != queue->pdata[i] || far == NULL ||
+                !g_hash_table_add (seen, far))
+                continue;
+
+            found = g_type_is_a (G_OBJECT_TYPE (far), type) ||
+                    PN_IS_JUMP_IN (far) || PN_IS_JUMP_OUT (far);
+            g_ptr_array_add (queue, far);
+        }
+
+    g_ptr_array_unref (queue);
+    g_hash_table_destroy (seen);
+    return found;
+}
+
+/** The Zigbee nodes of peth-nodes talk to the bridge themselves, so its
+ *  worksheets have no Zigbee Source and Sink, without which the nodes of
+ *  the Zigbee plugin do nothing.  Tell so in @problems if @node is one of
+ *  them.  It is known by its "device", the way peth-nodes names a device. */
+static void
+check_zigbee_wiring (PnFlow *self, PnNode *node, GPtrArray *problems)
+{
+    const gchar *type = G_OBJECT_TYPE_NAME (node);
+    GParamSpec  *pspec;
+    gchar       *device = NULL;
+    gchar       *label;
+
+    if (!g_str_has_prefix (type, "PnZigbee"))
+        return;
+
+    pspec = g_object_class_find_property (G_OBJECT_GET_CLASS (node),
+                                          "device");
+    if (pspec == NULL || pspec->value_type != G_TYPE_STRING)
+        return;
+
+    g_object_get (node, "device", &device, NULL);
+    if (device == NULL || *device == '\0')
+    {
+        g_free (device);
+        return;
+    }
+    g_free (device);
+
+    label = problem_node_label (node);
+    if (!node_reaches_type (self, node, PN_TYPE_MQTT, TRUE))
+        add_problem (problems, "%s hears nothing from its device: wire a "
+                     "Zigbee Source to its input", label);
+    if (g_strcmp0 (type, "PnZigbeeSwitch") == 0 &&
+        !node_reaches_type (self, node, PN_TYPE_MQTT_SINK, FALSE))
+        add_problem (problems, "%s cannot switch its device: wire its output "
+                     "to a Zigbee Sink", label);
+    g_free (label);
 }
 
 /* Shared back end for pn_flow_load_from_file and pn_flow_load_from_data:
@@ -2810,6 +2897,8 @@ flow_load_from_object (
     }
     for (i = 0; i < new_wires->len; i++)
         pn_wire_store_add (self->wires, new_wires->pdata[i]);
+    for (i = 0; i < new_nodes->len; i++)
+        check_zigbee_wiring (self, new_nodes->pdata[i], problems);
 
     /* Sheet list: explicit "sheets" array if the file carries one,
      * otherwise derive from the distinct per-node worksheet tags
@@ -3565,6 +3654,15 @@ pn_flow_paste_from_string (
 
     g_hash_table_destroy (by_old_name);
     g_hash_table_destroy (by_old_uuid);
+
+    /* Nodes copied within pipnode are about to be wired by the user. */
+    if (!object_has_format (obj, PN_FLOW_CLIPBOARD_FORMAT))
+    {
+        GList *iter;
+
+        for (iter = added; iter != NULL; iter = iter->next)
+            check_zigbee_wiring (self, iter->data, problems);
+    }
     g_object_unref (parser);
 
     /* A clean paste says nothing about the document it went into. */
