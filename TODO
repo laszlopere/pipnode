@@ -1432,7 +1432,7 @@
                fill in the host of every remote shell node.
     [x] 104.2.  The HTTPS receiver accepts requests from anyone when a user name
                but no password is set, without a warning.
-    [ ] 104.3.  Deeply nested JSON sent to the HTTPS receiver crashes the
+    [x] 104.3.  Deeply nested JSON sent to the HTTPS receiver crashes the
                process (100,000 levels). Limit the depth and the body size,
                which may be 64 MB today. A body of {"data": [1,2]} is
                accepted but its content is lost.

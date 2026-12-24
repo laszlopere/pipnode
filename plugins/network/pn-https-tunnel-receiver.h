@@ -64,6 +64,21 @@ PnHttpsTunnelReceiver *pn_https_tunnel_receiver_new (void);
 const gchar *pn_https_tunnel_receiver_login_problem (const gchar *username,
                                                      const gchar *password);
 
+/**
+ * pn_https_tunnel_receiver_parse_body:
+ * @source: (nullable): the node the message comes from
+ * @body: the text of a request body
+ * @error: return location for a #GError
+ *
+ * Turns a request body into a message.  A body that is not a JSON object,
+ * or nests too deep to be parsed safely, is refused.
+ *
+ * Returns: (transfer full) (nullable): the message, or %NULL with @error set.
+ */
+PnMessage *pn_https_tunnel_receiver_parse_body (PnNode       *source,
+                                                const gchar  *body,
+                                                GError      **error);
+
 G_END_DECLS
 
 #endif /* PN_HTTPS_SERVER_H */

@@ -63,15 +63,17 @@ A request body of <code>{"topic": "...", "data": { ... }}</code>
 rebuilds a message with that <code>topic</code> and that
 <code>data</code> bag verbatim. Optional <code>id</code> and
 <code>created</code> string fields are also restored onto the
-envelope. When the body has no <code>data</code> wrapper the whole
-top-level object becomes the data bag, so a flat
+envelope. When the body has no <code>data</code> wrapper, or
+<code>data</code> is not an object, the whole top-level object becomes the data bag, so a flat
 <code>{"foo": 1}</code> from an ad-hoc client lands as
-<code>data.foo = 1</code>.
+<code>data.foo = 1</code>, and <code>{"data": [1, 2]}</code> as
+<code>data.data = [1, 2]</code>.
 </p>
 <p>
 A successful POST returns <code>200 OK</code> with a one-line
-<code>{"ok":true}</code> body. Malformed JSON or a non-object root
-returns <code>400</code>. <code>GET /</code> returns a plain-text
+<code>{"ok":true}</code> body. Malformed JSON, a non-object root
+or objects and arrays nested more than 128 levels deep return
+<code>400</code>; a body over 4&nbsp;MiB returns <code>413</code>. <code>GET /</code> returns a plain-text
 banner so an operator can probe liveness without constructing a
 JSON body.
 </p>

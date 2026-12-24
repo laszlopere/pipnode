@@ -57,6 +57,16 @@
 #define PN_HTTPS_TUNNEL_RECEIVER_DEFAULT_CERT_FILE  "default-cert.pem"
 #define PN_HTTPS_TUNNEL_RECEIVER_DEFAULT_KEY_FILE   "default-key.pem"
 
+/* Largest request body accepted, in bytes.  Parsed JSON takes many times
+ * the memory of its text, so this is far below what a machine could hold;
+ * a message of 100,000 numbers still fits. */
+#define PN_HTTPS_TUNNEL_RECEIVER_MAX_BODY  (4 * 1024 * 1024)
+
+/* Deepest nesting of objects and arrays accepted.  The JSON parser, and
+ * everything that later copies or prints the message, recurses once per
+ * level and would run out of stack. */
+#define PN_HTTPS_TUNNEL_RECEIVER_MAX_DEPTH 128u
+
 struct _PnHttpsTunnelReceiver
 {
     PnNode parent_instance;
@@ -546,10 +556,65 @@ dup_request_body (SoupServerMessage *msg)
     return copy;
 }
 
+/** Whether @json nests objects and arrays deeper than the limit, found
+ *  without parsing it.
+ *
+ *  The parser also takes things that are not JSON, such as comments and
+ *  single-quoted strings, where a quote or a closing bracket does not mean
+ *  what it does in JSON.  From the first character that hints at one, every
+ *  opening bracket counts and nothing else does: that can refuse a strange
+ *  body, but not let a deep one through. */
+static gboolean
+json_too_deep (const gchar *json)
+{
+    gboolean     plain     = TRUE;   /* only plain JSON so far */
+    gboolean     in_string = FALSE;
+    guint        depth     = 0;
+    const gchar *p;
+
+    for (p = json; *p != '\0'; p++)
+    {
+        if (in_string)
+        {
+            if (*p == '\\' && p[1] != '\0')
+                p++;
+            else if (*p == '"')
+                in_string = FALSE;
+            continue;
+        }
+
+        switch (*p)
+        {
+        case '"':
+            in_string = plain;
+            break;
+        case '/':
+        case '\'':
+        case '#':
+        case '\\':
+            plain = FALSE;
+            break;
+        case '{':
+        case '[':
+            if (++depth > PN_HTTPS_TUNNEL_RECEIVER_MAX_DEPTH)
+                return TRUE;
+            break;
+        case '}':
+        case ']':
+            if (plain && depth > 0)
+                depth--;
+            break;
+        default:
+            break;
+        }
+    }
+    return FALSE;
+}
+
 /** Build a #PnMessage from a JSON object: copy `topic` (and `id`,
  *  `created` if present) onto the envelope and the entire `data`
- *  member onto the data bag.  When the JSON has no `data` member the
- *  whole top-level object is used as the data bag instead, so a
+ *  member onto the data bag.  When the JSON has no `data` member, or
+ *  one that is not an object and so cannot be the bag, the whole top-level object is used as the data bag instead, so a
  *  client can POST a flat `{"foo": 1}` and have it land as
  *  `data.foo`. */
 static PnMessage *
@@ -558,7 +623,10 @@ build_message_from_json (PnNode *source, JsonObject *root)
     PnMessage   *msg;
     const gchar *topic = NULL;
     JsonNode    *data_node;
-    JsonObject  *data_obj = NULL;
+    JsonObject  *data_obj;
+    JsonObject  *dst;
+    GList       *members;
+    GList       *iter;
 
     if (json_object_has_member (root, "topic"))
     {
@@ -586,48 +654,130 @@ build_message_from_json (PnNode *source, JsonObject *root)
             pn_message_set_created (msg, json_node_get_string (n));
     }
 
-    if (json_object_has_member (root, "data"))
+    /* No data wrapper: treat the whole envelope (minus the standard
+     * fields we already consumed) as the data bag.  Easier for ad-hoc
+     * clients that just want to POST a JSON blob without learning the
+     * envelope shape, and it keeps a `data` that is a list or a number. */
+    data_node = json_object_get_member (root, "data");
+    data_obj  = data_node != NULL && JSON_NODE_HOLDS_OBJECT (data_node)
+                    ? json_node_get_object (data_node)
+                    : root;
+
+    dst     = pn_message_get_data (msg);
+    members = json_object_get_members (data_obj);
+    for (iter = members; iter != NULL; iter = iter->next)
     {
-        data_node = json_object_get_member (root, "data");
-        if (JSON_NODE_HOLDS_OBJECT (data_node))
-            data_obj = json_node_get_object (data_node);
+        const gchar *name = iter->data;
+
+        /* When falling back to using the envelope as data, skip
+         * the fields we already mapped onto the envelope itself
+         * so they do not also appear inside `data`. */
+        if (data_obj == root &&
+            (g_strcmp0 (name, "topic")   == 0 ||
+             g_strcmp0 (name, "id")      == 0 ||
+             g_strcmp0 (name, "created") == 0))
+            continue;
+
+        json_object_set_member (dst, name,
+            json_node_copy (json_object_get_member (data_obj, name)));
+    }
+    g_list_free (members);
+
+    return msg;
+}
+
+PnMessage *
+pn_https_tunnel_receiver_parse_body (PnNode       *source,
+                                     const gchar  *body,
+                                     GError      **error)
+{
+    JsonParser *parser;
+    JsonNode   *root;
+    PnMessage  *msg   = NULL;
+    GError     *local = NULL;
+
+    if (json_too_deep (body))
+    {
+        g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                     "JSON nested too deep (limit %u levels)",
+                     PN_HTTPS_TUNNEL_RECEIVER_MAX_DEPTH);
+        return NULL;
+    }
+
+    parser = json_parser_new ();
+    if (!json_parser_load_from_data (parser, body, -1, &local))
+    {
+        g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                     "invalid JSON: %s", local->message);
+        g_clear_error (&local);
     }
     else
     {
-        /* No explicit data wrapper: treat the whole envelope (minus
-         * the standard fields we already consumed) as the data bag.
-         * Easier for ad-hoc clients that just want to POST a JSON
-         * blob without learning the envelope shape. */
-        data_obj = root;
+        root = json_parser_get_root (parser);
+        if (root != NULL && JSON_NODE_HOLDS_OBJECT (root))
+            msg = build_message_from_json (source, json_node_get_object (root));
+        else
+            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                                 "JSON root must be an object");
     }
 
-    if (data_obj != NULL)
-    {
-        JsonObject *dst = pn_message_get_data (msg);
-        GList      *members;
-        GList      *iter;
-
-        members = json_object_get_members (data_obj);
-        for (iter = members; iter != NULL; iter = iter->next)
-        {
-            const gchar *name = iter->data;
-
-            /* When falling back to using the envelope as data, skip
-             * the fields we already mapped onto the envelope itself
-             * so they do not also appear inside `data`. */
-            if (data_obj == root &&
-                (g_strcmp0 (name, "topic")   == 0 ||
-                 g_strcmp0 (name, "id")      == 0 ||
-                 g_strcmp0 (name, "created") == 0))
-                continue;
-
-            json_object_set_member (dst, name,
-                json_node_copy (json_object_get_member (data_obj, name)));
-        }
-        g_list_free (members);
-    }
-
+    g_object_unref (parser);
     return msg;
+}
+
+/** Refuse a request whose body is over the limit and keep no more of it. */
+static void
+refuse_body (SoupServerMessage *msg)
+{
+    SoupMessageBody *body = soup_server_message_get_request_body (msg);
+
+    soup_message_body_set_accumulate (body, FALSE);
+    soup_message_body_truncate (body);
+
+    /* A request already refused, for a wrong login say, keeps its status. */
+    if (soup_server_message_get_status (msg) == 0)
+        soup_server_message_set_status (msg,
+            SOUP_STATUS_REQUEST_ENTITY_TOO_LARGE, NULL);
+}
+
+static void
+on_got_headers (SoupServerMessage *msg, gpointer user_data)
+{
+    SoupMessageHeaders *headers = soup_server_message_get_request_headers (msg);
+
+    (void) user_data;
+
+    if (soup_message_headers_get_encoding (headers) ==
+            SOUP_ENCODING_CONTENT_LENGTH &&
+        soup_message_headers_get_content_length (headers) >
+            PN_HTTPS_TUNNEL_RECEIVER_MAX_BODY)
+        refuse_body (msg);
+}
+
+/* Chunked bodies do not announce their size. */
+static void
+on_got_chunk (SoupServerMessage *msg, GBytes *chunk, gpointer user_data)
+{
+    (void) chunk;
+    (void) user_data;
+
+    if (soup_server_message_get_request_body (msg)->length >
+            PN_HTTPS_TUNNEL_RECEIVER_MAX_BODY)
+        refuse_body (msg);
+}
+
+/** Watch the size of a request while it comes in: the handler runs only
+ *  once the whole body is in memory. */
+static void
+on_request_started (SoupServer        *server,
+                    SoupServerMessage *msg,
+                    gpointer           user_data)
+{
+    (void) server;
+    (void) user_data;
+
+    g_signal_connect (msg, "got-headers", G_CALLBACK (on_got_headers), NULL);
+    g_signal_connect (msg, "got-chunk",   G_CALLBACK (on_got_chunk),   NULL);
 }
 
 static void
@@ -641,9 +791,6 @@ on_request (
     PnHttpsTunnelReceiver *self = PN_HTTPS_SERVER (user_data);
     const char    *method;
     gchar         *body;
-    JsonParser    *parser;
-    JsonNode      *root_node;
-    JsonObject    *root_obj;
     PnMessage     *out;
     GError        *error = NULL;
 
@@ -680,46 +827,27 @@ on_request (
         return;
     }
 
-    parser = json_parser_new ();
-    if (!json_parser_load_from_data (parser, body, -1, &error))
+    out = pn_https_tunnel_receiver_parse_body (PN_NODE (self), body, &error);
+    g_free (body);
+    if (out == NULL)
     {
-        gchar *resp = g_strdup_printf ("invalid JSON: %s",
-                                       error ? error->message : "(unknown)");
         soup_server_message_set_response (msg, "text/plain",
-            SOUP_MEMORY_TAKE, resp, strlen (resp));
+            SOUP_MEMORY_COPY, error->message, strlen (error->message));
         soup_server_message_set_status (msg, SOUP_STATUS_BAD_REQUEST, NULL);
         g_clear_error (&error);
-        g_object_unref (parser);
-        g_free (body);
         return;
     }
 
-    root_node = json_parser_get_root (parser);
-    if (root_node == NULL || !JSON_NODE_HOLDS_OBJECT (root_node))
-    {
-        soup_server_message_set_status (msg, SOUP_STATUS_BAD_REQUEST,
-                                        "JSON root must be an object");
-        g_object_unref (parser);
-        g_free (body);
-        return;
-    }
-
-    root_obj = json_node_get_object (root_node);
-
-    /* Build and emit synchronously: the SoupServer dispatches its
+    /* Emit synchronously: the SoupServer dispatches its
      * callbacks on the default GMainContext, so we are already on
      * the same thread the rest of pipnode runs on and can talk to
      * the node graph directly. */
-    out = build_message_from_json (PN_NODE (self), root_obj);
     pn_node_emit_message (PN_NODE (self), out);
     g_object_unref (out);
 
     soup_server_message_set_response (msg, "application/json",
         SOUP_MEMORY_STATIC, "{\"ok\":true}\n", 12);
     soup_server_message_set_status (msg, SOUP_STATUS_OK, NULL);
-
-    g_object_unref (parser);
-    g_free (body);
 }
 
 /* ------------------------------------------------------------------ */
@@ -802,6 +930,8 @@ restart_server (PnHttpsTunnelReceiver *self)
         soup_server_add_auth_domain (self->server, self->auth_domain);
     }
 
+    g_signal_connect (self->server, "request-started",
+                      G_CALLBACK (on_request_started), NULL);
     soup_server_add_handler (self->server, NULL, on_request, self, NULL);
 
     if (!soup_server_listen_all (self->server, self->port,

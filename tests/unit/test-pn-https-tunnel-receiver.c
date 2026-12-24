@@ -19,10 +19,7 @@
  * immediately calls restart_server(), which mints (and persists to
  * XDG_DATA_HOME) a self-signed certificate and binds a localhost HTTPS
  * listening socket -- filesystem and network I/O.  Every property setter
- * likewise restarts the server.  The JSON-to-PnMessage request parser
- * (build_message_from_json) is static and only reachable through that
- * live SoupServer, so it has no headless seam either (noted in the test
- * report).
+ * likewise restarts the server.
  *
  * What is fully I/O-free, and what these tests assert, is the node's
  * GObject class: registering and inspecting the class runs only
@@ -32,7 +29,8 @@
  * property schema -- port default/range, the primary auth-profile
  * default, the secret-tagged password, and the presence of the cert/key
  * path properties.  Also covered is the check of the login that decides
- * whether the server may start, a pure function of the two strings. */
+ * whether the server may start, and the parser that turns a request body
+ * into a message: both are pure functions. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -141,6 +139,147 @@ test_login_problem (void)
                      no_user);
 }
 
+static void
+test_body_envelope (void)
+{
+    PnMessage *m = pn_https_tunnel_receiver_parse_body (NULL,
+            "{\"topic\":\"t\",\"id\":\"i\",\"data\":{\"value\":2.5}}", NULL);
+
+    PN_CHECK (m != NULL);
+    PN_CHECK_CMPSTR (pn_message_get_topic (m), ==, "t");
+    PN_CHECK_CMPSTR (pn_message_get_id (m),    ==, "i");
+    PN_CHECK_NEAR (pn_test_num (m, "value"), 2.5, 1e-9);
+    g_clear_object (&m);
+
+    /* No wrapper: the members are the data, the envelope is not. */
+    m = pn_https_tunnel_receiver_parse_body (NULL,
+            "{\"topic\":\"t\",\"value\":1.5}", NULL);
+    PN_CHECK_NEAR (pn_test_num (m, "value"), 1.5, 1e-9);
+    PN_CHECK_FALSE (pn_test_has (m, "topic"));
+    g_clear_object (&m);
+}
+
+static void
+test_body_data_not_object (void)
+{
+    PnMessage *m = pn_https_tunnel_receiver_parse_body (NULL,
+            "{\"topic\":\"t\",\"data\":[1,2],\"unit\":\"C\"}", NULL);
+    JsonNode  *n = pn_test_member (m, "data");
+
+    /* Nothing of the content is lost. */
+    PN_CHECK (n != NULL && JSON_NODE_HOLDS_ARRAY (n));
+    if (n != NULL && JSON_NODE_HOLDS_ARRAY (n))
+        PN_CHECK_CMPINT (json_array_get_length (json_node_get_array (n)),
+                         ==, 2u);
+    PN_CHECK_CMPSTR (pn_test_str (m, "unit"), ==, "C");
+    PN_CHECK_CMPSTR (pn_message_get_topic (m), ==, "t");
+    g_clear_object (&m);
+
+    m = pn_https_tunnel_receiver_parse_body (NULL, "{\"data\":7.5}", NULL);
+    PN_CHECK_NEAR (pn_test_num (m, "data"), 7.5, 1e-9);
+    g_clear_object (&m);
+}
+
+static void
+test_body_invalid (void)
+{
+    const gchar *bad[] = { "", "{", "[1]", "{\"a\":[1}" };
+    guint        i;
+
+    for (i = 0; i < G_N_ELEMENTS (bad); i++)
+    {
+        GError    *error = NULL;
+        PnMessage *m = pn_https_tunnel_receiver_parse_body (NULL, bad[i],
+                                                            &error);
+        PN_CHECK (m == NULL && error != NULL);
+        g_clear_object (&m);
+        g_clear_error (&error);
+    }
+}
+
+/* Parse `<before>[[[...]]]}` with @levels arrays, inside the one object that
+ * @before opens; TRUE when it was accepted.  *@too_deep tells whether the
+ * depth was the reason for a refusal. */
+static gboolean
+accepts_nested (const gchar *before, guint levels, gboolean *too_deep)
+{
+    GString   *s     = g_string_new (before);
+    GError    *error = NULL;
+    PnMessage *m;
+    gboolean   ok;
+    guint      i;
+
+    for (i = 0; i < levels; i++)
+        g_string_append_c (s, '[');
+    for (i = 0; i < levels; i++)
+        g_string_append_c (s, ']');
+    g_string_append_c (s, '}');
+
+    m  = pn_https_tunnel_receiver_parse_body (NULL, s->str, &error);
+    ok = m != NULL;
+    *too_deep = error != NULL && strstr (error->message, "too deep") != NULL;
+
+    g_clear_object (&m);
+    g_clear_error (&error);
+    g_string_free (s, TRUE);
+    return ok;
+}
+
+static void
+test_body_depth (void)
+{
+    gboolean deep;
+
+    /* The object is a level too: 128 in all are allowed. */
+    PN_CHECK (accepts_nested ("{\"a\":", 127, &deep));
+    PN_CHECK_FALSE (accepts_nested ("{\"a\":", 128, &deep));
+    PN_CHECK (deep);
+    PN_CHECK_FALSE (accepts_nested ("{\"a\":", 100000, &deep));
+    PN_CHECK (deep);
+
+    /* Quotes the parser does not see as the start of a string hide
+     * nothing. */
+    PN_CHECK_FALSE (accepts_nested ("{/* \" */\"a\":", 100000, &deep));
+    PN_CHECK (deep);
+    PN_CHECK_FALSE (accepts_nested ("{'\"':", 100000, &deep));
+    PN_CHECK (deep);
+}
+
+static void
+test_body_brackets_in_string (void)
+{
+    gchar     *many = g_strnfill (1000, '[');
+    gchar     *body = g_strdup_printf ("{\"a\":\"\\\"%s\"}", many);
+    PnMessage *m    = pn_https_tunnel_receiver_parse_body (NULL, body, NULL);
+
+    /* Brackets in a string are text, also after an escaped quote. */
+    PN_CHECK (m != NULL);
+    PN_CHECK (pn_test_str (m, "a") != NULL &&
+              strlen (pn_test_str (m, "a")) == 1001);
+
+    g_clear_object (&m);
+    g_free (body);
+    g_free (many);
+}
+
+static void
+test_body_many_siblings (void)
+{
+    GString   *s = g_string_new ("{\"a\":[[]");
+    PnMessage *m;
+    guint      i;
+
+    /* Many arrays next to each other are not deep. */
+    for (i = 0; i < 1000; i++)
+        g_string_append (s, ",[]");
+    g_string_append (s, "]}");
+    m = pn_https_tunnel_receiver_parse_body (NULL, s->str, NULL);
+    PN_CHECK (m != NULL);
+
+    g_clear_object (&m);
+    g_string_free (s, TRUE);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -151,5 +290,11 @@ main (int argc, char **argv)
     pn_test_add ("password_is_secret",    test_password_is_secret);
     pn_test_add ("cert_key_path_props",   test_cert_key_path_props);
     pn_test_add ("login_problem",         test_login_problem);
+    pn_test_add ("body_envelope",         test_body_envelope);
+    pn_test_add ("body_data_not_object",  test_body_data_not_object);
+    pn_test_add ("body_invalid",          test_body_invalid);
+    pn_test_add ("body_depth",            test_body_depth);
+    pn_test_add ("body_brackets_in_string", test_body_brackets_in_string);
+    pn_test_add ("body_many_siblings",    test_body_many_siblings);
     return pn_test_run ();
 }
