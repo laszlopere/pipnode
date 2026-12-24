@@ -47,6 +47,8 @@
 /*      forwarded (SendEvent) tagged with the button;                  */
 /*    - a click on a Switch toggle or an Inject button acts on that    */
 /*      one node, addressed by UUID (ActivateWidget);                  */
+/*    - the mouse wheel over a Knob, or dragging it, turns that node    */
+/*      (TurnWidget);                                                  */
 /*    - right-click → "Edit Worksheet" opens the worksheet for editing */
 /*      (PresentEditor) — the same running flow, shown.                */
 /* ------------------------------------------------------------------ */
@@ -128,6 +130,26 @@ on_widget_activated (const gchar *uuid, gpointer user_data)
 
     g_dbus_proxy_call (self->engine, "ActivateWidget",
                        g_variant_new ("(ss)", self->path, uuid),
+                       G_DBUS_CALL_FLAGS_NONE, -1, self->cancel,
+                       NULL, NULL);
+}
+
+/* A mirrored dial is turned: pass the gesture on.  The engine knows the
+ * range and the step, and echoes the new position back. */
+static void
+on_widget_turned (const gchar *uuid,
+                  const gchar *gesture,
+                  gdouble      amount,
+                  gpointer     user_data)
+{
+    PipnodeDesktop *self = user_data;
+
+    if (self->engine == NULL)
+        return;
+
+    g_dbus_proxy_call (self->engine, "TurnWidget",
+                       g_variant_new ("(sssd)", self->path, uuid,
+                                      gesture, amount),
                        G_DBUS_CALL_FLAGS_NONE, -1, self->cancel,
                        NULL, NULL);
 }
@@ -821,6 +843,7 @@ main (int argc, char **argv)
 
     self.mirror = pn_widget_mirror_new (GTK_FIXED (self.canvas),
                                         on_widget_activated, &self);
+    pn_widget_mirror_set_turn_func (self.mirror, on_widget_turned);
     self.menu   = build_menu (&self);
 
     gtk_widget_show_all (self.window);

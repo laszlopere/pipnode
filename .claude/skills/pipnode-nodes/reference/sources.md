@@ -171,7 +171,8 @@ worksheet route a slider click.
 wheel over it turns the knob and emits `data.value` mapped onto `[min, max]`
 (`pn_knob_scroll`). Dragging the dial up/down turns it too (`pn_knob_drag`,
 150 px = whole range, one message per change); the node shows the value and unit
-while it is turned (`pn_knob_is_turning`).
+while it is turned (`pn_knob_is_turning`). The dial can be placed on the desktop
+layout (not on the panel band) and turned in `pipnode-desktop` the same way.
 
 **When to use** — Hand-dial a continuous value into a flow (a setpoint, a test
 input). Use over Switch when the value is continuous rather than binary.

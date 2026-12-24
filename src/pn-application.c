@@ -3560,7 +3560,10 @@ static GDBusNodeInfo *editor_introspection_data = NULL;
 /*  PnPanelInput is driven with a value (SetInput) or told of an       */
 /*  applet mouse event (SendEvent, fanned out to every Panel Input).   */
 /*  A click on an interactive widget (a Switch toggle) is addressed to */
-/*  that one node by UUID (ActivateWidget), which flips it.            */
+/*  that one node by UUID (ActivateWidget), which flips it.  A Knob is  */
+/*  turned with TurnWidget, one call per gesture: "scroll" by a wheel   */
+/*  delta, or "drag-begin", "drag" (each time the whole way since the   */
+/*  beginning, as a part of the range) and "drag-end".                  */
 /*                                                                     */
 /*  The display side mirrors the visual layout editor (PnLayoutEditor) */
 /*  headlessly, once per surface it lays out for:                       */
@@ -3608,6 +3611,12 @@ static const gchar engine_introspection_xml[] =
     "    <method name='ActivateWidget'>"
     "      <arg type='s' name='path' direction='in'/>"
     "      <arg type='s' name='uuid' direction='in'/>"
+    "    </method>"
+    "    <method name='TurnWidget'>"
+    "      <arg type='s' name='path'    direction='in'/>"
+    "      <arg type='s' name='uuid'    direction='in'/>"
+    "      <arg type='s' name='gesture' direction='in'/>"
+    "      <arg type='d' name='amount'  direction='in'/>"
     "    </method>"
     "    <method name='PresentEditor'>"
     "      <arg type='s' name='path'  direction='in'/>"
@@ -3868,11 +3877,14 @@ engine_is_plot_node (PnNode *node)
 }
 
 /** Any node either viewer mirrors — what the engine wires up and watches.
- *  The panel builder narrows this back to engine_is_widget_node. */
+ *  The panel builder narrows this back to engine_is_widget_node.  A Knob is
+ *  shown in the desktop window only, like the plots. */
 static gboolean
 engine_is_mirrored_node (PnNode *node)
 {
-    return engine_is_widget_node (node) || engine_is_plot_node (node);
+    return engine_is_widget_node (node)
+        || PN_IS_KNOB (node)
+        || engine_is_plot_node (node);
 }
 
 /** The pixel area @node's plot is drawn at: what the layout editor's
@@ -4166,6 +4178,23 @@ engine_add_widget_state (JsonBuilder *b, PnFlow *flow, PnNode *node)
         json_builder_set_member_name (b, "icon");
         json_builder_add_string_value (b, icon != NULL ? icon : "");
         return "injector";
+    }
+
+    if (PN_IS_KNOB (node))
+    {
+        PnKnob *knob = PN_KNOB (node);
+        gchar  *text = pn_knob_dup_value_text (knob);
+
+        json_builder_set_member_name (b, "kind");
+        json_builder_add_string_value (b, "knob");
+        json_builder_set_member_name (b, "fraction");
+        json_builder_add_double_value (b, pn_knob_get_value_fraction (knob));
+        json_builder_set_member_name (b, "text");
+        json_builder_add_string_value (b, text);
+        json_builder_set_member_name (b, "turning");
+        json_builder_add_boolean_value (b, pn_knob_is_turning (knob));
+        g_free (text);
+        return "knob";
     }
 
     if (engine_is_plot_node (node))
@@ -4656,6 +4685,86 @@ engine_wire_widget_node (EngineWidgetCtx *ctx, PnNode *node)
                       G_CALLBACK (on_panel_widget_repaint), ctx);
 }
 
+/* ------------------------------------------------------------------ */
+/*  A knob dragged in a viewer                                         */
+/*                                                                     */
+/*  A knob ignores the numbers on its input while it is dragged, so it  */
+/*  must not stay in that state when the viewer disappears without a    */
+/*  "drag-end".  The record of the drag lives on the node and watches   */
+/*  the bus name of the viewer.  The undo history is held meanwhile, so */
+/*  that the whole drag is one step, as on the worksheet.               */
+/* ------------------------------------------------------------------ */
+
+#define PN_ENGINE_KNOB_DRAG_QDATA  "pn-engine-knob-drag"
+
+typedef struct
+{
+    PnFlow *flow;       /* owned */
+    guint   watch_id;
+} EngineKnobDrag;
+
+static void
+engine_knob_drag_free (gpointer data)
+{
+    EngineKnobDrag *drag = data;
+
+    if (drag->watch_id != 0)
+        g_bus_unwatch_name (drag->watch_id);
+    pn_flow_history_thaw (drag->flow);
+    g_object_unref (drag->flow);
+    g_slice_free (EngineKnobDrag, drag);
+}
+
+/** End the drag of @node, if a viewer is dragging it. */
+static void
+engine_knob_drag_end (PnNode *node)
+{
+    EngineKnobDrag *drag = g_object_steal_data (G_OBJECT (node),
+                                                PN_ENGINE_KNOB_DRAG_QDATA);
+
+    if (drag == NULL)
+        return;
+
+    pn_knob_drag_end (PN_KNOB (node));
+    engine_knob_drag_free (drag);
+}
+
+static void
+on_engine_knob_viewer_vanished (GDBusConnection *connection,
+                                const gchar     *name,
+                                gpointer         user_data)
+{
+    (void) connection;
+    (void) name;
+    engine_knob_drag_end (PN_NODE (user_data));
+}
+
+/** @sender starts to drag @knob, a node of @flow. */
+static void
+engine_knob_drag_begin (PnKnob          *knob,
+                        PnFlow          *flow,
+                        GDBusConnection *connection,
+                        const gchar     *sender)
+{
+    EngineKnobDrag *drag;
+
+    engine_knob_drag_end (PN_NODE (knob));
+
+    drag       = g_slice_new0 (EngineKnobDrag);
+    drag->flow = g_object_ref (flow);
+    pn_flow_history_freeze (flow);
+    pn_knob_drag_begin (knob);
+
+    /* The watch does not outlive the drag, nor the drag the node. */
+    if (sender != NULL)
+        drag->watch_id = g_bus_watch_name_on_connection (
+                connection, sender, G_BUS_NAME_WATCHER_FLAGS_NONE,
+                NULL, on_engine_knob_viewer_vanished, knob, NULL);
+
+    g_object_set_data_full (G_OBJECT (knob), PN_ENGINE_KNOB_DRAG_QDATA,
+                            drag, engine_knob_drag_free);
+}
+
 /* A node appeared at runtime: start mirroring it and refresh the layout. */
 static void
 on_engine_node_added (PnNodeStore *store,
@@ -4685,6 +4794,7 @@ on_engine_node_removed (PnNodeStore *store,
     (void) store; (void) index;
     if (!engine_is_mirrored_node (node))
         return;
+    engine_knob_drag_end (node);
     engine_emit_layout_changed (ctx);
     engine_emit_desktop_layout_changed (ctx);
 }
@@ -4784,8 +4894,13 @@ engine_unwire_panel_widgets (PnWindow *win)
         guint        i, n  = pn_node_store_get_length (nodes);
 
         for (i = 0; i < n; i++)
-            g_object_set_data (G_OBJECT (pn_node_store_get_node (nodes, i)),
+        {
+            PnNode *node = pn_node_store_get_node (nodes, i);
+
+            g_object_set_data (G_OBJECT (node),
                                PN_ENGINE_PLOT_PENDING_QDATA, NULL);
+            engine_knob_drag_end (node);
+        }
     }
 }
 
@@ -4848,8 +4963,6 @@ handle_engine_method_call (
     PnApplication *self = PN_APPLICATION (user_data);
     const gchar   *path = NULL;
 
-    (void) connection;
-    (void) sender;
     (void) object_path;
     (void) interface_name;
 
@@ -4951,6 +5064,52 @@ handle_engine_method_call (
          * Anything else is ignored here, as before. */
         if (node != NULL)
             operate_activate (node);
+        g_dbus_method_invocation_return_value (invocation, NULL);
+    }
+    else if (g_strcmp0 (method_name, "TurnWidget") == 0)
+    {
+        PnWindow    *win;
+        PnNode      *node;
+        const gchar *uuid    = NULL;
+        const gchar *gesture = NULL;
+        gdouble      amount  = 0.0;
+
+        g_variant_get (parameters, "(&s&s&sd)",
+                       &path, &uuid, &gesture, &amount);
+        win  = g_hash_table_lookup (self->worksheets, path);
+        node = engine_find_node_by_uuid (win, uuid);
+
+        if (!isfinite (amount))
+        {
+            g_dbus_method_invocation_return_error (
+                    invocation, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS,
+                    "The amount must be a finite number");
+            return;
+        }
+
+        /* Anything but a knob is ignored, like in ActivateWidget: the node
+         * may be gone by the time the gesture gets here. */
+        if (node != NULL && PN_IS_KNOB (node))
+        {
+            PnKnob *knob = PN_KNOB (node);
+
+            if (g_strcmp0 (gesture, "scroll") == 0)
+                pn_knob_scroll (knob, amount);
+            else if (g_strcmp0 (gesture, "drag-begin") == 0)
+                engine_knob_drag_begin (knob, pn_window_get_flow (win),
+                                        connection, sender);
+            else if (g_strcmp0 (gesture, "drag") == 0)
+                pn_knob_drag (knob, amount);
+            else if (g_strcmp0 (gesture, "drag-end") == 0)
+                engine_knob_drag_end (node);
+            else
+            {
+                g_dbus_method_invocation_return_error (
+                        invocation, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS,
+                        "Unknown gesture '%s'", gesture);
+                return;
+            }
+        }
         g_dbus_method_invocation_return_value (invocation, NULL);
     }
     else if (g_strcmp0 (method_name, "PresentEditor") == 0)

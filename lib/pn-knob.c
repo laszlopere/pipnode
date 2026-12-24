@@ -640,6 +640,8 @@ pn_knob_set_property (
             {
                 self->step        = v;
                 self->scroll_rest = 0.0;
+                /* It decides the decimals of the value's text. */
+                pn_node_request_repaint (PN_NODE (self));
                 g_object_notify_by_pspec (object, props[PROP_STEP]);
             }
         }
@@ -653,6 +655,7 @@ pn_knob_set_property (
             {
                 g_free (self->unit);
                 self->unit = g_strdup (v);
+                pn_node_request_repaint (PN_NODE (self));
                 g_object_notify_by_pspec (object, props[PROP_UNIT]);
             }
         }

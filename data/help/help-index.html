@@ -1197,7 +1197,8 @@ at all &mdash; each layout stores only the nodes you actually dragged
 into it. Both surfaces show the same readout kinds: Countdown, Digital
 Clock, Label, Matrix 5&times;7, Numeric, LED, Switch and Inject.
 Widgets are drawn larger here than on the panel, since a window has the
-room for it.
+room for it. The dial of a <strong>Knob</strong> can be placed in the
+desktop window only.
 </p>
 
 <h3 id="desktop-plots">Graphs and other plots</h3>
@@ -1283,6 +1284,8 @@ Because the flow is the live one, the window is not just a picture of it:
   <li>a click on a <strong>Switch</strong> toggle or an
       <strong>Inject</strong> button acts on that node, exactly as it
       would on the panel;</li>
+  <li>the mouse wheel over a <strong>Knob</strong>, or dragging it up or
+      down, turns that node, just like on the worksheet;</li>
   <li>a click anywhere else reaches the worksheet's <strong>Panel
       Input</strong> node(s) as a <code>click</code> event tagged with the
       button &mdash; the same event the applet sends, so one worksheet can

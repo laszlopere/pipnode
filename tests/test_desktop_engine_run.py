@@ -21,6 +21,9 @@ that contract, which is the half the viewer cannot be wrong about:
     the viewer (which links no plotting stack) can blit what it cannot
     draw;
   * ``WidgetChanged`` carries live per-node state, serving both surfaces;
+  * a Knob is a desktop widget the viewer can turn: ``TurnWidget`` takes
+    the wheel and the drag of its dial, and a viewer that disappears in
+    the middle of a drag does not leave the knob held;
   * a worksheet with no desktop layout falls back to every representable
     node, so a viewer opened on an unarranged worksheet is not blank.
 
@@ -160,6 +163,40 @@ FALLBACK_WORKSHEET = {
 }
 
 
+# A Knob in the window, and in the panel layout too, where it must not
+# show.  The Panel Input stands for a device that reports to it.
+KNOB_WIN = "99999999-9999-9999-9999-999999999999"
+KNOB_IN  = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+KNOB_WORKSHEET = {
+    "format": "pipnode",
+    "version": 1,
+    "nodes": [
+        {
+            "type": "PnPanelInput",
+            "uuid": KNOB_IN,
+            "name": "Panel Input 1",
+            "worksheet": "Worksheet",
+            "position": {"x": 60.0, "y": 60.0},
+            "properties": {"value": 20.0},
+        },
+        {
+            "type": "PnKnob",
+            "uuid": KNOB_WIN,
+            "name": "Setpoint",
+            "worksheet": "Worksheet",
+            "position": {"x": 360.0, "y": 60.0},
+            "properties": {"min": 5.0, "max": 30.0, "value": 20.0,
+                           "step": 0.5, "unit": "°C"},
+        },
+    ],
+    "connections": [{"source_id": KNOB_IN, "target_id": KNOB_WIN}],
+    "panel_layout": {KNOB_WIN: {"x": 100.0, "y": 24.0}},
+    "desktop_layout": {KNOB_WIN: {"x": 40.0, "y": 30.0}},
+    "sheets": ["Worksheet"],
+    "active_sheet": "Worksheet",
+}
+
+
 def png_dimensions(png_base64: str) -> tuple[int, int]:
     """(width, height) of a base64-encoded PNG, straight out of its IHDR.
 
@@ -238,6 +275,13 @@ class Engine:
     def set_input(self, path: str, value: float) -> None:
         self.call("SetInput", GLib.Variant("(sd)", (path, value)), "")
 
+    def turn_widget(self, path: str, node: str, gesture: str,
+                    amount: float = 0.0, bus=None) -> None:
+        (bus or self.bus).call_sync(
+            self.bus_name, self.obj_path, ENGINE_IFACE, "TurnWidget",
+            GLib.Variant("(sssd)", (path, node, gesture, amount)),
+            None, Gio.DBusCallFlags.NONE, 5000, None)
+
     def close_worksheet(self, path: str) -> None:
         self.call("CloseWorksheet", GLib.Variant("(s)", (path,)), "")
 
@@ -278,6 +322,84 @@ def wait_for(predicate, timeout: float) -> bool:
     GLib.timeout_add(int(timeout * 1000), loop.quit)
     loop.run()
     return state["ok"] or predicate()
+
+
+def check_knob(engine: Engine, path: str, widgets: list) -> None:
+    """The Knob in the window: its state, turning it, and letting it go."""
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(KNOB_WORKSHEET, fh)
+    engine.run_worksheet(path)
+
+    def state() -> dict:
+        placed = engine.get_desktop_layout(path).get("widgets", [])
+        if [w["uuid"] for w in placed] != [KNOB_WIN]:
+            fail(f"the Knob is not in the window: {placed!r}")
+        return placed[0]["state"]
+
+    def expect(text: str, turning: bool, what: str) -> None:
+        s = state()
+        if s.get("text") != text or s.get("turning") is not turning:
+            fail(f"{what}: expected {text!r}, turning {turning}; got {s!r}")
+
+    if engine.get_layout(path).get("widgets"):
+        fail("a Knob leaked onto the panel band")
+
+    s = state()
+    if s.get("kind") != "knob" or abs(s.get("fraction", -1) - 0.6) > 1e-9:
+        fail(f"wrong Knob state: {s!r}")
+    expect("20.0 °C", False, "at start")
+
+    # The wheel goes by the step of the node, and the viewer is told.
+    engine.turn_widget(path, KNOB_WIN, "scroll", -1.0)
+    expect("20.5 °C", True, "a notch up")
+    if not wait_for(lambda: any(p == path and u == KNOB_WIN
+                                and s.get("text") == "20.5 °C"
+                                for p, u, s in widgets), timeout=8.0):
+        fail("no WidgetChanged for the turned Knob")
+
+    # A drag is measured from where it began, and stops at the end.
+    engine.turn_widget(path, KNOB_WIN, "drag-begin")
+    engine.turn_widget(path, KNOB_WIN, "drag", 0.1)
+    expect("23.0 °C", True, "a drag")
+    engine.turn_widget(path, KNOB_WIN, "drag", 2.0)
+    expect("30.0 °C", True, "a drag past the end")
+    engine.turn_widget(path, KNOB_WIN, "drag", -0.1)
+    expect("18.0 °C", True, "a drag back")
+
+    # What comes in meanwhile waits until the dial is let go.
+    engine.set_input(path, 10.0)
+    time.sleep(1.5)
+    expect("18.0 °C", True, "an input during the drag")
+    engine.turn_widget(path, KNOB_WIN, "drag-end")
+    if not wait_for(lambda: state()["text"] == "10.0 °C", timeout=5.0):
+        fail(f"the Knob did not take the input after the drag: {state()!r}")
+    engine.turn_widget(path, KNOB_WIN, "drag", 0.5)
+    expect("10.0 °C", False, "a drag that never began")
+
+    # A viewer that dies while dragging lets the knob go.
+    viewer = Gio.DBusConnection.new_for_address_sync(
+        Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None),
+        Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+        | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+    engine.turn_widget(path, KNOB_WIN, "drag-begin", bus=viewer)
+    engine.turn_widget(path, KNOB_WIN, "drag", 0.2, bus=viewer)
+    expect("15.0 °C", True, "a drag from another viewer")
+    viewer.close_sync(None)
+    engine.set_input(path, 25.0)
+    if not wait_for(lambda: state()["text"] == "25.0 °C", timeout=5.0):
+        fail(f"the Knob is still held by a dead viewer: {state()!r}")
+
+    try:
+        engine.turn_widget(path, KNOB_WIN, "spin")
+        fail("an unknown gesture was accepted")
+    except GLib.Error:
+        pass
+
+    # Closing in the middle of a drag must leave the engine running.
+    engine.turn_widget(path, KNOB_WIN, "drag-begin")
+    engine.close_worksheet(path)
+    time.sleep(1.2)
+    engine.turn_widget(path, KNOB_WIN, "drag-end")
 
 
 def run_test() -> None:
@@ -394,6 +516,8 @@ def run_test() -> None:
         if fb.get("positioned") is not False:
             fail(f"fallback layout should not be positioned: {fb!r}")
 
+        check_knob(engine, os.path.join(tmpdir, "knob.json"), widgets)
+
         engine.close_worksheet(path)
         engine.close_worksheet(fb_path)
     finally:
@@ -401,7 +525,8 @@ def run_test() -> None:
 
     print("OK: engine serves the desktop layout "
           "(window block, placements, rendered plots, independence from "
-          "the panel band, live state, and the unarranged fallback)")
+          "the panel band, live state, the unarranged fallback, and a "
+          "Knob turned from the viewer)")
 
 
 if __name__ == "__main__":

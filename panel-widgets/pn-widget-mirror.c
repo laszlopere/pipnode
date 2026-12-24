@@ -22,6 +22,7 @@
 #include <json-glib/json-glib.h>
 
 #include "pn-injector-widget.h"
+#include "pn-knob-widget.h"
 #include "pn-led-display.h"
 #include "pn-led-lamp.h"
 #include "pn-matrix57-display.h"
@@ -41,9 +42,10 @@
 /*    't' Label                     -> PnTextDisplay                    */
 /*    'm' Matrix 5x7                -> PnMatrix57Display                */
 /*    'n' Numeric                   -> PnNumericDisplay                 */
+/*    'k' Knob                      -> PnKnobWidget      (interactive)  */
 /*    'p' any plot-painting node    -> PnPlotDisplay                    */
 /*                                                                     */
-/*  The two interactive kinds carry their node UUID as widget data so a */
+/*  The interactive kinds carry their node UUID as widget data so a */
 /*  click can be reported back to the engine by node, not by position.  */
 /*  The GtkWidget itself is owned by the mirror's canvas; this struct    */
 /*  only tracks it.                                                     */
@@ -60,6 +62,7 @@ struct _PnWidgetMirror
 {
     GtkFixed                   *canvas;      /* borrowed                 */
     PnWidgetMirrorActivateFunc  activate;
+    PnWidgetMirrorTurnFunc      turn;
     gpointer                    user_data;
 
     GHashTable *widgets;   /* node UUID (owned) -> MirrorWidget*         */
@@ -192,6 +195,20 @@ apply_widget_state (MirrorWidget *e, JsonObject *state)
         if (json_object_has_member (state, "icon"))
             pn_injector_widget_set_icon (
                     button, json_object_get_string_member (state, "icon"));
+    }
+    else if (e->kind == 'k')
+    {
+        PnKnobWidget *knob = PN_KNOB_WIDGET (e->widget);
+
+        if (json_object_has_member (state, "fraction"))
+            pn_knob_widget_set_fraction (
+                    knob, json_object_get_double_member (state, "fraction"));
+        if (json_object_has_member (state, "text"))
+            pn_knob_widget_set_text (
+                    knob, json_object_get_string_member (state, "text"));
+        if (json_object_has_member (state, "turning"))
+            pn_knob_widget_set_turning (
+                    knob, json_object_get_boolean_member (state, "turning"));
     }
     else if (e->kind == 't')
     {
@@ -329,6 +346,8 @@ size_widget (MirrorWidget *e, gint size)
         pn_switch_widget_set_height (PN_SWITCH_WIDGET (e->widget), size);
     else if (e->kind == 'i')
         pn_injector_widget_set_height (PN_INJECTOR_WIDGET (e->widget), size);
+    else if (e->kind == 'k')
+        pn_knob_widget_set_height (PN_KNOB_WIDGET (e->widget), size);
     else if (e->kind == 't')
         pn_text_display_set_height (PN_TEXT_DISPLAY (e->widget), size);
     else if (e->kind == 'm')
@@ -359,6 +378,21 @@ on_widget_activated (GtkWidget *widget, gpointer user_data)
     uuid = g_object_get_data (G_OBJECT (widget), "pn-uuid");
     if (uuid != NULL)
         self->activate (uuid, self->user_data);
+}
+
+/* A mirrored dial is turned: hand the gesture to the host.  As above, the
+ * dial waits for the engine to tell its new position. */
+static void
+on_widget_turned (GtkWidget   *widget,
+                  const gchar *gesture,
+                  gdouble      amount,
+                  gpointer     user_data)
+{
+    PnWidgetMirror *self = user_data;
+    const gchar    *uuid = g_object_get_data (G_OBJECT (widget), "pn-uuid");
+
+    if (self->turn != NULL && uuid != NULL)
+        self->turn (uuid, gesture, amount, self->user_data);
 }
 
 /* Build a fresh widget of @kind for the node @uuid and put it on the
@@ -393,6 +427,15 @@ mirror_widget_new (PnWidgetMirror *self, gchar kind, const gchar *uuid)
         g_signal_connect (e->widget, "clicked",
                           G_CALLBACK (on_widget_activated), self);
         break;
+    case 'k':
+        e->widget = pn_knob_widget_new ();
+        pn_knob_widget_set_interactive (PN_KNOB_WIDGET (e->widget),
+                                        self->turn != NULL);
+        g_object_set_data_full (G_OBJECT (e->widget), "pn-uuid",
+                                g_strdup (uuid), g_free);
+        g_signal_connect (e->widget, "turn",
+                          G_CALLBACK (on_widget_turned), self);
+        break;
     case 'l':
         e->widget = pn_led_lamp_new ();
         break;
@@ -426,6 +469,7 @@ mirror_kind_from_string (const gchar *kind_s)
     return (g_strcmp0 (kind_s, "led")      == 0) ? 'l'
          : (g_strcmp0 (kind_s, "switch")   == 0) ? 's'
          : (g_strcmp0 (kind_s, "injector") == 0) ? 'i'
+         : (g_strcmp0 (kind_s, "knob")     == 0) ? 'k'
          : (g_strcmp0 (kind_s, "text")     == 0) ? 't'
          : (g_strcmp0 (kind_s, "matrix57") == 0) ? 'm'
          : (g_strcmp0 (kind_s, "numeric")  == 0) ? 'n'
@@ -455,6 +499,14 @@ pn_widget_mirror_new (GtkFixed                   *canvas,
     self->order     = g_ptr_array_new ();
 
     return self;
+}
+
+void
+pn_widget_mirror_set_turn_func (PnWidgetMirror         *self,
+                                PnWidgetMirrorTurnFunc  turn)
+{
+    g_return_if_fail (self != NULL);
+    self->turn = turn;
 }
 
 void

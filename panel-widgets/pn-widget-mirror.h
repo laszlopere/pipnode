@@ -57,6 +57,22 @@ typedef void (*PnWidgetMirrorActivateFunc) (const gchar *uuid,
                                             gpointer     user_data);
 
 /**
+ * PnWidgetMirrorTurnFunc:
+ * @uuid: the node the turned dial stands for
+ * @gesture: "scroll", "drag-begin", "drag" or "drag-end"; see
+ *   #PnKnobWidget::turn
+ * @amount: how much, in the unit of @gesture
+ * @user_data: as passed to pn_widget_mirror_new()
+ *
+ * Called when the user turns a mirrored dial.  The host forwards this to
+ * the engine (TurnWidget), which echoes the new position back.
+ */
+typedef void (*PnWidgetMirrorTurnFunc) (const gchar *uuid,
+                                        const gchar *gesture,
+                                        gdouble      amount,
+                                        gpointer     user_data);
+
+/**
  * pn_widget_mirror_new:
  * @canvas: (transfer none): the #GtkFixed mirrored widgets are put on.
  *   The mirror does not own it and must not outlive it.
@@ -69,6 +85,17 @@ typedef void (*PnWidgetMirrorActivateFunc) (const gchar *uuid,
 PnWidgetMirror *pn_widget_mirror_new (GtkFixed                   *canvas,
                                       PnWidgetMirrorActivateFunc  activate,
                                       gpointer                    user_data);
+
+/**
+ * pn_widget_mirror_set_turn_func:
+ * @self: the mirror
+ * @turn: (nullable): called when a dial is turned
+ *
+ * Without it a dial is display-only.  Applies to the dials created
+ * afterwards, so set it before the first reconcile.
+ */
+void pn_widget_mirror_set_turn_func (PnWidgetMirror         *self,
+                                     PnWidgetMirrorTurnFunc  turn);
 
 /**
  * pn_widget_mirror_free:

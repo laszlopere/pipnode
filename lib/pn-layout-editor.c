@@ -21,6 +21,7 @@
 #include "pn-panel-geometry.h"
 #include "pn-desktop-geometry.h"
 #include "pn-injector-widget.h"
+#include "pn-knob-widget.h"
 #include "pn-led-display.h"
 #include "pn-led-lamp.h"
 #include "pn-matrix57-display.h"
@@ -32,6 +33,7 @@
 #include "pn-countdown.h"
 #include "pn-digital-clock.h"
 #include "pn-inject.h"
+#include "pn-knob.h"
 #include "pn-label.h"
 #include "pn-led.h"
 #include "pn-matrix57.h"
@@ -542,6 +544,29 @@ static void
 on_injector_repaint_needed (PnNode *node, gpointer user_data)
 {
     layout_editor_sync_injector (node, PN_INJECTOR_WIDGET (user_data));
+}
+
+/* Push @node's current position into its dial, reading it through the Knob
+ * node's GTK-free accessors. */
+static void
+layout_editor_sync_knob (PnNode *node, PnKnobWidget *dial)
+{
+    PnKnob *knob = PN_KNOB (node);
+    gchar  *text = pn_knob_dup_value_text (knob);
+
+    pn_knob_widget_set_fraction (dial, pn_knob_get_value_fraction (knob));
+    pn_knob_widget_set_text     (dial, text);
+    pn_knob_widget_set_turning  (dial, pn_knob_is_turning (knob));
+    g_free (text);
+}
+
+/* repaint-needed on a Knob node → refresh its dial.  @user_data is the
+ * row's #PnKnobWidget (connected with g_signal_connect_object so it dies
+ * with the dial). */
+static void
+on_knob_repaint_needed (PnNode *node, gpointer user_data)
+{
+    layout_editor_sync_knob (node, PN_KNOB_WIDGET (user_data));
 }
 
 /* ------------------------------------------------------------------ */
@@ -1127,6 +1152,22 @@ layout_editor_build_widget (PnLayoutEditor *self, PnNode *node)
         return button;
     }
 
+    if (PN_IS_KNOB (node) && self->kind == PN_LAYOUT_EDITOR_DESKTOP)
+    {
+        /* Drag-only here, same as the switch: a drag moves the dial
+         * instead of turning the knob.  Desktop only: the panel applet has
+         * no way to turn it. */
+        GtkWidget *dial = pn_knob_widget_new ();
+
+        pn_knob_widget_set_height (PN_KNOB_WIDGET (dial), height);
+
+        layout_editor_sync_knob (node, PN_KNOB_WIDGET (dial));
+        g_signal_connect_object (node, "repaint-needed",
+                                 G_CALLBACK (on_knob_repaint_needed),
+                                 dial, 0);
+        return dial;
+    }
+
     /* Last: every node that paints a plot of its own and has no dedicated
      * widget above.  Deliberately after the specific branches, because
      * Countdown and Label install a paint_plot painter too and their
@@ -1542,7 +1583,7 @@ layout_editor_build_ui (PnLayoutEditor *self)
             self->kind == PN_LAYOUT_EDITOR_DESKTOP
                 ? "<span foreground='#888888'>"
                   "No widgets yet — add a Countdown, Digital Clock, Label, "
-                  "Numeric, LED or Switch node to a worksheet, or a Graph "
+                  "Numeric, LED, Switch or Knob node to a worksheet, or a Graph "
                   "or any other node that draws a picture</span>"
                 : "<span foreground='#888888'>"
                   "No panel widgets yet — add a Countdown, Digital Clock or "
