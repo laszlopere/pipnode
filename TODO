@@ -1362,7 +1362,7 @@
                limited to an hour, repeats, and never reports recovery.
     [x] 100.3. Switch: show an error when the device does not confirm a
                command within about 3 seconds.
-    [ ] 100.4. Match a device by IEEE address as well as by name, so renaming
+    [x] 100.4. Match a device by IEEE address as well as by name, so renaming
                it does not break the sheet, and accept "device" from
                peth-nodes files (95.7).
     [ ] 100.5. Switch: accept a plain data.value, with a value / toggle input
