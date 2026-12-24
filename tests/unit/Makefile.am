@@ -47,6 +47,7 @@ check_PROGRAMS = \
 	test-pn-delay \
 	test-pn-threshold \
 	test-pn-inverter \
+	test-pn-auto-switch \
 	test-pn-icon \
 	test-pn-throttle \
 	test-pn-prom \
@@ -235,6 +236,7 @@ test_pn_dedup_SOURCES        = test-pn-dedup.c        pntest.c pntest.h
 test_pn_delay_SOURCES        = test-pn-delay.c        pntest.c pntest.h
 test_pn_threshold_SOURCES    = test-pn-threshold.c    pntest.c pntest.h
 test_pn_inverter_SOURCES     = test-pn-inverter.c     pntest.c pntest.h
+test_pn_auto_switch_SOURCES  = test-pn-auto-switch.c  pntest.c pntest.h
 # Vector icons live in the gui library but need cairo only: compile them in.
 test_pn_icon_SOURCES         = test-pn-icon.c         pntest.c pntest.h \
 	$(top_srcdir)/lib/pn-icon.c

@@ -231,6 +231,24 @@ Filters are `PnNode` subclasses that sit *inline* on a wire: they all set both `
 
 ---
 
+## Three-way Switch
+
+**Purpose** — Manual override between an automatic flow and what it drives: Off / Auto / On. Type `PnAutoSwitch`. (`lib/pn-auto-switch.c`, painter in `pn-auto-switch-gui.c`.)
+
+**When to use** — Heating, lights or a pump that follow a flow but sometimes have to be set by hand: … → **Three-way Switch** → device. Use **Switch** for a plain on/off latch (it cannot block its input) and **Mux** to pick between several inputs by value.
+
+**Ports** — `has_input` + `has_output`, single each.
+
+**Settings** — `mode` (enum `off` / `auto` / `on`, default `auto`): the position. Writing it is silent, but takes effect on the input at once. In the **worksheet file** it is `"position"` inside `properties`, as in peth-nodes (`property_file_names[]` in `pn-flow.c`), because `PnNode` has a `position` property of its own.
+
+**Behaviour** — A click on a position calls `pn_auto_switch_turn_to()`, which sends on every call, also when the switch stands there already: Off/On send one message, Auto sends the last input again (nothing if none came yet). In Auto every message passes unchanged, with or without a value; in Off/On the input is blocked, but remembered for the next turn to Auto.
+
+**Writes** — Off/On mint a message with `data.value` 0.0/1.0, `data.output` `"off"`/`"on"`, `data.success` TRUE. Auto changes nothing.
+
+**Gotchas** — Off and On are announced once after the worksheet is opened, so opening a sheet does drive the device. The last input is not saved. Worksheets from peth-nodes name it `PethAutoSwitch`; that loads here and is saved as `PnAutoSwitch`. Yellow body, fa-toggle-off icon.
+
+---
+
 ## Calculator
 
 **Purpose** — Evaluates a small algebraic expression on every message and writes the result to `data.value`. Binds every numeric data-bag member as a variable by its member name. (`lib/pn-expression.c:95` receive; parser `lib/pn-expr-parser.c`, variable binding `lib/pn-var-store.c`.)

@@ -30,6 +30,7 @@
 #include "pn-icon.h"
 #include "pn-inject.h"
 #include "pn-auto-trigger.h"
+#include "pn-auto-switch.h"
 #include "pn-switch.h"
 #include "pn-knob.h"
 #include "pn-keypad.h"
@@ -5797,6 +5798,36 @@ on_button_press (
                 continue;
             if (pn_switch_hit_slider (PN_SWITCH (node), wx, wy))
                 return GDK_EVENT_STOP;
+        }
+    }
+
+    /* PnAutoSwitch's Off / Auto / On control.  A primary press on a
+     * position turns the switch there and sends its message; the
+     * 2BUTTON_PRESS of a double-click is absorbed, as for PnSwitch. */
+    if (event->type == GDK_BUTTON_PRESS || event->type == GDK_2BUTTON_PRESS)
+    {
+        const guint count = pn_node_store_get_length (self->nodes);
+        gint i;
+
+        for (i = (gint) count - 1; i >= 0; i--)
+        {
+            PnNode *node = pn_node_store_get_node (self->nodes, (guint) i);
+            gint    mode;
+
+            if (!PN_IS_AUTO_SWITCH (node) || !node_on_sheet (self, node))
+                continue;
+
+            mode = pn_auto_switch_hit_mode (PN_AUTO_SWITCH (node), wx, wy);
+            if (mode < 0)
+                continue;
+
+            if (event->type == GDK_BUTTON_PRESS)
+            {
+                pn_auto_switch_turn_to (PN_AUTO_SWITCH (node),
+                                        (PnAutoSwitchMode) mode);
+                gtk_widget_queue_draw (widget);
+            }
+            return GDK_EVENT_STOP;
         }
     }
 

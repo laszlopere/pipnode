@@ -35,6 +35,8 @@ libpipnode_core_la_SOURCES = \
 	pn-auto-injector.h \
 	pn-auto-random.c \
 	pn-auto-random.h \
+	pn-auto-switch.c \
+	pn-auto-switch.h \
 	pn-auto-trigger.c \
 	pn-auto-trigger.h \
 	pn-bridge-common.c \
@@ -368,6 +370,8 @@ libpipnode_gui_la_SOURCES = \
 	pn-value-router-gui.h \
 	pn-analog-clock-gui.c \
 	pn-analog-clock-gui.h \
+	pn-auto-switch-gui.c \
+	pn-auto-switch-gui.h \
 	pn-dial-gui.c \
 	pn-dial-gui.h \
 	pn-credentials-dialog.c \
@@ -557,6 +561,7 @@ pipnode_core_headers = \
 	pn-astronomical.h \
 	pn-auto-injector.h \
 	pn-auto-random.h \
+	pn-auto-switch.h \
 	pn-auto-trigger.h \
 	pn-bridge-common.h \
 	pn-bridge-converter.h \
@@ -708,6 +713,7 @@ pipnode_gui_headers = \
 	pn-value-router-gui.h \
 	pn-credentials-dialog.h \
 	pn-analog-clock-gui.h \
+	pn-auto-switch-gui.h \
 	pn-dial-gui.h \
 	pn-digital-clock-gui.h \
 	pn-document-settings-dialog.h \

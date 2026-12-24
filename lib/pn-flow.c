@@ -1865,6 +1865,45 @@ get_extra (gpointer object, GQuark quark)
     return g_object_get_qdata (G_OBJECT (object), quark);
 }
 
+/* Properties that have another name in a worksheet file: the name
+ * peth-nodes has for them, when ours cannot be the same. */
+static const struct {
+    const gchar *type_name;
+    const gchar *property;
+    const gchar *file_name;
+} property_file_names[] = {
+    /* #PnNode has a "position" already, the place on the sheet. */
+    { "PnAutoSwitch", "mode", "position" },
+};
+
+/** The name @node's property @name has in a worksheet file. */
+static const gchar *
+property_to_file_name (PnNode *node, const gchar *name)
+{
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (property_file_names); i++)
+        if (g_strcmp0 (property_file_names[i].property, name) == 0 &&
+            g_strcmp0 (property_file_names[i].type_name,
+                       G_OBJECT_TYPE_NAME (node)) == 0)
+            return property_file_names[i].file_name;
+    return name;
+}
+
+/** The property of @node that a worksheet file calls @key. */
+static const gchar *
+property_from_file_name (PnNode *node, const gchar *key)
+{
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (property_file_names); i++)
+        if (g_strcmp0 (property_file_names[i].file_name, key) == 0 &&
+            g_strcmp0 (property_file_names[i].type_name,
+                       G_OBJECT_TYPE_NAME (node)) == 0)
+            return property_file_names[i].property;
+    return key;
+}
+
 /** Serialise @node to a fresh #JsonObject.  The caller owns the
  *  returned object. */
 static JsonObject *
@@ -1952,7 +1991,8 @@ node_to_json (PnNode *node)
         g_object_get_property (G_OBJECT (node), pspec->name, &value);
         jn = gvalue_to_json (&value);
         if (jn != NULL)
-            json_object_set_member (props, pspec->name, jn);
+            json_object_set_member (
+                    props, property_to_file_name (node, pspec->name), jn);
         else
             g_warning ("pn-flow: property %s::%s of type %s is not "
                        "serialisable; skipping",
@@ -2267,8 +2307,9 @@ node_from_json (
         {
             const gchar *key   = iter->data;
             JsonNode    *jn    = json_object_get_member (props, key);
+            const gchar *name  = property_from_file_name (node, key);
             GParamSpec  *pspec = g_object_class_find_property (
-                    G_OBJECT_GET_CLASS (node), key);
+                    G_OBJECT_GET_CLASS (node), name);
             GValue       value = G_VALUE_INIT;
 
             /* Migration path for pre-PnNode-topic flows where the only
@@ -2306,7 +2347,7 @@ node_from_json (
 
             g_value_init (&value, G_PARAM_SPEC_VALUE_TYPE (pspec));
             if (json_to_gvalue (jn, pspec, &value))
-                g_object_set_property (G_OBJECT (node), key, &value);
+                g_object_set_property (G_OBJECT (node), name, &value);
             else
             {
                 gchar *label = problem_node_label (node);

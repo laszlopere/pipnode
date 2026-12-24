@@ -19,6 +19,7 @@
 #include "pn-action-button.h"
 #include "pn-auto-injector.h"
 #include "pn-auto-random.h"
+#include "pn-auto-switch.h"
 #include "pn-auto-trigger.h"
 #include "pn-analog-meter.h"
 #include "pn-daily-timer.h"

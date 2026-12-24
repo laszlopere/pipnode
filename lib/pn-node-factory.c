@@ -27,6 +27,7 @@
 #include "pn-astronomical.h"
 #include "pn-auto-injector.h"
 #include "pn-auto-random.h"
+#include "pn-auto-switch.h"
 #include "pn-bridge-converter.h"
 #include "pn-bridge-quote.h"
 #include "pn-burglar-alarm.h"
@@ -330,6 +331,7 @@ register_builtins (PnNodeFactory *self)
     pn_node_factory_register (self, PN_TYPE_DEADLINE);
     pn_node_factory_register (self, PN_TYPE_THRESHOLD);
     pn_node_factory_register (self, PN_TYPE_INVERTER);
+    pn_node_factory_register (self, PN_TYPE_AUTO_SWITCH);
     pn_node_factory_register (self, PN_TYPE_THROTTLE);
     pn_node_factory_register (self, PN_TYPE_WATCHDOG);
 
@@ -609,14 +611,15 @@ pn_node_factory_get_type_at (PnNodeFactory *self, guint index)
  * a node of its own is named Peth...  Once pipnode has the node, its Pn...
  * name is the one both projects write; the Peth... name is only read.
  *
- * Add an entry only for a node with the same ports, property names and
- * behaviour.  Any other is better left to the placeholder, which keeps the
+ * Add an entry only for a node with the same ports, property names (in the
+ * file: see property_file_names[] in pn-flow.c) and behaviour.  Any other is better left to the placeholder, which keeps the
  * node's entry unchanged.  The type may be a plugin's: without the plugin
  * the lookup fails and the node is a placeholder under its original name. */
 static const struct {
     const gchar *alias;
     const gchar *type_name;
 } type_aliases[] = {
+    { "PethAutoSwitch",    "PnAutoSwitch" },
     { "PethInverter",      "PnInverter" },
     { "PethZigbeeSilence", "PnZigbeeSilence" },
 };

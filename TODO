@@ -1300,7 +1300,7 @@
                sample files that the tests of both projects load.
 
 [ ] 98.  Control nodes: enhancements from peth-nodes.
-    [ ] 98.1.  Three-way switch, Off / Auto / On: Off and On send 0 or 1 and
+    [x] 98.1.  Three-way switch, Off / Auto / On: Off and On send 0 or 1 and
                block the input, Auto sends the last input again and then passes
                everything on. The position is saved. For heating and lights
                with a manual override; Switch and Mux do not cover it. Type

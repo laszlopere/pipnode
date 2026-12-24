@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Three-way Switch (PnAutoSwitch) - Pipnode Help</title>
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+
+<p><a href="help-index.html">&larr; Pipnode help index</a></p>
+
+<h4 id="PnAutoSwitch">Three-way Switch</h4>
+<p>
+<em>Group:</em> Filters. <em>Type:</em> <code>PnAutoSwitch</code>.
+</p>
+<p>
+An Off&nbsp;/ Auto&nbsp;/ On switch between an automatic flow and what it
+drives, for heating or lights that sometimes have to be set by hand. Click
+a position on the node to turn the switch there:
+</p>
+<table>
+  <tr><th>Position</th><th>When turned there</th><th>After that</th></tr>
+  <tr><td>Off</td>
+      <td>sends one message with <code>value</code> <code>0.0</code> and
+          <code>output</code> <code>off</code></td>
+      <td>blocks its input</td></tr>
+  <tr><td>Auto</td>
+      <td>sends the last message that came in, also when it was blocked;
+          nothing if none came yet</td>
+      <td>passes every message on, unchanged</td></tr>
+  <tr><td>On</td>
+      <td>sends one message with <code>value</code> <code>1.0</code> and
+          <code>output</code> <code>on</code></td>
+      <td>blocks its input</td></tr>
+</table>
+<p>
+Clicking the position where the switch stands already sends its message
+again. <code>success</code> is <em>true</em> in the messages of both Off and
+On.
+</p>
+<p>
+Example: a heater that follows the thermometer, or is kept on or off by
+hand:
+</p>
+<pre>
+thermometer &rarr; Threshold &rarr; Inverter &rarr; Three-way Switch &rarr; heater switch
+</pre>
+<p>
+The position is saved in the worksheet. When the worksheet is opened, a
+switch that stands at Off or On sends its message once, so what it drives is
+set again. The last message that came in is not saved: at Auto the switch
+waits for the next one.
+</p>
+<p>
+For a plain on/off switch see <a href="PnSwitch.html">Switch</a>.
+</p>
+<table>
+  <tr><th>Property</th><th>Description</th></tr>
+  <tr><td><code>mode</code></td>
+      <td>The position: <code>off</code>, <code>auto</code> (the default) or
+          <code>on</code>. Changing it in the settings moves the switch, and
+          blocks or opens the input, without sending a message. In the
+          worksheet file it is named <code>position</code>.</td></tr>
+</table>
+
+</body>
+</html>
