@@ -17,8 +17,9 @@
 /*  PnKnob — logic tier (headless core).                               */
 /*                                                                     */
 /*  This file holds the GTK-free half of the Knob node: the GType, its  */
-/*  range + value properties, the wheel-rotation emit, the startup-     */
-/*  announce one-shot, get_size, the knob hit-test and the read seam    */
+/*  range + value properties, the wheel-rotation emit, the input, the  */
+/*  startup-announce one-shot, get_size, the knob hit-test and the     */
+/*  read seam                                                          */
 /*  the GUI tier paints from.  The cairo dial drawing lives in the      */
 /*  companion gui-tier file pn-knob-gui.c, which installs the paint      */
 /*  vfunc slots onto this class at editor startup (see                  */
@@ -212,10 +213,10 @@ emit_value_message (PnKnob *self)
     pn_message_set_double (msg, "value", self->value);
 
     /* Light the processing glow for the emission.  As a manual source the
-     * knob emits when the user turns it (and once on the startup announce)
-     * but never goes through the receive or auto-trigger seams that
-     * bracket every other node, so without this it would stay dark while
-     * its downstream nodes light up.  The emit is synchronous and brief;
+     * knob mostly emits when the user turns it (and once on the startup
+     * announce), outside the receive and auto-trigger seams that bracket
+     * every other node, so without this it would stay dark while its
+     * downstream nodes light up.  The emit is synchronous and brief;
      * the minimum-visible linger keeps the blip perceptible. */
     pn_node_processing_begin (node);
     pn_node_emit_message (node, msg);
@@ -376,6 +377,31 @@ pn_knob_turn_to (
     emit_value_message (self);
 }
 
+/* A number on the input turns the knob and is sent on.  A message that
+ * tells the position the knob already stands at is dropped: that is what
+ * ends the round when the knob and the device it sets, which reports
+ * back, are wired in a ring. */
+static void
+pn_knob_receive (
+        PnNode    *node,
+        PnMessage *message)
+{
+    PnKnob *self = PN_KNOB (node);
+    gdouble value;
+
+    if (!pn_message_get_number (message, "value", &value) || !isfinite (value))
+        return;
+
+    value = clamp_to_range (self, value);
+    if (value == self->value)
+        return;
+
+    /* Before the emit, so that an answer coming back during it finds the
+     * knob in its new position. */
+    apply_value (self, value);
+    emit_value_message (self);
+}
+
 /* ------------------------------------------------------------------ */
 /*  Property plumbing                                                   */
 /* ------------------------------------------------------------------ */
@@ -495,8 +521,9 @@ pn_knob_set_property (
 /* ------------------------------------------------------------------ */
 /*  Startup announce                                                    */
 /*                                                                      */
-/*  A knob is a manual source: its only other output is the message it  */
-/*  emits when the user turns it.  Without a one-shot announce a         */
+/*  A knob is a manual source: otherwise it only sends a message when  */
+/*  the user or a message on its input turns it.  Without a one-shot   */
+/*  announce a                                                         */
 /*  freshly-loaded (or freshly-dropped) knob would leave every          */
 /*  downstream node ignorant of its position until the first manual     */
 /*  turn -- exactly the gap the periodic data sources avoid by firing   */
@@ -578,13 +605,14 @@ pn_knob_class_init (PnKnobClass *klass)
      * margin (paint_right_decoration_width) are installed by the gui
      * tier — see pn_knob_gui_install() in pn-knob-gui.c. */
     node_class->get_size = pn_knob_get_size;
+    node_class->receive  = pn_knob_receive;
 
     node_class->palette_icon = PN_KNOB_ICON;
     node_class->class_name   = "Knob";
     node_class->icon         = PN_KNOB_ICON;
     node_class->color        = (PnColor){ 0.50, 0.45, 0.72, 1.0 };
     node_class->category     = "Sources";
-    node_class->has_input    = FALSE;
+    node_class->has_input    = TRUE;
     node_class->has_output   = TRUE;
 
     props[PROP_MIN] = g_param_spec_double (
@@ -643,7 +671,7 @@ pn_knob_init (PnKnob *self)
 
     pn_node_set_class_name (node, "Knob");
     pn_node_set_icon       (node, PN_KNOB_ICON);
-    pn_node_set_has_input  (node, FALSE);
+    pn_node_set_has_input  (node, TRUE);
     pn_node_set_has_output (node, TRUE);
 
     {

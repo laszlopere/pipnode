@@ -19,7 +19,8 @@
  * a message carrying the new data.value.  Scrolling against an end stop
  * (or across a zero-width range) emits nothing.  pn_knob_turn_to() is
  * the programmatic twin of a turn (D-Bus SetControlValue): it clamps and
- * emits on every call, even when the value does not move. */
+ * emits on every call, even when the value does not move.  A number on
+ * the input turns the knob and is sent on, unless it stands there. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -374,6 +375,109 @@ test_value_text_has_unit (void)
     g_object_unref (node);
 }
 
+static PnMessage *
+number_message (gdouble value)
+{
+    PnMessage *msg = pn_message_new (NULL, NULL);
+
+    pn_message_set_double (msg, "value", value);
+    return msg;
+}
+
+static void
+test_input_turns_and_sends_on (void)
+{
+    Capture    cap;
+    PnKnob    *node = make_node (&cap);
+    PnMessage *msg;
+
+    PN_CHECK (pn_node_get_has_input (PN_NODE (node)));
+    g_object_set (node, "min", 5.0, "max", 30.0, "step", 0.5, NULL);
+
+    msg = number_message (21.3);
+    pn_message_set_string (msg, "output", "from the device");
+    pn_node_receive_message (PN_NODE (node), msg);
+    g_object_unref (msg);
+
+    PN_CHECK_CMPINT (cap.count, ==, 1);
+    PN_CHECK_NEAR   (pn_knob_get_value (node),        21.3, 1e-9);
+    PN_CHECK_NEAR   (pn_test_num (cap.last, "value"), 21.3, 1e-9);
+    /* The knob's own message, not the one that came in. */
+    PN_CHECK (pn_message_get_member (cap.last, "output") == NULL);
+
+    /* It stands there already. */
+    msg = number_message (21.3);
+    pn_node_receive_message (PN_NODE (node), msg);
+    g_object_unref (msg);
+    PN_CHECK_CMPINT (cap.count, ==, 1);
+
+    /* Out of range: the end stop, sent once. */
+    msg = number_message (99.0);
+    pn_node_receive_message (PN_NODE (node), msg);
+    pn_node_receive_message (PN_NODE (node), msg);
+    g_object_unref (msg);
+    PN_CHECK_CMPINT (cap.count, ==, 2);
+    PN_CHECK_NEAR   (pn_test_num (cap.last, "value"), 30.0, 1e-9);
+
+    g_clear_object (&cap.last);
+    g_object_unref (node);
+}
+
+static void
+test_input_needs_a_number (void)
+{
+    Capture    cap;
+    PnKnob    *node = make_node (&cap);
+    PnMessage *msg  = pn_message_new (NULL, NULL);
+
+    pn_node_receive_message (PN_NODE (node), msg);
+    pn_message_set_string (msg, "value", "warm");
+    pn_node_receive_message (PN_NODE (node), msg);
+    PN_CHECK_CMPINT (cap.count, ==, 0);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 0.0, 1e-9);
+
+    pn_message_set_string (msg, "value", "0.75");
+    pn_node_receive_message (PN_NODE (node), msg);
+    PN_CHECK_CMPINT (cap.count, ==, 1);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 0.75, 1e-9);
+
+    g_object_unref (msg);
+    g_clear_object (&cap.last);
+    g_object_unref (node);
+}
+
+/* A device that takes whole degrees only and reports what it was set to. */
+static void
+on_emit_answer_rounded (PnNode *node, PnMessage *message, gpointer user_data)
+{
+    PnMessage *answer =
+            number_message (floor (pn_test_num (message, "value")));
+
+    (*(guint *) user_data)++;
+    pn_node_receive_message (node, answer);
+    g_object_unref (answer);
+}
+
+static void
+test_ring_settles (void)
+{
+    PnKnob *node = pn_knob_new ();
+    guint   sent = 0;
+
+    g_object_set (node, "max", 10.0, "step", 0.5, NULL);
+    pn_knob_set_value (node, 4.0);
+    g_signal_connect (node, "message",
+                      G_CALLBACK (on_emit_answer_rounded), &sent);
+
+    /* 4.5 is answered with 4, which the knob takes and sends; the answer
+     * to that changes nothing. */
+    pn_knob_scroll (node, -1.0);
+    PN_CHECK_CMPINT (sent, ==, 2);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 4.0, 1e-9);
+
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -390,5 +494,8 @@ main (int argc, char **argv)
     pn_test_add ("step_inverted_range",    test_step_on_inverted_range);
     pn_test_add ("step_adds_fractions",    test_step_adds_up_fractions);
     pn_test_add ("value_text_unit",        test_value_text_has_unit);
+    pn_test_add ("input_turns",            test_input_turns_and_sends_on);
+    pn_test_add ("input_needs_number",     test_input_needs_a_number);
+    pn_test_add ("ring_settles",           test_ring_settles);
     return pn_test_run ();
 }

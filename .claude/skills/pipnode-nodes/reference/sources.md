@@ -171,7 +171,12 @@ wheel over it turns the knob and emits `data.value` mapped onto `[min, max]`
 **When to use** — Hand-dial a continuous value into a flow (a setpoint, a test
 input). Use over Switch when the value is continuous rather than binary.
 
-**Ports** — `has_input = FALSE`, `has_output = TRUE` (`pn-knob.c:415`).
+**Ports** — `has_input = TRUE`, `has_output = TRUE`.
+
+**Reads** — `data.value` (number or numeric string): turns the knob there,
+clamped but not snapped to `step`, and emits the knob's own message. Dropped
+when the knob already stands there (so a knob ↔ device ring settles) or when
+there is no number (`pn_knob_receive`).
 
 **Settings** (`pn-knob.c:418`):
 - `min` (double, default 0.0) — value at fully-left.
@@ -185,13 +190,13 @@ input). Use over Switch when the value is continuous rather than binary.
 - `unit` (string, default empty) — shown after the value in the dial's tooltip
   (`pn_knob_dup_value_text()`); not in the message.
 
-**Emits** — Only on a wheel notch (`pn_knob_scroll`) and once at startup. Topic:
+**Emits** — On a wheel notch (`pn_knob_scroll`), when an input message moves it, on D-Bus `SetControlValue`, and once at startup. Topic:
 default. Writes just `value` (the canonical reading). Note it does **not** set
 `output` or `success`. With `step` 0 one full sweep = 24 wheel detents
 (`PN_KNOB_SCROLL_TICKS`), so a notch moves by `(max-min)/24`.
 
-**Gotchas** — Writing the properties never emits — only a wheel rotation (or
-the startup shot) does. Startup-announce: one-shot `g_idle` in `constructed()`
+**Gotchas** — Writing the properties never emits. A position set by a message
+is saved in the document, as with Switch. Startup-announce: one-shot `g_idle` in `constructed()`
 (`pn-knob.c:361`) emits the loaded position once after the graph is wired;
 `dispose()` pulls the idle if the node dies first. Cairo dial painter in
 `pn-knob-gui.c`, reading position via `pn_knob_get_value_fraction()`

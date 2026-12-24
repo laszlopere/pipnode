@@ -45,10 +45,20 @@ The two bounds default to <code>0.0</code> and <code>1.0</code>, so
 out of the box the knob emits a normalised <code>0&hellip;1</code>
 value.  Writing the <code>min</code>, <code>max</code> or
 <code>value</code> properties turns the dial without emitting a
-message &mdash; only a wheel rotation emits.
+message.
 </p>
 <p>
-The one exception is startup: shortly after a worksheet loads, each
+The knob has an input.  A message whose <code>data.value</code> is a
+number (or a string holding one) turns the knob there, within the range,
+and the knob sends its new position on as a message of its own.  The
+number is not rounded to the <code>step</code>.  Nothing is sent when the
+knob stands there already, so a knob can be wired in a ring with a
+device that reports its setting back, such as a thermostat: the knob sets
+the device, and follows when the device is set by hand.  Messages without
+a number are dropped.
+</p>
+<p>
+At startup, shortly after a worksheet loads, each
 knob emits its current position once, so downstream nodes know the
 knob's value without waiting for the user to turn it.  This mirrors the
 way the periodic data-source nodes report on load, but it is a single

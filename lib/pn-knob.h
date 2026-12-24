@@ -32,14 +32,19 @@ G_BEGIN_DECLS
 /*  The two range bounds default to 0.0 (min) and 1.0 (max), so out    */
 /*  of the box the knob sweeps a normalised 0..1 value.  Both bounds   */
 /*  and the current value are exposed as editable properties; writing  */
-/*  them updates the dial without emitting -- only a wheel rotation     */
-/*  emits, mirroring how PnSwitch only emits on a click.               */
+/*  them updates the dial without emitting.                            */
+/*                                                                     */
+/*  A number in the "value" of an incoming message turns the knob too,  */
+/*  clamped into the range, and the knob sends its new position.  When */
+/*  it stands there already nothing is sent, so a knob and a device    */
+/*  that reports its setting back can be wired in a ring.  A message   */
+/*  without a number is dropped.                                       */
 /*                                                                     */
 /*  A wheel notch is 1/24 of the range, or "step" when that is set.    */
 /*  The value is shown with its "unit" in the tooltip of the dial.     */
 /*                                                                     */
-/*  One exception to "only a rotation emits": the knob announces its    */
-/*  current position once, shortly after it is constructed, so a        */
+/*  The knob also announces its current position once, shortly after   */
+/*  it is constructed, so a                                            */
 /*  freshly-loaded worksheet lets downstream nodes learn the knob's     */
 /*  state without the user having to turn it.  This is a single         */
 /*  startup shot, not the recurring tick of a PnAutoTrigger data        */

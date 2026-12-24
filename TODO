@@ -1315,7 +1315,7 @@
     [x] 98.4.  Knob "step" and "unit" properties. A wheel notch is always 1/24
                of the range, so a 5..30 degree knob moves by 1.04. Step 0
                keeps that.
-    [ ] 98.5.  Knob input: a number turns the knob and is sent on, unless the
+    [x] 98.5.  Knob input: a number turns the knob and is sent on, unless the
                knob stands there already, so a knob and a device can be wired
                in a ring. Wires into a knob in a peth-nodes file are lost
                without it.
