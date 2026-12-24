@@ -1506,7 +1506,3 @@
                delete the last sheet.
     [ ] 107.8.  After 107.4: move the hit tests and the search for a free spot
                out of pn-worksheet.c, so that unit tests can reach them.
-
-[ ] 108. Debian package: add libmgl-dev to the Build-Depends in debian/control.
-         configure requires MathGL, so the package does not build on a clean
-         machine.
