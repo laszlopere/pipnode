@@ -1495,7 +1495,7 @@
     [x] 107.3.  Tests of saving and of the save, discard or cancel question when
                closing; the question needs a replaceable callback. Also a
                failed save, which must keep the document modified.
-    [ ] 107.4.  Tests of wire dragging: forward, backward, and refusal of
+    [x] 107.4.  Tests of wire dragging: forward, backward, and refusal of
                duplicates, self-loops and wires between sheets. Extend
                test-pn-worksheet-select.c.
     [ ] 107.5.  Tests of undo from the menu, and that a drag, a resize or a

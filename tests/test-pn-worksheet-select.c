@@ -13,7 +13,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* Test for selecting nodes and wires on the worksheet with the mouse.
+/* Test for selecting nodes and wires on the worksheet with the mouse, and
+ * for pulling new wires from port to port.
  *
  * The worksheet is a real widget, but it is never shown and the clicks
  * are made-up events handed straight to it: no window appears and the
@@ -27,7 +28,12 @@
  *
  * For wires: a click selects one, Delete removes that one only, a wire
  * and nodes are never selected together, and a rectangle pulled from a
- * wire selects no wire. */
+ * wire selects no wire.
+ *
+ * For new wires: a drag from an output to an input makes one, and so does
+ * a drag from an input to an output, between the very ports it joins.
+ * Nothing comes of a drag that ends elsewhere, joins two ports of a kind,
+ * repeats a wire, returns to its own node or reaches for another sheet. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -37,6 +43,8 @@
 
 #include "pnisolate.h"
 #include "unit/pntest.h"
+#include "pn-clock-divider.h"
+#include "pn-comparator.h"
 #include "pn-flow.h"
 #include "pn-inverter.h"
 #include "pn-node.h"
@@ -585,6 +593,273 @@ test_wire_painted (void)
     teardown (&f);
 }
 
+/* ---- pulling wires ---- */
+
+/* The middle of a port, below the header on the side that has several. */
+static void
+port_of (PnNode *node, gboolean output, gint index, double *x, double *y)
+{
+    const PnPoint *p  = pn_node_get_position (node);
+    const double   hh = pn_node_get_header_height (node);
+    const gint     n  = output ? pn_node_get_n_outputs (node)
+                               : pn_node_get_n_inputs (node);
+    double         w, h;
+
+    pn_node_get_size (node, &w, &h);
+    *x = output ? p->x + w : p->x;
+    *y = n > 1 ? p->y + hh + (index + 0.5) * PN_NODE_INPUT_ROW_HEIGHT
+               : p->y + hh / 2.0;
+}
+
+static void
+drag (Fixture *f, double x1, double y1, double x2, double y2)
+{
+    send_button (f, GDK_BUTTON_PRESS, x1, y1, 0);
+    send_motion (f, (x1 + x2) / 2.0, (y1 + y2) / 2.0, 0);
+    send_motion (f, x2, y2, 0);
+    send_button (f, GDK_BUTTON_RELEASE, x2, y2, GDK_BUTTON1_MASK);
+}
+
+static void
+drag_ports (Fixture *f, PnNode *from, gboolean from_output, gint from_index,
+            PnNode *to, gboolean to_output, gint to_index)
+{
+    double x1, y1, x2, y2;
+
+    port_of (from, from_output, from_index, &x1, &y1);
+    port_of (to,   to_output,   to_index,   &x2, &y2);
+    drag (f, x1, y1, x2, y2);
+}
+
+/* From an output to an input ... */
+static void
+pull_forward (Fixture *f, PnNode *source, gint output,
+              PnNode *target, gint input)
+{
+    drag_ports (f, source, TRUE, output, target, FALSE, input);
+}
+
+/* ... and the same wire the other way round. */
+static void
+pull_backward (Fixture *f, PnNode *source, gint output,
+               PnNode *target, gint input)
+{
+    drag_ports (f, target, FALSE, input, source, TRUE, output);
+}
+
+typedef void (*PullFunc) (Fixture *f, PnNode *source, gint output,
+                          PnNode *target, gint input);
+
+/* Whether the newest wire joins these ports. */
+static gboolean
+last_wire_is (Fixture *f, PnNode *source, gint output,
+              PnNode *target, gint input)
+{
+    const guint n = count_wires (f);
+    PnWire     *wire;
+
+    if (n == 0)
+        return FALSE;
+    wire = pn_wire_store_get_wire (
+            pn_worksheet_get_wires (PN_WORKSHEET (f->sheet)), n - 1);
+    return pn_wire_get_source (wire) == source &&
+           pn_wire_get_source_output (wire) == output &&
+           pn_wire_get_target (wire) == target &&
+           pn_wire_get_target_input (wire) == input;
+}
+
+static void
+check_pull (PullFunc pull)
+{
+    Fixture  f;
+    PnFlow  *flow;
+
+    setup (&f);
+    move_node (f.b, 500.0, 300.0);
+    flow = pn_worksheet_get_flow (PN_WORKSHEET (f.sheet));
+    pn_flow_set_modified (flow, FALSE);
+
+    pull (&f, f.a, 0, f.b, 0);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 1);
+    PN_CHECK (last_wire_is (&f, f.a, 0, f.b, 0));
+    PN_CHECK (pn_flow_is_modified (flow));
+
+    /* No node was moved or selected on the way. */
+    PN_CHECK_NEAR (pn_node_get_position (f.a)->x, 100.0, 0.01);
+    PN_CHECK_NEAR (pn_node_get_position (f.a)->y, 100.0, 0.01);
+    PN_CHECK_FALSE (pn_worksheet_has_selection (PN_WORKSHEET (f.sheet)));
+
+    /* The drag is over: moving on pulls nothing. */
+    send_motion (&f, 300.0, 600.0, 0);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 1);
+
+    /* The opposite direction is another wire. */
+    pull (&f, f.b, 0, f.a, 0);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 2);
+    PN_CHECK (last_wire_is (&f, f.b, 0, f.a, 0));
+
+    teardown (&f);
+}
+
+static void
+test_pull_forward (void)
+{
+    check_pull (pull_forward);
+}
+
+static void
+test_pull_backward (void)
+{
+    check_pull (pull_backward);
+}
+
+/* Each port of a node with several is one of its own. */
+static void
+check_pull_ports (PullFunc pull)
+{
+    Fixture f;
+    PnNode *divider, *comparator;
+
+    setup (&f);
+    divider    = add_node (&f, PN_NODE (pn_clock_divider_new ()),
+                           500.0, 100.0);
+    comparator = add_node (&f, PN_NODE (pn_comparator_new ()),
+                           900.0, 100.0);
+    PN_CHECK_CMPINT (pn_node_get_n_outputs (divider), >, 1);
+    PN_CHECK_CMPINT (pn_node_get_n_inputs (comparator), ==, 2);
+
+    pull (&f, divider, 0, comparator, 0);
+    PN_CHECK (last_wire_is (&f, divider, 0, comparator, 0));
+    pull (&f, divider, 0, comparator, 1);
+    PN_CHECK (last_wire_is (&f, divider, 0, comparator, 1));
+    pull (&f, divider, 1, comparator, 0);
+    PN_CHECK (last_wire_is (&f, divider, 1, comparator, 0));
+    PN_CHECK_CMPINT (count_wires (&f), ==, 3);
+
+    pull (&f, divider, 0, comparator, 1);       /* there already */
+    PN_CHECK_CMPINT (count_wires (&f), ==, 3);
+
+    teardown (&f);
+}
+
+static void
+test_pull_ports (void)
+{
+    check_pull_ports (pull_forward);
+    check_pull_ports (pull_backward);
+}
+
+static void
+test_pull_duplicate (void)
+{
+    Fixture f;
+
+    setup (&f);
+    move_node (f.b, 500.0, 300.0);
+
+    pull_forward (&f, f.a, 0, f.b, 0);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 1);
+    pull_forward (&f, f.a, 0, f.b, 0);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 1);
+    pull_backward (&f, f.a, 0, f.b, 0);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 1);
+
+    teardown (&f);
+}
+
+static void
+test_pull_self_loop (void)
+{
+    Fixture f;
+
+    setup (&f);
+    pull_forward (&f, f.a, 0, f.a, 0);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 0);
+    pull_backward (&f, f.a, 0, f.a, 0);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 0);
+    teardown (&f);
+}
+
+/* Released where no wire can end. */
+static void
+test_pull_nowhere (void)
+{
+    Fixture f;
+    double  x, y, to_x, to_y;
+
+    setup (&f);
+    move_node (f.b, 500.0, 300.0);
+
+    drag_ports (&f, f.a, TRUE,  0, f.b, TRUE,  0);      /* two outputs */
+    drag_ports (&f, f.a, FALSE, 0, f.b, FALSE, 0);      /* two inputs */
+    PN_CHECK_CMPINT (count_wires (&f), ==, 0);
+
+    port_of (f.a, TRUE, 0, &x, &y);
+    drag (&f, x, y, 400.0, 600.0);                      /* the canvas */
+    middle_of (f.b, &to_x, &to_y);
+    drag (&f, x, y, to_x, to_y);                        /* a node */
+    port_of (f.a, FALSE, 0, &x, &y);
+    drag (&f, x, y, 400.0, 600.0);
+    drag (&f, x, y, to_x, to_y);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 0);
+
+    /* None of these is still going on. */
+    port_of (f.b, FALSE, 0, &x, &y);
+    send_button (&f, GDK_BUTTON_RELEASE, x, y, GDK_BUTTON1_MASK);
+    port_of (f.b, TRUE, 0, &x, &y);
+    send_button (&f, GDK_BUTTON_RELEASE, x, y, GDK_BUTTON1_MASK);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 0);
+
+    teardown (&f);
+}
+
+/* Pulls from a port of @from to the opposite port of @to, while @from goes
+ * to the sheet "Other". */
+static void
+leave_while_pulling (Fixture *f, PnNode *from, gboolean output, PnNode *to)
+{
+    double x1, y1, x2, y2;
+
+    pn_node_set_worksheet (from,
+            pn_worksheet_get_sheet_name (PN_WORKSHEET (f->sheet)));
+    port_of (from, output,  0, &x1, &y1);
+    port_of (to,   !output, 0, &x2, &y2);
+    send_button (f, GDK_BUTTON_PRESS, x1, y1, 0);
+    pn_node_set_worksheet (from, "Other");
+    send_button (f, GDK_BUTTON_RELEASE, x2, y2, GDK_BUTTON1_MASK);
+}
+
+/* A node of another sheet may lie at the same place, out of sight. */
+static void
+test_pull_other_sheet (void)
+{
+    Fixture f;
+
+    setup (&f);
+    move_node (f.b, 500.0, 300.0);
+    PN_CHECK (pn_flow_add_sheet (
+            pn_worksheet_get_flow (PN_WORKSHEET (f.sheet)), "Other"));
+    pn_node_set_worksheet (f.b, "Other");
+
+    pull_forward (&f, f.a, 0, f.b, 0);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 0);
+    pull_backward (&f, f.b, 0, f.a, 0);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 0);
+
+    /* Nor may the node leave the sheet in the middle of the drag. */
+    leave_while_pulling (&f, f.b, TRUE,  f.a);
+    leave_while_pulling (&f, f.b, FALSE, f.a);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 0);
+
+    /* Back on the same sheet, the same drag works. */
+    pn_node_set_worksheet (f.b,
+            pn_worksheet_get_sheet_name (PN_WORKSHEET (f.sheet)));
+    pull_forward (&f, f.a, 0, f.b, 0);
+    PN_CHECK_CMPINT (count_wires (&f), ==, 1);
+
+    teardown (&f);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -607,5 +882,12 @@ main (int argc, char **argv)
     pn_test_add ("wire_long",          test_wire_long);
     pn_test_add ("wire_marquee",       test_wire_marquee);
     pn_test_add ("wire_painted",       test_wire_painted);
+    pn_test_add ("pull_forward",       test_pull_forward);
+    pn_test_add ("pull_backward",      test_pull_backward);
+    pn_test_add ("pull_ports",         test_pull_ports);
+    pn_test_add ("pull_duplicate",     test_pull_duplicate);
+    pn_test_add ("pull_self_loop",     test_pull_self_loop);
+    pn_test_add ("pull_nowhere",       test_pull_nowhere);
+    pn_test_add ("pull_other_sheet",   test_pull_other_sheet);
     return pn_test_run ();
 }
