@@ -1530,7 +1530,7 @@
     [ ] 107.1.  ${data/ratio} gives "1,5" in a locale with a decimal comma, and
                only 6 digits in any (%g in pn-subst.c). This goes out over
                MQTT too, and pipnode-run may differ from the editor.
-    [ ] 107.2.  The expression parser leaks a little memory for every expression
+    [x] 107.2.  The expression parser leaks a little memory for every expression
                it parses (the array of statements).
     [ ] 107.3.  Tests of saving and of the save, discard or cancel question when
                closing; the question needs a replaceable callback. Also a

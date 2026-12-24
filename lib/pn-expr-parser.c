@@ -821,7 +821,9 @@ parse_program (Ctx *c)
         result = seq;
     }
 
-    g_ptr_array_free (stmts, FALSE);   /* free the array, keep the nodes */
+    /* Free the array, keep the nodes: with FALSE the block of pointers is
+     * returned rather than freed. */
+    g_free (g_ptr_array_free (stmts, FALSE));
     return result;
 }
 
