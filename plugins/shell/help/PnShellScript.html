@@ -125,6 +125,13 @@ the node keeps the original passwordless-SSH behaviour.
           above.</td></tr>
   <tr><td><code>period</code></td>
       <td>Seconds between executions.</td></tr>
+  <tr><td><code>timeout-s</code></td>
+      <td>Seconds a run may take, 1 to 3600, 60 by default. One that takes
+          longer is killed together with everything it started, and sends
+          <code>success&nbsp;=&nbsp;false</code> with
+          <code>(killed: still running after 60&nbsp;s)</code> at the end of
+          <code>data.output</code>. On a remote host only the
+          <code>ssh</code> is killed; the command there may run on.</td></tr>
   <tr><td><code>auth-profile</code></td>
       <td>Optional <a href="SshProfile.html"><em>SSH&nbsp;Login</em></a>
           credential supplying the remote account, port, identity file and

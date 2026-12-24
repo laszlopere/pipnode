@@ -1300,7 +1300,7 @@
                sample files that the tests of both projects load.
 
 [ ] 96.  Shell nodes: what the Script node of peth-nodes does better.
-    [ ] 96.1.  Timeout: after N seconds kill the whole process group and send
+    [x] 96.1.  Timeout: after N seconds kill the whole process group and send
                success false. Now a hung script stops its node for good, and
                deleting the node waits for it. Share it with the other shell
                nodes.

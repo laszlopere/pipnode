@@ -188,6 +188,7 @@ check_PROGRAMS = \
 	test-pn-shell-command \
 	test-pn-shell-script \
 	test-pn-shell-output \
+	test-pn-shell-run \
 	test-pn-tmux-monitor \
 	test-pn-sci-fi-sound \
 	test-pn-matrix57 \
@@ -340,12 +341,15 @@ test_pn_auto_trigger_SOURCES  = test-pn-auto-trigger.c  pntest.c pntest.h
 # parser under test itself only needs json-glib.
 test_pn_free_command_SOURCES = test-pn-free-command.c pntest.c pntest.h \
 	$(top_srcdir)/plugins/shell/pn-free-command.c \
+	$(top_srcdir)/plugins/shell/pn-shell-run.c \
 	$(top_srcdir)/plugins/shell/pn-shell-host.c
 test_pn_df_command_SOURCES = test-pn-df-command.c pntest.c pntest.h \
 	$(top_srcdir)/plugins/shell/pn-df-command.c \
+	$(top_srcdir)/plugins/shell/pn-shell-run.c \
 	$(top_srcdir)/plugins/shell/pn-shell-host.c
 test_pn_lxc_ls_command_SOURCES = test-pn-lxc-ls-command.c pntest.c pntest.h \
 	$(top_srcdir)/plugins/shell/pn-lxc-ls-command.c \
+	$(top_srcdir)/plugins/shell/pn-shell-run.c \
 	$(top_srcdir)/plugins/shell/pn-shell-host.c
 
 test_pn_mqtt_SOURCES         = test-pn-mqtt.c         pntest.c pntest.h
@@ -464,20 +468,27 @@ test_pn_ollama_SOURCES        = test-pn-ollama.c        pntest.c pntest.h \
 # shell-plugin nodes: compile the node .c plus pn-shell-host.c (argv wrap).
 test_pn_shell_command_SOURCES = test-pn-shell-command.c pntest.c pntest.h \
 	$(top_srcdir)/plugins/shell/pn-shell-command.c \
+	$(top_srcdir)/plugins/shell/pn-shell-run.c \
 	$(top_srcdir)/plugins/shell/pn-shell-host.c \
 	$(top_srcdir)/plugins/shell/pn-shell-output.c
 test_pn_shell_script_SOURCES  = test-pn-shell-script.c  pntest.c pntest.h \
 	$(top_srcdir)/plugins/shell/pn-shell-script.c \
+	$(top_srcdir)/plugins/shell/pn-shell-run.c \
 	$(top_srcdir)/plugins/shell/pn-shell-host.c \
 	$(top_srcdir)/plugins/shell/pn-shell-output.c
+# the program runner, the one shell test that starts (short) programs.
+test_pn_shell_run_SOURCES     = test-pn-shell-run.c     pntest.c pntest.h \
+	$(top_srcdir)/plugins/shell/pn-shell-run.c
 # output-shaping helper: needs a PnNode to source a message, so it pulls
 # the shell-command node (+ its host helper) in alongside the helper.
 test_pn_shell_output_SOURCES  = test-pn-shell-output.c  pntest.c pntest.h \
 	$(top_srcdir)/plugins/shell/pn-shell-output.c \
 	$(top_srcdir)/plugins/shell/pn-shell-command.c \
+	$(top_srcdir)/plugins/shell/pn-shell-run.c \
 	$(top_srcdir)/plugins/shell/pn-shell-host.c
 test_pn_tmux_monitor_SOURCES  = test-pn-tmux-monitor.c  pntest.c pntest.h \
 	$(top_srcdir)/plugins/shell/pn-tmux-monitor.c \
+	$(top_srcdir)/plugins/shell/pn-shell-run.c \
 	$(top_srcdir)/plugins/shell/pn-shell-host.c
 
 # sound-effects: the GTK-free clip helpers (pn-sci-fi-clips.c) plus the node.

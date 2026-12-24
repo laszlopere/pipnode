@@ -20,6 +20,7 @@
 #include "pn-lxc-ls-command.h"
 #include "pn-message.h"
 #include "pn-shell-host.h"
+#include "pn-shell-run.h"
 #include "pn-ssh-profile.h"
 #include "pn-vault.h"
 
@@ -49,6 +50,9 @@ struct _PnLxcLsCommand
      * thread when the property or the vault changes. */
     gchar      *auth_profile;
     PnSshLogin  ssh_login;
+
+    /* Seconds a run may take; under @mutex. */
+    gdouble     timeout_s;
 };
 
 G_DEFINE_TYPE (PnLxcLsCommand, pn_lxc_ls_command, PN_TYPE_AUTO_TRIGGER)
@@ -57,6 +61,7 @@ enum {
     PROP_0,
     PROP_AUTH_PROFILE,
     PROP_HOST,
+    PROP_TIMEOUT_S,
     N_PROPS,
 };
 
@@ -348,14 +353,11 @@ pn_lxc_ls_command_trigger (PnAutoTrigger *trigger)
     PnLxcLsCommand    *self        = PN_LXC_LS_COMMAND (trigger);
     PnNode            *node        = PN_NODE (self);
     gchar             *host        = lxc_ls_dup_host_locked (self);
-    gchar             *stdout_text = NULL;
-    gchar             *stderr_text = NULL;
-    gchar             *combined;
-    gint               exit_status = 0;
-    GError            *error       = NULL;
+    PnShellResult      result;
+    gdouble            timeout_s;
+    gchar             *combined    = NULL;
     PnMessage         *msg;
-    gboolean           spawned;
-    gboolean           success     = FALSE;
+    gboolean           success;
     /* `sudo` invoked verbatim per the node's contract: lxc-ls needs
      * root to enumerate every container.  The host user must have
      * passwordless sudo configured for lxc-ls (no tty is available
@@ -369,28 +371,19 @@ pn_lxc_ls_command_trigger (PnAutoTrigger *trigger)
     pn_ssh_login_dup_locked (&self->mutex, &self->ssh_login, &login);
     argv = pn_shell_wrap_argv (host, &login, base_argv);
 
-    spawned = g_spawn_sync (NULL,
-                            argv,
-                            NULL,
-                            G_SPAWN_SEARCH_PATH,
-                            NULL, NULL,
-                            &stdout_text,
-                            &stderr_text,
-                            &exit_status,
-                            &error);
+    g_mutex_lock (&self->mutex);
+    timeout_s = self->timeout_s;
+    g_mutex_unlock (&self->mutex);
 
-    if (!spawned)
-    {
-        combined = g_strdup (error ? error->message : "spawn failed");
-        g_clear_error (&error);
-    }
-    else
-    {
-        success  = g_spawn_check_wait_status (exit_status, NULL);
-        combined = g_strconcat (stdout_text ? stdout_text : "",
-                                stderr_text ? stderr_text : "",
-                                NULL);
-    }
+    pn_shell_run (argv, timeout_s, pn_auto_trigger_get_cancellable (trigger),
+                  &result);
+
+    /* The node is going away: there is nobody left to tell. */
+    if (result.end == PN_SHELL_RUN_CANCELLED)
+        goto out;
+
+    success  = pn_shell_result_success (&result);
+    combined = pn_shell_result_dup_output (&result);
 
     msg = pn_message_new (node, NULL);
     pn_message_set_boolean (msg, "success", success);
@@ -401,9 +394,9 @@ pn_lxc_ls_command_trigger (PnAutoTrigger *trigger)
 
     pn_auto_trigger_emit_on_main (trigger, msg);
 
+out:
     g_free (combined);
-    g_free (stdout_text);
-    g_free (stderr_text);
+    pn_shell_result_clear (&result);
     g_free (host);
     g_strfreev (argv);
     pn_ssh_login_clear (&login);
@@ -430,6 +423,11 @@ pn_lxc_ls_command_get_property (
     case PROP_AUTH_PROFILE:
         g_value_set_string (value, self->auth_profile);
         break;
+    case PROP_TIMEOUT_S:
+        g_mutex_lock (&self->mutex);
+        g_value_set_double (value, self->timeout_s);
+        g_mutex_unlock (&self->mutex);
+        break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
     }
@@ -454,6 +452,11 @@ pn_lxc_ls_command_set_property (
         self->auth_profile = g_value_dup_string (value);
         pn_ssh_login_refresh (PN_NODE (self), "auth-profile",
                               &self->mutex, &self->ssh_login);
+        break;
+    case PROP_TIMEOUT_S:
+        g_mutex_lock (&self->mutex);
+        self->timeout_s = g_value_get_double (value);
+        g_mutex_unlock (&self->mutex);
         break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -516,6 +519,8 @@ pn_lxc_ls_command_class_init (PnLxcLsCommandClass *klass)
     /* Optional SSH Login credential picker (item 47.4). */
     props[PROP_AUTH_PROFILE] = pn_ssh_auth_profile_param_spec ();
 
+    props[PROP_TIMEOUT_S] = pn_shell_timeout_param_spec ();
+
     g_object_class_install_properties (object_class, N_PROPS, props);
 }
 
@@ -529,6 +534,7 @@ pn_lxc_ls_command_init (PnLxcLsCommand *self)
     self->host         = g_strdup (PN_SHELL_HOST_DEFAULT);
     self->auth_profile = g_strdup ("");
     self->ssh_login    = (PnSshLogin){ 0 };
+    self->timeout_s    = PN_SHELL_TIMEOUT_DEFAULT;
 
     g_signal_connect_object (pn_vault_get_default (), "changed",
                              G_CALLBACK (on_vault_changed), self,

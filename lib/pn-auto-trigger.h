@@ -88,6 +88,20 @@ void  pn_auto_trigger_set_period (PnAutoTrigger *self, guint seconds);
 void  pn_auto_trigger_kick       (PnAutoTrigger *self);
 
 /**
+ * pn_auto_trigger_get_cancellable:
+ * @self: the auto-trigger instance
+ *
+ * The cancellable that is cancelled when @self is disposed of.  Disposing
+ * waits for a running #PnAutoTriggerClass.trigger, on the main thread, so
+ * a trigger that may block for long should watch it, return as soon as it
+ * is cancelled, and emit nothing then.  Safe to call from the worker
+ * thread.
+ *
+ * Returns: (transfer none): the cancellable
+ */
+GCancellable *pn_auto_trigger_get_cancellable (PnAutoTrigger *self);
+
+/**
  * pn_auto_trigger_emit_on_main:
  * @self: the auto-trigger instance
  * @message: (transfer full): the message to deliver

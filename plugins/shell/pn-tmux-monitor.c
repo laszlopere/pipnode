@@ -20,6 +20,7 @@
 #include "pn-tmux-monitor.h"
 #include "pn-message.h"
 #include "pn-shell-host.h"
+#include "pn-shell-run.h"
 #include "pn-ssh-profile.h"
 #include "pn-vault.h"
 
@@ -95,6 +96,9 @@ struct _PnTmuxMonitor
      * changes. */
     gchar      *auth_profile;
     PnSshLogin  ssh_login;
+
+    /* Seconds a run may take; under @mutex. */
+    gdouble     timeout_s;
 };
 
 G_DEFINE_TYPE (PnTmuxMonitor, pn_tmux_monitor, PN_TYPE_AUTO_TRIGGER)
@@ -108,6 +112,7 @@ enum {
     PROP_BUSY,
     PROP_LAST_ERROR,
     PROP_SESSIONS,
+    PROP_TIMEOUT_S,
     N_PROPS,
 };
 
@@ -393,12 +398,7 @@ enum_worker (gpointer data)
     PnTmuxEnumResult  *r           = data;
     PnTmuxMonitor     *self        = r->self;
     gchar             *host;
-    gchar             *stdout_text = NULL;
-    gchar             *stderr_text = NULL;
-    gint               exit_status = 0;
-    GError            *error       = NULL;
-    gboolean           spawned;
-    gboolean           succeeded   = FALSE;
+    PnShellResult      result;
     const gchar       *base_argv[] = {
         "tmux", "list-sessions", "-F", "#S", NULL
     };
@@ -409,31 +409,20 @@ enum_worker (gpointer data)
     pn_ssh_login_dup_locked (&self->mutex, &self->ssh_login, &login);
     argv = tm_build_argv (host, &login, base_argv);
 
-    spawned = g_spawn_sync (NULL,
-                            argv,
-                            NULL,
-                            G_SPAWN_SEARCH_PATH,
-                            NULL, NULL,
-                            &stdout_text,
-                            &stderr_text,
-                            &exit_status,
-                            &error);
-
-    if (spawned)
-        succeeded = g_spawn_check_wait_status (exit_status, NULL);
+    pn_shell_run (argv, PN_SHELL_TIMEOUT_DEFAULT, NULL, &result);
 
     r->error = classify_enum_failure (host,
-                                      spawned,
-                                      (error != NULL) ? error->message : NULL,
-                                      succeeded,
-                                      stdout_text,
-                                      stderr_text);
+                                      result.end != PN_SHELL_RUN_NOT_STARTED,
+                                      result.stderr_text,
+                                      pn_shell_result_success (&result),
+                                      result.stdout_text,
+                                      result.stderr_text);
 
-    if (r->error == NULL && stdout_text != NULL)
+    if (r->error == NULL)
     {
         /* Split on '\n', drop empty entries, allocate a fresh strv. */
         GPtrArray *out = g_ptr_array_new ();
-        gchar    **raw = g_strsplit (stdout_text, "\n", -1);
+        gchar    **raw = g_strsplit (result.stdout_text, "\n", -1);
         guint      i;
 
         for (i = 0; raw[i] != NULL; i++)
@@ -450,9 +439,7 @@ enum_worker (gpointer data)
         r->sessions = (gchar **) g_ptr_array_free (out, FALSE);
     }
 
-    g_clear_error (&error);
-    g_free (stdout_text);
-    g_free (stderr_text);
+    pn_shell_result_clear (&result);
     g_strfreev (argv);
     g_free (host);
     pn_ssh_login_clear (&login);
@@ -823,14 +810,11 @@ pn_tmux_monitor_trigger (PnAutoTrigger *trigger)
     gchar           *host        = tm_dup_host_locked (self);
     gchar           *session     = tm_dup_session_locked (self);
     guint            line_limit  = tm_get_line_limit_locked (self);
-    gchar           *stdout_text = NULL;
-    gchar           *stderr_text = NULL;
-    gchar           *combined;
-    gint             exit_status = 0;
-    GError          *error       = NULL;
+    PnShellResult    result;
+    gdouble          timeout_s;
+    gchar           *combined    = NULL;
     PnMessage       *msg;
-    gboolean         spawned;
-    gboolean         success     = FALSE;
+    gboolean         success;
     gchar           *start_arg;
     const gchar     *base_argv[9];
     gchar          **argv;
@@ -875,28 +859,19 @@ pn_tmux_monitor_trigger (PnAutoTrigger *trigger)
     pn_ssh_login_dup_locked (&self->mutex, &self->ssh_login, &login);
     argv = tm_build_argv (host, &login, base_argv);
 
-    spawned = g_spawn_sync (NULL,
-                            argv,
-                            NULL,
-                            G_SPAWN_SEARCH_PATH,
-                            NULL, NULL,
-                            &stdout_text,
-                            &stderr_text,
-                            &exit_status,
-                            &error);
+    g_mutex_lock (&self->mutex);
+    timeout_s = self->timeout_s;
+    g_mutex_unlock (&self->mutex);
 
-    if (!spawned)
-    {
-        combined = g_strdup (error ? error->message : "spawn failed");
-        g_clear_error (&error);
-    }
-    else
-    {
-        success  = g_spawn_check_wait_status (exit_status, NULL);
-        combined = g_strconcat (stdout_text ? stdout_text : "",
-                                stderr_text ? stderr_text : "",
-                                NULL);
-    }
+    pn_shell_run (argv, timeout_s, pn_auto_trigger_get_cancellable (trigger),
+                  &result);
+
+    /* The node is going away: there is nobody left to tell. */
+    if (result.end == PN_SHELL_RUN_CANCELLED)
+        goto out;
+
+    success  = pn_shell_result_success (&result);
+    combined = pn_shell_result_dup_output (&result);
 
     /* Drop the empty rows at the bottom of the pane so the message
      * doesn't carry a tail of bare newlines (and so the delta against
@@ -968,9 +943,9 @@ pn_tmux_monitor_trigger (PnAutoTrigger *trigger)
         g_free (delta);
     }
 
+out:
     g_free (combined);
-    g_free (stdout_text);
-    g_free (stderr_text);
+    pn_shell_result_clear (&result);
     g_free (start_arg);
     g_free (host);
     g_free (session);
@@ -1047,6 +1022,11 @@ pn_tmux_monitor_get_property (
     case PROP_AUTH_PROFILE:
         g_value_set_string (value, self->auth_profile);
         break;
+    case PROP_TIMEOUT_S:
+        g_mutex_lock (&self->mutex);
+        g_value_set_double (value, self->timeout_s);
+        g_mutex_unlock (&self->mutex);
+        break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
     }
@@ -1077,6 +1057,11 @@ pn_tmux_monitor_set_property (
         self->auth_profile = g_value_dup_string (value);
         pn_ssh_login_refresh (PN_NODE (self), "auth-profile",
                               &self->mutex, &self->ssh_login);
+        break;
+    case PROP_TIMEOUT_S:
+        g_mutex_lock (&self->mutex);
+        self->timeout_s = g_value_get_double (value);
+        g_mutex_unlock (&self->mutex);
         break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -1209,6 +1194,8 @@ pn_tmux_monitor_class_init (PnTmuxMonitorClass *klass)
      * periodic capture and the session enumerator. */
     props[PROP_AUTH_PROFILE] = pn_ssh_auth_profile_param_spec ();
 
+    props[PROP_TIMEOUT_S] = pn_shell_timeout_param_spec ();
+
     g_object_class_install_properties (object_class, N_PROPS, props);
 }
 
@@ -1228,6 +1215,7 @@ pn_tmux_monitor_init (PnTmuxMonitor *self)
     self->prev_output    = NULL;
     self->auth_profile   = g_strdup ("");
     self->ssh_login      = (PnSshLogin){ 0 };
+    self->timeout_s      = PN_SHELL_TIMEOUT_DEFAULT;
 
     /* Seed the login snapshot and track vault edits before the construct-
      * time enumerator kick below, which reads ssh_login on its worker. */

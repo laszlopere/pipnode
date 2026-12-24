@@ -39,16 +39,33 @@ struct _TestTrigger
 {
     PnAutoTrigger parent_instance;
     guint         trigger_calls;
+    gboolean      block;        /* until cancelled, emitting nothing */
 };
 
 G_DEFINE_TYPE (TestTrigger, test_trigger, PN_TYPE_AUTO_TRIGGER)
+
+/* Outlive the node that counts in them. */
+static gint blocked_triggers;
+static gint cancelled_triggers;
 
 static void
 test_trigger_trigger (PnAutoTrigger *trigger)
 {
     TestTrigger *self = TEST_TRIGGER (trigger);
-    PnMessage   *msg  = pn_message_new (PN_NODE (self), NULL);
+    PnMessage   *msg;
 
+    if (self->block)
+    {
+        GCancellable *cancellable = pn_auto_trigger_get_cancellable (trigger);
+
+        g_atomic_int_inc (&blocked_triggers);
+        while (!g_cancellable_is_cancelled (cancellable))
+            g_usleep (1000);
+        g_atomic_int_inc (&cancelled_triggers);
+        return;
+    }
+
+    msg = pn_message_new (PN_NODE (self), NULL);
     self->trigger_calls++;
     pn_message_set_double (msg, "value", 42.0);
     pn_message_set_string (msg, "output", "tick");
@@ -211,6 +228,25 @@ test_period_clamping (void)
     g_object_unref (node);
 }
 
+/* Disposing of a node joins its worker, so a trigger in long work has to
+ * hear of it. */
+static void
+test_dispose_cancels (void)
+{
+    TestTrigger *node = g_object_new (TEST_TYPE_TRIGGER, NULL);
+    guint        i;
+
+    node->block = TRUE;
+    pn_auto_trigger_kick (PN_AUTO_TRIGGER (node));
+    for (i = 0; i < 5000 && g_atomic_int_get (&blocked_triggers) == 0; i++)
+        g_usleep (1000);
+
+    PN_CHECK_CMPINT (g_atomic_int_get (&blocked_triggers), ==, 1);
+    PN_CHECK_CMPINT (g_atomic_int_get (&cancelled_triggers), ==, 0);
+    g_object_unref (node);
+    PN_CHECK_CMPINT (g_atomic_int_get (&cancelled_triggers), ==, 1);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -220,5 +256,6 @@ main (int argc, char **argv)
     pn_test_add ("log_on_main_sync",      test_log_on_main_sync);
     pn_test_add ("autostart_quiescent",   test_autostart_false_is_quiescent);
     pn_test_add ("period_clamping",       test_period_clamping);
+    pn_test_add ("dispose_cancels",       test_dispose_cancels);
     return pn_test_run ();
 }

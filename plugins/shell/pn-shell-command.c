@@ -21,6 +21,7 @@
 #include "pn-message.h"
 #include "pn-shell-host.h"
 #include "pn-shell-output.h"
+#include "pn-shell-run.h"
 #include "pn-ssh-profile.h"
 #include "pn-vault.h"
 
@@ -54,6 +55,9 @@ struct _PnShellCommand
      * vault changes. */
     gchar      *auth_profile;
     PnSshLogin  ssh_login;
+
+    /* Seconds a run may take; under @mutex. */
+    gdouble     timeout_s;
 };
 
 G_DEFINE_TYPE (PnShellCommand, pn_shell_command, PN_TYPE_AUTO_TRIGGER)
@@ -64,6 +68,7 @@ enum {
     PROP_AUTH_PROFILE,
     PROP_HOST,
     PROP_OUTPUT_FORMAT,
+    PROP_TIMEOUT_S,
     N_PROPS,
 };
 
@@ -193,15 +198,9 @@ pn_shell_command_trigger (PnAutoTrigger *trigger)
     gchar              *command;
     gchar              *host        = shell_dup_host_locked (self);
     PnShellOutputFormat fmt         = shell_get_output_format_locked (self);
-    gchar              *stdout_text = NULL;
-    gchar              *stderr_text = NULL;
-    gchar              *spawn_err   = NULL;
-    gint                exit_status = 0;
-    GError             *error       = NULL;
+    PnShellResult       result;
+    gdouble             timeout_s;
     PnMessage          *msg;
-    gboolean            spawned;
-    gboolean            success     = FALSE;
-    GSpawnFlags         spawn_flags;
     const gchar        *base_argv[4];
     gchar             **argv;
     PnSshLogin          login       = { 0 };
@@ -233,13 +232,11 @@ pn_shell_command_trigger (PnAutoTrigger *trigger)
         base_argv[1] = "-c";
         base_argv[2] = command;
         base_argv[3] = NULL;
-        spawn_flags  = G_SPAWN_DEFAULT;
     }
     else
     {
         base_argv[0] = command;
         base_argv[1] = NULL;
-        spawn_flags  = G_SPAWN_SEARCH_PATH;
     }
 
     /* Lift the resolved login snapshot for the worker (no-op for a local
@@ -247,39 +244,31 @@ pn_shell_command_trigger (PnAutoTrigger *trigger)
     pn_ssh_login_dup_locked (&self->mutex, &self->ssh_login, &login);
     argv = pn_shell_wrap_argv (host, &login, base_argv);
 
-    spawned = g_spawn_sync (NULL,
-                            argv,
-                            NULL,
-                            spawn_flags,
-                            NULL, NULL,
-                            &stdout_text,
-                            &stderr_text,
-                            &exit_status,
-                            &error);
+    g_mutex_lock (&self->mutex);
+    timeout_s = self->timeout_s;
+    g_mutex_unlock (&self->mutex);
 
-    if (!spawned)
-    {
-        /* No streams on spawn failure: route the error text through the
-         * stderr slot so Text mode shows it and JSON mode reports the
-         * failure with that text. */
-        spawn_err = g_strdup (error ? error->message : "spawn failed");
-        g_clear_error (&error);
-    }
-    else
-    {
-        success = g_spawn_check_wait_status (exit_status, NULL);
-    }
+    pn_shell_run (argv, timeout_s, pn_auto_trigger_get_cancellable (trigger),
+                  &result);
 
+    /* The node is going away: there is nobody left to tell. */
+    if (result.end == PN_SHELL_RUN_CANCELLED)
+        goto out;
+
+    /* What is there to parse is not the whole output unless the program
+     * ended by itself; report the failure as text then. */
     msg = pn_message_new (node, NULL);
-    pn_shell_output_apply (msg, fmt, success,
-                           spawned ? stdout_text : NULL,
-                           spawned ? stderr_text : spawn_err);
+    pn_shell_output_apply (msg,
+                           result.end == PN_SHELL_RUN_EXITED
+                           ? fmt : PN_SHELL_OUTPUT_TEXT,
+                           pn_shell_result_success (&result),
+                           result.stdout_text,
+                           result.stderr_text);
 
     pn_auto_trigger_emit_on_main (trigger, msg);
 
-    g_free (spawn_err);
-    g_free (stdout_text);
-    g_free (stderr_text);
+out:
+    pn_shell_result_clear (&result);
     g_free (command);
     g_free (host);
     g_strfreev (argv);
@@ -309,6 +298,11 @@ pn_shell_command_get_property (
         break;
     case PROP_AUTH_PROFILE:
         g_value_set_string (value, self->auth_profile);
+        break;
+    case PROP_TIMEOUT_S:
+        g_mutex_lock (&self->mutex);
+        g_value_set_double (value, self->timeout_s);
+        g_mutex_unlock (&self->mutex);
         break;
     case PROP_OUTPUT_FORMAT:
         g_value_set_enum (value, shell_get_output_format_locked (self));
@@ -340,6 +334,11 @@ pn_shell_command_set_property (
         self->auth_profile = g_value_dup_string (value);
         pn_ssh_login_refresh (PN_NODE (self), "auth-profile",
                               &self->mutex, &self->ssh_login);
+        break;
+    case PROP_TIMEOUT_S:
+        g_mutex_lock (&self->mutex);
+        self->timeout_s = g_value_get_double (value);
+        g_mutex_unlock (&self->mutex);
         break;
     case PROP_OUTPUT_FORMAT:
         g_mutex_lock (&self->mutex);
@@ -432,6 +431,8 @@ pn_shell_command_class_init (PnShellCommandClass *klass)
             PN_TYPE_SHELL_OUTPUT_FORMAT, PN_SHELL_OUTPUT_TEXT,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
+    props[PROP_TIMEOUT_S] = pn_shell_timeout_param_spec ();
+
     g_object_class_install_properties (object_class, N_PROPS, props);
 }
 
@@ -445,6 +446,7 @@ pn_shell_command_init (PnShellCommand *self)
     self->host          = g_strdup (PN_SHELL_HOST_DEFAULT);
     self->auth_profile  = g_strdup ("");
     self->ssh_login     = (PnSshLogin){ 0 };
+    self->timeout_s     = PN_SHELL_TIMEOUT_DEFAULT;
     self->output_format = PN_SHELL_OUTPUT_TEXT;
 
     /* Keep the login snapshot current as the user edits credentials, and

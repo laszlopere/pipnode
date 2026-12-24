@@ -68,6 +68,10 @@ typedef struct
      * thread instead of bouncing through the main loop, so the emitted
      * #PnMessage can be observed synchronously. */
     gboolean deliver_sync;
+
+    /* Cancelled when the node goes away, before the worker is joined, so
+     * that a trigger blocked in long work can give up. */
+    GCancellable *cancellable;
 } PnAutoTriggerPrivate;
 
 G_DEFINE_TYPE_WITH_PRIVATE (PnAutoTrigger, pn_auto_trigger, PN_TYPE_NODE)
@@ -407,6 +411,8 @@ pn_auto_trigger_dispose (GObject *object)
     PnAutoTrigger        *self = PN_AUTO_TRIGGER (object);
     PnAutoTriggerPrivate *priv = pn_auto_trigger_get_instance_private (self);
 
+    g_cancellable_cancel (priv->cancellable);
+
     /* Stop the worker thread.  The cond broadcast wakes it
      * immediately so we do not block for the rest of the current
      * period.  Any messages the worker has already queued via
@@ -433,6 +439,7 @@ pn_auto_trigger_finalize (GObject *object)
     PnAutoTrigger        *self = PN_AUTO_TRIGGER (object);
     PnAutoTriggerPrivate *priv = pn_auto_trigger_get_instance_private (self);
 
+    g_clear_object (&priv->cancellable);
     g_mutex_clear (&priv->mutex);
     g_cond_clear  (&priv->cond);
 
@@ -481,6 +488,7 @@ pn_auto_trigger_init (PnAutoTrigger *self)
     priv->first        = TRUE;
     priv->autostart    = TRUE;   /* overridden by the construct property */
     priv->deliver_sync = FALSE;
+    priv->cancellable  = g_cancellable_new ();
     g_mutex_init (&priv->mutex);
     g_cond_init  (&priv->cond);
 
@@ -552,6 +560,17 @@ pn_auto_trigger_kick (PnAutoTrigger *self)
     priv->due = TRUE;
     g_cond_broadcast (&priv->cond);
     g_mutex_unlock (&priv->mutex);
+}
+
+GCancellable *
+pn_auto_trigger_get_cancellable (PnAutoTrigger *self)
+{
+    PnAutoTriggerPrivate *priv;
+
+    g_return_val_if_fail (PN_IS_AUTO_TRIGGER (self), NULL);
+
+    priv = pn_auto_trigger_get_instance_private (self);
+    return priv->cancellable;
 }
 
 void
