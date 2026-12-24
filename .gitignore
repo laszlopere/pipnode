@@ -57,6 +57,7 @@ tests/__pycache__/
 /tests/test-pn-palette-add
 /tests/test-pn-examples
 /tests/test-pn-recovery
+/tests/test-pn-window-save
 /tests/test-pn-worksheet-select
 
 # Test coverage (configure --enable-coverage, lcov, genhtml)

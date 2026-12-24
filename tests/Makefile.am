@@ -43,15 +43,17 @@ PYTHON_TESTS = \
 
 TESTS = $(PYTHON_TESTS) $(check_PROGRAMS)
 
-# These drive the worksheet and the palette in process.  They show no
-# window, but GTK wants a display, so they are not among the unit tests;
-# without a display they report themselves as skipped.  test-pn-recovery
+# These drive the worksheet, the palette and the editor window in process.
+# Only test-pn-window-save shows windows, but GTK wants a display for all,
+# so they are not among the unit tests; without a display they report
+# themselves as skipped.  test-pn-recovery
 # needs none, and could be a unit test too.  test-pn-examples needs none
 # either; it is here because it loads the bundled plugins.
 check_PROGRAMS = \
 	test-pn-examples \
 	test-pn-palette-add \
 	test-pn-recovery \
+	test-pn-window-save \
 	test-pn-worksheet-select
 
 AM_CPPFLAGS = \
@@ -83,6 +85,26 @@ test_pn_recovery_SOURCES = \
 	test-pn-recovery.c \
 	unit/pntest.c \
 	unit/pntest.h
+
+# The editor window belongs to the editor, not to a library, so the test
+# compiles it once more.
+test_pn_window_save_SOURCES = \
+	test-pn-window-save.c \
+	../src/pn-devices-menu.c \
+	../src/pn-devices-menu.h \
+	../src/pn-window.c \
+	../src/pn-window.h \
+	pnisolate.c \
+	pnisolate.h \
+	unit/pntest.c \
+	unit/pntest.h
+
+test_pn_window_save_CPPFLAGS = \
+	$(AM_CPPFLAGS) \
+	-I$(top_srcdir)/src \
+	-DPKGDATADIR=\"$(pkgdatadir)\" \
+	-DSRCDIR=\"$(abs_top_srcdir)\" \
+	-DGIT_VERSION=\"$(GIT_VERSION)\"
 
 test_pn_worksheet_select_SOURCES = \
 	test-pn-worksheet-select.c \

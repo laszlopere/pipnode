@@ -191,6 +191,11 @@ struct _PnWindow
      *  window, or %NULL if it has never been saved. */
     gchar *current_path;
 
+    /* Asks whether to save the changes; ask_save() unless replaced with
+     * pn_window_set_ask_save_func(). */
+    PnWindowAskSaveFunc ask_save;
+    gpointer            ask_save_data;
+
     /* Copy of the unsaved work, written by @recovery_source every few
      * seconds while the document is modified; %NULL while there is
      * nothing unsaved.  @recovery_failed keeps a full disk from being
@@ -2055,20 +2060,13 @@ pn_window_autosave (PnWindow *self)
         save_to_path (self, self->current_path);
 }
 
-/* Guard any operation that would throw away the current worksheet —
- * closing the window, File -> New, File -> Open.  When there are unsaved
- * changes, ask the user to save, discard or cancel.  Returns %TRUE when
- * the caller may proceed (nothing to save, the user discarded, or the
- * save succeeded) and %FALSE when the operation must be aborted (the
- * user cancelled, or a requested save was cancelled or failed). */
-static gboolean
-confirm_discard_changes (PnWindow *self)
+/** The save, discard or cancel question, as a dialog. */
+static GtkResponseType
+ask_save (PnWindow *self, gpointer user_data)
 {
     GtkWidget *dialog;
     gint       response;
-
-    if (!pn_flow_is_modified (self->flow))
-        return TRUE;
+    (void) user_data;
 
     dialog = gtk_message_dialog_new (
             GTK_WINDOW (self),
@@ -2090,8 +2088,34 @@ confirm_discard_changes (PnWindow *self)
 
     response = gtk_dialog_run (GTK_DIALOG (dialog));
     gtk_widget_destroy (dialog);
+    return response;
+}
 
-    switch (response)
+void
+pn_window_set_ask_save_func (
+        PnWindow            *self,
+        PnWindowAskSaveFunc  func,
+        gpointer             user_data)
+{
+    g_return_if_fail (PN_IS_WINDOW (self));
+
+    self->ask_save      = func != NULL ? func : ask_save;
+    self->ask_save_data = user_data;
+}
+
+/* Guard any operation that would throw away the current worksheet —
+ * closing the window, File -> New, File -> Open.  When there are unsaved
+ * changes, ask the user to save, discard or cancel.  Returns %TRUE when
+ * the caller may proceed (nothing to save, the user discarded, or the
+ * save succeeded) and %FALSE when the operation must be aborted (the
+ * user cancelled, or a requested save was cancelled or failed). */
+static gboolean
+confirm_discard_changes (PnWindow *self)
+{
+    if (!pn_flow_is_modified (self->flow))
+        return TRUE;
+
+    switch (self->ask_save (self, self->ask_save_data))
     {
     case GTK_RESPONSE_ACCEPT:
         /* Proceed only if the write actually happened: the Save As
@@ -5308,6 +5332,7 @@ pn_window_init (PnWindow *self)
      * seeds this from saved preferences once they are available. */
     self->debug_pane_width = -1;
     self->debug_pane_restoring = FALSE;
+    self->ask_save = ask_save;
 }
 
 PnWindow *

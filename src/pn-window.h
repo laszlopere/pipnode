@@ -128,13 +128,41 @@ void         pn_window_autosave      (PnWindow *self);
 /* ------------------------------------------------------------------ */
 /*  Test surface                                                       */
 /*                                                                     */
-/*  The functions below exist to give the DBus test interface in       */
+/*  pn_window_set_ask_save_func() lets a test in the same process      */
+/*  answer the question about unsaved changes.                         */
+/*                                                                     */
+/*  The other functions exist to give the DBus test interface in       */
 /*  pn-application.c programmatic access to the debug pane — they      */
 /*  let an external functional test inject a synthesised message,     */
 /*  enumerate the pane's rows, and trigger the row's `from`-button     */
 /*  the same way the user would by clicking it.  Production code       */
 /*  outside the DBus layer has no business calling these.              */
 /* ------------------------------------------------------------------ */
+
+/**
+ * PnWindowAskSaveFunc:
+ *
+ * Asks what to do with the unsaved changes before they are lost.
+ *
+ * Returns: %GTK_RESPONSE_ACCEPT to save them, %GTK_RESPONSE_REJECT to
+ *   discard them; anything else cancels what was about to happen.
+ */
+typedef GtkResponseType (*PnWindowAskSaveFunc) (PnWindow *self,
+                                                gpointer  user_data);
+
+/**
+ * pn_window_set_ask_save_func:
+ * @self: the window
+ * @func: (nullable): what to call instead, or %NULL for the dialog
+ * @user_data: passed to @func
+ *
+ * Replaces the modal dialog that asks to save, discard or cancel when the
+ * window is closed, or on File → New and File → Open, with changes in the
+ * document.
+ */
+void         pn_window_set_ask_save_func    (PnWindow            *self,
+                                             PnWindowAskSaveFunc  func,
+                                             gpointer             user_data);
 
 /**
  * pn_window_inject_debug_message:

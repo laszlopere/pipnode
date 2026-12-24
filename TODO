@@ -1492,7 +1492,7 @@
                MQTT too, and pipnode-run may differ from the editor.
     [x] 107.2.  The expression parser leaks a little memory for every expression
                it parses (the array of statements).
-    [ ] 107.3.  Tests of saving and of the save, discard or cancel question when
+    [x] 107.3.  Tests of saving and of the save, discard or cancel question when
                closing; the question needs a replaceable callback. Also a
                failed save, which must keep the document modified.
     [ ] 107.4.  Tests of wire dragging: forward, backward, and refusal of
