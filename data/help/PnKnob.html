@@ -24,10 +24,21 @@ onto the <code>[min,&nbsp;max]</code> range.
 <p>
 The pointer sweeps 270&deg; with the dead zone at the bottom: fully
 left (7-o'clock) is <code>min</code>, fully right (5-o'clock) is
-<code>max</code>, and the midpoint points straight up.  One full
-sweep takes 24 wheel notches, so each notch moves the value by
-<code>(max&nbsp;&minus;&nbsp;min)&nbsp;/&nbsp;24</code>; the value is
+<code>max</code>, and the midpoint points straight up.  The value is
 clamped at both end stops.
+</p>
+<p>
+By default one full sweep takes 24 wheel notches, so each notch moves
+the value by <code>(max&nbsp;&minus;&nbsp;min)&nbsp;/&nbsp;24</code>.
+Set <code>step</code> to choose how far a notch goes: a knob from 5 to
+30 with a step of <code>0.5</code> goes 5, 5.5, 6 and so on.  Every
+notch then lands on <code>min</code> plus a whole number of steps, or on
+the end of the range, so a value between two steps is brought back onto
+them by the next notch.
+</p>
+<p>
+Hold the pointer over the knob to see its value, followed by the
+<code>unit</code>, in a tooltip.
 </p>
 <p>
 The two bounds default to <code>0.0</code> and <code>1.0</code>, so
@@ -55,6 +66,15 @@ shot &mdash; the knob never re-emits on a timer.
       <td>Current knob position, in <code>[min,&nbsp;max]</code>.
           Writing it turns the dial without emitting; spin the wheel
           over the knob to turn it and emit in one step.</td></tr>
+  <tr><td><code>step</code></td>
+      <td>How far one wheel notch moves the value (default
+          <code>0</code>: 1/24 of the range).  It applies to the wheel
+          only; <code>value</code> can still be set to anything in the
+          range.</td></tr>
+  <tr><td><code>unit</code></td>
+      <td>Shown after the value in the tooltip, for example
+          <code>&deg;C</code> or <code>%</code> (default empty).  It is
+          not part of the message.</td></tr>
 </table>
 
 </body>

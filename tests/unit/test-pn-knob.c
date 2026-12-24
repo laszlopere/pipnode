@@ -28,7 +28,8 @@
 #include "pntest.h"
 #include "pn-knob.h"
 
-/* One scroll detent moves the value by (max - min) / 24. */
+/* Without a "step", one scroll detent moves the value by
+ * (max - min) / 24. */
 #define KNOB_TICKS  24.0
 
 typedef struct
@@ -208,6 +209,171 @@ test_turn_to_clamps_and_always_emits (void)
     g_object_unref (node);
 }
 
+static void
+test_step_sets_the_notch (void)
+{
+    Capture cap;
+    PnKnob *node = make_node (&cap);
+
+    g_object_set (node, "min", 5.0, "max", 30.0, "step", 0.5, NULL);
+    PN_CHECK_NEAR (pn_knob_get_value (node), 5.0, 1e-9);
+
+    pn_knob_scroll (node, -1.0);
+    PN_CHECK_NEAR (pn_knob_get_value (node),        5.5, 1e-9);
+    PN_CHECK_NEAR (pn_test_num (cap.last, "value"), 5.5, 1e-9);
+    pn_knob_scroll (node, -3.0);
+    PN_CHECK_NEAR (pn_knob_get_value (node),        7.0, 1e-9);
+    pn_knob_scroll (node, 1.0);
+    PN_CHECK_NEAR (pn_knob_get_value (node),        6.5, 1e-9);
+    PN_CHECK_CMPINT (cap.count, ==, 3);
+
+    /* Setting the step moves nothing and sends nothing. */
+    g_object_set (node, "step", 4.0, NULL);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 6.5, 1e-9);
+    PN_CHECK_CMPINT (cap.count, ==, 3);
+
+    g_clear_object (&cap.last);
+    g_object_unref (node);
+}
+
+static void
+test_step_brings_back_to_the_grid (void)
+{
+    Capture cap;
+    PnKnob *node = make_node (&cap);
+
+    g_object_set (node, "min", 5.0, "max", 10.0, "step", 2.0, NULL);
+
+    pn_knob_set_value (node, 7.3);
+    pn_knob_scroll (node, -1.0);
+    PN_CHECK_NEAR (pn_knob_get_value (node), 9.0, 1e-9);
+
+    pn_knob_set_value (node, 7.3);
+    pn_knob_scroll (node, 1.0);
+    PN_CHECK_NEAR (pn_knob_get_value (node), 7.0, 1e-9);
+
+    /* The end of the range is reached even when it is off the grid. */
+    pn_knob_scroll (node, -2.0);
+    PN_CHECK_NEAR (pn_knob_get_value (node), 10.0, 1e-9);
+    cap.count = 0;
+    pn_knob_scroll (node, -1.0);
+    PN_CHECK_CMPINT (cap.count, ==, 0);
+    pn_knob_scroll (node, 1.0);
+    PN_CHECK_NEAR (pn_knob_get_value (node), 9.0, 1e-9);
+
+    /* The step is for the wheel only. */
+    pn_knob_turn_to (node, 6.1);
+    PN_CHECK_NEAR (pn_knob_get_value (node), 6.1, 1e-9);
+
+    g_clear_object (&cap.last);
+    g_object_unref (node);
+}
+
+static void
+test_step_leaves_no_rounding_errors (void)
+{
+    Capture cap;
+    PnKnob *node = make_node (&cap);
+    gint    i;
+
+    g_object_set (node, "min", -0.3, "max", 1.0, "step", 0.1, NULL);
+    pn_knob_set_value (node, -0.3);
+
+    for (i = 0; i < 3; i++)
+        pn_knob_scroll (node, -1.0);
+    PN_CHECK (pn_knob_get_value (node) == 0.0);
+    for (i = 0; i < 3; i++)
+        pn_knob_scroll (node, -1.0);
+    PN_CHECK (pn_knob_get_value (node) == 0.3);
+
+    g_clear_object (&cap.last);
+    g_object_unref (node);
+}
+
+static void
+test_step_on_inverted_range (void)
+{
+    Capture cap;
+    PnKnob *node = make_node (&cap);
+
+    g_object_set (node, "min", 10.0, "max", 0.0, "step", 3.0, NULL);
+    pn_knob_set_value (node, 10.0);
+
+    /* Wheel up goes toward max here too. */
+    pn_knob_scroll (node, -1.0);
+    PN_CHECK_NEAR (pn_knob_get_value (node), 7.0, 1e-9);
+    pn_knob_scroll (node, 1.0);
+    PN_CHECK_NEAR (pn_knob_get_value (node), 10.0, 1e-9);
+
+    g_clear_object (&cap.last);
+    g_object_unref (node);
+}
+
+static void
+test_step_adds_up_fractions (void)
+{
+    Capture cap;
+    PnKnob *node = make_node (&cap);
+
+    g_object_set (node, "max", 10.0, "step", 1.0, NULL);
+
+    pn_knob_scroll (node, -0.5);
+    PN_CHECK_CMPINT (cap.count, ==, 0);
+    pn_knob_scroll (node, -0.5);
+    PN_CHECK_CMPINT (cap.count, ==, 1);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 1.0, 1e-9);
+
+    /* Turning back drops the fraction. */
+    pn_knob_scroll (node, -0.75);
+    pn_knob_scroll (node, 1.0);
+    PN_CHECK_CMPINT (cap.count, ==, 2);
+    PN_CHECK_NEAR   (pn_knob_get_value (node), 0.0, 1e-9);
+
+    g_clear_object (&cap.last);
+    g_object_unref (node);
+}
+
+static void
+check_text (PnKnob *node, const gchar *expected)
+{
+    gchar *text = pn_knob_dup_value_text (node);
+
+    PN_CHECK_CMPSTR (text, ==, expected);
+    g_free (text);
+}
+
+static void
+test_value_text_has_unit (void)
+{
+    Capture cap;
+    PnKnob *node = make_node (&cap);
+    gchar  *unit = NULL;
+
+    g_object_get (node, "unit", &unit, NULL);
+    PN_CHECK_CMPSTR (unit, ==, "");
+    g_free (unit);
+
+    g_object_set (node, "max", 30.0, "value", 21.25, NULL);
+    check_text (node, "21.25");
+
+    g_object_set (node, "unit", "°C", NULL);
+    check_text (node, "21.25 °C");
+
+    /* As many decimals as the step has, or the minimum if that has more. */
+    g_object_set (node, "step", 0.5, "value", 21.0, NULL);
+    check_text (node, "21.0 °C");
+    g_object_set (node, "step", 1.0, NULL);
+    check_text (node, "21 °C");
+    g_object_set (node, "min", 0.25, "value", 21.25, NULL);
+    check_text (node, "21.25 °C");
+
+    g_object_set (node, "unit", NULL, NULL);
+    check_text (node, "21.25");
+
+    g_clear_object (&cap.last);
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -218,5 +384,11 @@ main (int argc, char **argv)
     pn_test_add ("startup_announce",       test_announces_value_once_on_startup);
     pn_test_add ("zero_width_no_rotate",   test_zero_width_range_does_not_rotate);
     pn_test_add ("turn_to_always_emits",   test_turn_to_clamps_and_always_emits);
+    pn_test_add ("step_sets_notch",        test_step_sets_the_notch);
+    pn_test_add ("step_back_to_grid",      test_step_brings_back_to_the_grid);
+    pn_test_add ("step_no_rounding",       test_step_leaves_no_rounding_errors);
+    pn_test_add ("step_inverted_range",    test_step_on_inverted_range);
+    pn_test_add ("step_adds_fractions",    test_step_adds_up_fractions);
+    pn_test_add ("value_text_unit",        test_value_text_has_unit);
     return pn_test_run ();
 }

@@ -34,6 +34,7 @@
 #include "pn-message.h"
 
 #include <json-glib/json-glib.h>
+#include <math.h>
 
 /* fa-dot-circle U+F192 -- a ringed disc that reads as a rotary knob,
  * pinned across the palette / inspector / icon panel (the dial widget
@@ -61,12 +62,20 @@
 #define PN_KNOB_RIGHT_PAD        12.0
 #define PN_KNOB_RADIUS           13.0
 
-/* Wheel detents required to drive the knob across the whole range.
- * One scroll notch therefore moves the value by (max-min)/TICKS. */
+/* Wheel detents required to drive the knob across the whole range while
+ * no "step" is set.  One scroll notch then moves the value by
+ * (max-min)/TICKS. */
 #define PN_KNOB_SCROLL_TICKS     24.0
 
 #define PN_KNOB_DEFAULT_MIN       0.0
 #define PN_KNOB_DEFAULT_MAX       1.0
+#define PN_KNOB_DEFAULT_STEP      0.0
+
+/* A position this close to a grid point, in steps, is on it. */
+#define PN_KNOB_GRID_EPSILON      1e-9
+
+/* Most decimals the value is shown with. */
+#define PN_KNOB_MAX_DECIMALS      9
 
 struct _PnKnob
 {
@@ -79,6 +88,17 @@ struct _PnKnob
     gdouble min_value;
     gdouble max_value;
     gdouble value;
+
+    /* What one wheel notch moves the value by; 0: a fixed fraction of
+     * the range. */
+    gdouble step;
+
+    /* Part of a notch turned but not yet acted on, as a touchpad scrolls
+     * in fractions.  Only used while @step is set. */
+    gdouble scroll_rest;
+
+    /* Shown after the value; never NULL. */
+    gchar  *unit;
 
     /* Main-loop source id of the one-shot "announce my initial value"
      * idle scheduled in constructed(); 0 once it has fired or been
@@ -94,6 +114,8 @@ enum {
     PROP_MIN,
     PROP_MAX,
     PROP_VALUE,
+    PROP_STEP,
+    PROP_UNIT,
     N_PROPS,
 };
 
@@ -134,6 +156,49 @@ value_fraction (PnKnob *self)
     return t;
 }
 
+/** The position @notches (whole; positive: toward max) away from the
+ *  current one on the grid of min plus a whole number of steps.  The
+ *  first notch from a position off the grid goes to the next grid point
+ *  in that direction.  Not clamped into the range. */
+static gdouble
+grid_position (PnKnob *self, gdouble notches)
+{
+    const gdouble k = (self->value - self->min_value) / self->step;
+    gchar         buf[G_ASCII_DTOSTR_BUF_SIZE];
+    gdouble       next;
+
+    if (self->max_value < self->min_value)
+        notches = -notches;
+
+    if (notches > 0.0)
+        next = floor (k + PN_KNOB_GRID_EPSILON) + notches;
+    else
+        next = ceil (k - PN_KNOB_GRID_EPSILON) + notches;
+
+    next = self->min_value + next * self->step;
+    if (fabs (next) < self->step * PN_KNOB_GRID_EPSILON)
+        return 0.0;
+
+    /* 0.3, not 0.30000000000000004. */
+    g_ascii_formatd (buf, sizeof buf, "%.12g", next);
+    return g_ascii_strtod (buf, NULL);
+}
+
+/** How many decimals it takes to write @v. */
+static gint
+decimals_of (gdouble v)
+{
+    gint d;
+
+    for (d = 0; d < PN_KNOB_MAX_DECIMALS; d++)
+    {
+        if (fabs (v - rint (v)) < 1e-6)
+            break;
+        v *= 10.0;
+    }
+    return d;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Message emission                                                    */
 /* ------------------------------------------------------------------ */
@@ -172,6 +237,24 @@ pn_knob_get_value_fraction (PnKnob *self)
 {
     g_return_val_if_fail (PN_IS_KNOB (self), 0.0);
     return value_fraction (self);
+}
+
+gchar *
+pn_knob_dup_value_text (PnKnob *self)
+{
+    const gchar *space;
+
+    g_return_val_if_fail (PN_IS_KNOB (self), NULL);
+
+    space = self->unit[0] != '\0' ? " " : "";
+
+    if (self->step > 0.0)
+        return g_strdup_printf ("%.*f%s%s",
+                                MAX (decimals_of (self->step),
+                                     decimals_of (self->min_value)),
+                                self->value, space, self->unit);
+
+    return g_strdup_printf ("%g%s%s", self->value, space, self->unit);
 }
 
 /* ------------------------------------------------------------------ */
@@ -239,7 +322,6 @@ pn_knob_scroll (
         double  dy)
 {
     gdouble range;
-    gdouble step;
     gdouble next;
 
     g_return_if_fail (PN_IS_KNOB (self));
@@ -248,10 +330,26 @@ pn_knob_scroll (
     if (range == 0.0)
         return;   /* zero-width range: nothing to rotate through */
 
-    /* Wheel up (dy < 0) increases the value; one detent moves by a
-     * fixed fraction of the range. */
-    step = range / PN_KNOB_SCROLL_TICKS;
-    next = clamp_to_range (self, self->value - dy * step);
+    /* Wheel up (dy < 0) turns the knob toward max. */
+    if (self->step > 0.0)
+    {
+        gdouble notches;
+
+        /* Turning back starts anew. */
+        if (self->scroll_rest * dy > 0.0)
+            self->scroll_rest = 0.0;
+
+        self->scroll_rest -= dy;
+        notches = trunc (self->scroll_rest);
+        if (notches == 0.0)
+            return;
+        self->scroll_rest -= notches;
+
+        next = clamp_to_range (self, grid_position (self, notches));
+    }
+    else
+        next = clamp_to_range (self, self->value
+                                     - dy * range / PN_KNOB_SCROLL_TICKS);
 
     if (next == self->value)
         return;   /* already parked at the end stop */
@@ -301,6 +399,12 @@ pn_knob_get_property (
         break;
     case PROP_VALUE:
         g_value_set_double (value, self->value);
+        break;
+    case PROP_STEP:
+        g_value_set_double (value, self->step);
+        break;
+    case PROP_UNIT:
+        g_value_set_string (value, self->unit);
         break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -358,6 +462,30 @@ pn_knob_set_property (
         break;
     case PROP_VALUE:
         pn_knob_set_value (self, g_value_get_double (value));
+        break;
+    case PROP_STEP:
+        {
+            gdouble v = g_value_get_double (value);
+            if (self->step != v)
+            {
+                self->step        = v;
+                self->scroll_rest = 0.0;
+                g_object_notify_by_pspec (object, props[PROP_STEP]);
+            }
+        }
+        break;
+    case PROP_UNIT:
+        {
+            const gchar *v = g_value_get_string (value);
+            if (v == NULL)
+                v = "";
+            if (g_strcmp0 (self->unit, v) != 0)
+            {
+                g_free (self->unit);
+                self->unit = g_strdup (v);
+                g_object_notify_by_pspec (object, props[PROP_UNIT]);
+            }
+        }
         break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -426,6 +554,14 @@ pn_knob_dispose (GObject *object)
 }
 
 static void
+pn_knob_finalize (GObject *object)
+{
+    g_free (PN_KNOB (object)->unit);
+
+    G_OBJECT_CLASS (pn_knob_parent_class)->finalize (object);
+}
+
+static void
 pn_knob_class_init (PnKnobClass *klass)
 {
     GObjectClass *object_class = G_OBJECT_CLASS (klass);
@@ -435,6 +571,7 @@ pn_knob_class_init (PnKnobClass *klass)
     object_class->set_property = pn_knob_set_property;
     object_class->constructed  = pn_knob_constructed;
     object_class->dispose      = pn_knob_dispose;
+    object_class->finalize     = pn_knob_finalize;
 
     /* Logic + intrinsic geometry stay in the core class.  The cairo
      * dial decoration (paint_header_overlay) and its reserved label
@@ -473,6 +610,22 @@ pn_knob_class_init (PnKnobClass *klass)
             PN_KNOB_DEFAULT_MIN,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
+    props[PROP_STEP] = g_param_spec_double (
+            "step", "Step",
+            "How far one notch of the mouse wheel moves the value.  Every "
+            "notch lands on min plus a whole number of steps, or on the end "
+            "of the range.  0: a notch is 1/24 of the range.",
+            0.0, G_MAXDOUBLE,
+            PN_KNOB_DEFAULT_STEP,
+            G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
+    props[PROP_UNIT] = g_param_spec_string (
+            "unit", "Unit",
+            "Shown after the value (\"°C\", \"%\") in the tooltip of the "
+            "knob.  Not part of the message.",
+            "",
+            G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
     g_object_class_install_properties (object_class, N_PROPS, props);
 }
 
@@ -484,6 +637,8 @@ pn_knob_init (PnKnob *self)
     self->min_value = PN_KNOB_DEFAULT_MIN;
     self->max_value = PN_KNOB_DEFAULT_MAX;
     self->value     = PN_KNOB_DEFAULT_MIN;
+    self->step      = PN_KNOB_DEFAULT_STEP;
+    self->unit      = g_strdup ("");
     self->startup_emit_id = 0;
 
     pn_node_set_class_name (node, "Knob");

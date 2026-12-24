@@ -35,6 +35,9 @@ G_BEGIN_DECLS
 /*  them updates the dial without emitting -- only a wheel rotation     */
 /*  emits, mirroring how PnSwitch only emits on a click.               */
 /*                                                                     */
+/*  A wheel notch is 1/24 of the range, or "step" when that is set.    */
+/*  The value is shown with its "unit" in the tooltip of the dial.     */
+/*                                                                     */
 /*  One exception to "only a rotation emits": the knob announces its    */
 /*  current position once, shortly after it is constructed, so a        */
 /*  freshly-loaded worksheet lets downstream nodes learn the knob's     */
@@ -87,8 +90,11 @@ gboolean pn_knob_hit_knob (PnKnob *self, double px, double py);
  * @dy:   smooth-scroll delta on the Y axis (negative = wheel up)
  *
  * Rotates the knob by one wheel step in the direction of @dy (wheel
- * up increases the value, wheel down decreases it), clamped to the
- * [min, max] range.  When the value actually changes the dial
+ * up turns it toward max, wheel down toward min), clamped to the
+ * [min, max] range.  The wheel step is 1/24 of the range; when the
+ * "step" property is set it is the way to the next point on the grid of
+ * min plus a whole number of steps, and fractions of a notch add up
+ * until they make a whole one.  When the value actually changes the dial
  * repaints and a fresh message carrying the new "value" is emitted.
  */
 void pn_knob_scroll (PnKnob *self, double dy);
@@ -127,6 +133,16 @@ void pn_knob_turn_to (PnKnob *self, gdouble value);
  * range.  Used by the gui-tier dial painter.
  */
 gdouble pn_knob_get_value_fraction (PnKnob *self);
+
+/**
+ * pn_knob_dup_value_text:
+ * @self: the knob node
+ *
+ * The value as shown to the user, with the unit: "21.5 °C".  While
+ * "step" is set the value has as many decimals as the grid needs.  Used
+ * by the worksheet for the tooltip of the dial.  Free with g_free().
+ */
+gchar *pn_knob_dup_value_text (PnKnob *self);
 
 G_END_DECLS
 

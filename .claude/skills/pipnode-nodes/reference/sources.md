@@ -179,10 +179,15 @@ input). Use over Switch when the value is continuous rather than binary.
 - `value` (double, default 0.0) — current position, kept clamped into
   `[min, max]` (tolerates an inverted range). Writing `value` (or `min`/`max`)
   turns the dial *without* emitting.
+- `step` (double ≥ 0, default 0) — what a wheel notch moves the value by; every
+  notch lands on `min + k*step` or an end of the range. 0 = 1/24 of the range.
+  Wheel only: `value` and D-Bus `SetControlValue` are not snapped.
+- `unit` (string, default empty) — shown after the value in the dial's tooltip
+  (`pn_knob_dup_value_text()`); not in the message.
 
 **Emits** — Only on a wheel notch (`pn_knob_scroll`) and once at startup. Topic:
 default. Writes just `value` (the canonical reading). Note it does **not** set
-`output` or `success`. One full sweep = 24 wheel detents
+`output` or `success`. With `step` 0 one full sweep = 24 wheel detents
 (`PN_KNOB_SCROLL_TICKS`), so a notch moves by `(max-min)/24`.
 
 **Gotchas** — Writing the properties never emits — only a wheel rotation (or

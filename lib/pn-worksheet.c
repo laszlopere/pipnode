@@ -5188,6 +5188,55 @@ marquee_overlaps_node (
            ry <= p->y + nh && ry + rh >= p->y;
 }
 
+/* The top-most knob of the sheet whose dial is at (@x, @y) in widget
+ * coordinates, or NULL. */
+static PnKnob *
+hit_test_knob (PnWorksheet *self, double x, double y)
+{
+    const double wx = widget_to_world_x (self, x);
+    const double wy = widget_to_world_y (self, y);
+    gint         i;
+
+    for (i = (gint) pn_node_store_get_length (self->nodes) - 1; i >= 0; i--)
+    {
+        PnNode *node = pn_node_store_get_node (self->nodes, (guint) i);
+
+        if (PN_IS_KNOB (node) && node_on_sheet (self, node)
+            && pn_knob_hit_knob (PN_KNOB (node), wx, wy))
+            return PN_KNOB (node);
+    }
+    return NULL;
+}
+
+/* Tells the value of the knob under the pointer. */
+static gboolean
+on_query_tooltip (
+        GtkWidget  *widget,
+        gint        x,
+        gint        y,
+        gboolean    keyboard_mode,
+        GtkTooltip *tooltip,
+        gpointer    user_data)
+{
+    PnWorksheet *self = PN_WORKSHEET (widget);
+    PnKnob      *knob;
+    gchar       *text;
+
+    (void) user_data;
+
+    if (keyboard_mode || self->zoomed_node != NULL)
+        return FALSE;
+
+    knob = hit_test_knob (self, x, y);
+    if (knob == NULL)
+        return FALSE;
+
+    text = pn_knob_dup_value_text (knob);
+    gtk_tooltip_set_text (tooltip, text);
+    g_free (text);
+    return TRUE;
+}
+
 /** Mouse-wheel handler with three modes:
  *
  *   - Ctrl held: zoom the worksheet around the cursor, multiplying
@@ -5297,25 +5346,13 @@ on_scroll (
      * consulted when nothing is zoomed so a lifted plot keeps the wheel. */
     if (self->zoomed_node == NULL && dy != 0.0)
     {
-        const double wx    = widget_to_world_x (self, event->x);
-        const double wy    = widget_to_world_y (self, event->y);
-        const guint  count = pn_node_store_get_length (self->nodes);
-        gint         i;
+        PnKnob *knob = hit_test_knob (self, event->x, event->y);
 
-        for (i = (gint) count - 1; i >= 0; i--)
+        if (knob != NULL)
         {
-            PnNode *node = pn_node_store_get_node (self->nodes, (guint) i);
-
-            if (!PN_IS_KNOB (node))
-                continue;
-            if (!node_on_sheet (self, node))
-                continue;
-            if (pn_knob_hit_knob (PN_KNOB (node), wx, wy))
-            {
-                pn_knob_scroll (PN_KNOB (node), dy);
-                gtk_widget_queue_draw (widget);
-                return GDK_EVENT_STOP;
-            }
+            pn_knob_scroll (knob, dy);
+            gtk_widget_queue_draw (widget);
+            return GDK_EVENT_STOP;
         }
     }
 
@@ -7478,6 +7515,10 @@ pn_worksheet_init (PnWorksheet *self)
                       G_CALLBACK (on_key_press),      NULL);
     g_signal_connect (self, "scroll-event",
                       G_CALLBACK (on_scroll),         NULL);
+
+    gtk_widget_set_has_tooltip (GTK_WIDGET (self), TRUE);
+    g_signal_connect (self, "query-tooltip",
+                      G_CALLBACK (on_query_tooltip),  NULL);
 
     /* Accept two kinds of drop:
      *   - from the palette (same-app): payload is a node #GType name,

@@ -1312,7 +1312,7 @@
     [x] 98.3.  Inverter (94): change only data.value and drop messages without
                a number; the Calculator workaround overwrites output and
                success.
-    [ ] 98.4.  Knob "step" and "unit" properties. A wheel notch is always 1/24
+    [x] 98.4.  Knob "step" and "unit" properties. A wheel notch is always 1/24
                of the range, so a 5..30 degree knob moves by 1.04. Step 0
                keeps that.
     [ ] 98.5.  Knob input: a number turns the knob and is sent on, unless the
