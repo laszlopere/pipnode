@@ -135,7 +135,7 @@ use these when you want the emission.
 | Method | Signature | Notes |
 |--------|-----------|-------|
 | `SetControlValue` | `(s uuid, d value)` | Knob: clamp to `[min, max]`, repaint, emit. Emits on EVERY call, even unchanged. Non-finite → `BadPropertyValue`. |
-| `ActivateNode` | `(s uuid)` | Switch toggles + emits; Inject fires (no-op while its text is empty). |
+| `ActivateNode` | `(s uuid)` | Switch toggles + emits; Inject fires. |
 | `PressKey` | `(s uuid, s code)` | Keypad key by emitted code (`"7"`, `"+"`, `"CE"`). Unknown code → `BadPropertyValue`. |
 
 Wrong node kind → `NotSupported`. Drag gestures (Oscilloscope cursors/knobs,

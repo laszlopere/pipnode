@@ -15,8 +15,7 @@
 
 /* Unit tests for PnInject: on activation, emit a message carrying the
  * configured text on data.output and the configured flag on
- * data.success.  An empty text leaves the node unconfigured and it
- * refuses to fire. */
+ * data.success.  An empty text is sent as an empty data.output. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -93,15 +92,26 @@ test_fires_custom_text_and_flag (void)
 }
 
 static void
-test_empty_text_refuses_to_fire (void)
+test_empty_text_fires_value (void)
 {
     Capture   cap;
     PnInject *node = make_node (&cap);
 
-    g_object_set (node, "text", "", NULL);
+    g_object_set (node, "text", "", "value", 21.5, NULL);
+    PN_CHECK_FALSE (pn_node_get_has_error (PN_NODE (node)));
     pn_inject_fire (node);
 
-    PN_CHECK_CMPINT (cap.count, ==, 0);
+    PN_CHECK_CMPINT (cap.count, ==, 1);
+    PN_CHECK_CMPSTR (pn_test_str (cap.last, "output"), ==, "");
+    PN_CHECK        (pn_test_num (cap.last, "value") == 21.5);
+    PN_CHECK        (pn_message_is_valid (cap.last));
+
+    /* An unset text is the same as an empty one. */
+    g_object_set (node, "text", NULL, NULL);
+    pn_inject_fire (node);
+
+    PN_CHECK_CMPINT (cap.count, ==, 2);
+    PN_CHECK_CMPSTR (pn_test_str (cap.last, "output"), ==, "");
 
     g_clear_object (&cap.last);
     g_object_unref (node);
@@ -113,6 +123,6 @@ main (int argc, char **argv)
     pn_test_init (&argc, &argv, "pn-inject");
     pn_test_add ("fires_default",          test_fires_default_payload);
     pn_test_add ("fires_custom",           test_fires_custom_text_and_flag);
-    pn_test_add ("empty_refuses",          test_empty_text_refuses_to_fire);
+    pn_test_add ("empty_text",             test_empty_text_fires_value);
     return pn_test_run ();
 }

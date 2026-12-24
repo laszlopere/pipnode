@@ -20,9 +20,7 @@
 #include "pn-inject.h"
 #include "pn-message.h"
 
-/* Visual states.  The icon panel renders in white, so the body colour
- * carries the alert for the warning state. */
-#define PN_INJECT_NORMAL_ICON  "\xef\x87\x98"      /* fa-paper-plane U+F1D8 */
+#define PN_INJECT_ICON  "\xef\x87\x98"      /* fa-paper-plane U+F1D8 */
 
 struct _PnInject
 {
@@ -54,26 +52,6 @@ enum {
 static GParamSpec *props[N_PROPS];
 
 /* ------------------------------------------------------------------ */
-/*  Visual state                                                       */
-/* ------------------------------------------------------------------ */
-
-/** Keep the node's healthy teal 💉 identity at all times and toggle the
- *  has-error flag for the unconfigured state; the red body + ❗ overlay
- *  is painted centrally by the worksheet whenever has-error is set. */
-static void
-apply_visual_state (
-        PnInject *self,
-        gboolean  configured)
-{
-    PnNode  *node = PN_NODE (self);
-    PnColor  teal = { 0.30, 0.66, 0.66, 1.0 };
-
-    pn_node_set_color     (node, &teal);
-    pn_node_set_icon      (node, PN_INJECT_NORMAL_ICON);
-    pn_node_set_has_error (node, !configured);
-}
-
-/* ------------------------------------------------------------------ */
 /*  Property plumbing                                                  */
 /* ------------------------------------------------------------------ */
 
@@ -82,16 +60,11 @@ inject_set_text (
         PnInject    *self,
         const gchar *text)
 {
-    /* Treat NULL and "" as the same unconfigured state but still
-     * round-trip whatever the caller passed so `notify::text` reports
-     * a stable value. */
-    gchar    *replacement = (text != NULL) ? g_strdup (text) : NULL;
-    gboolean  configured  = (text != NULL && *text != '\0');
+    gchar *replacement = g_strdup (text);
 
     g_free (self->text);
     self->text = replacement;
 
-    apply_visual_state (self, configured);
     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_TEXT]);
 }
 
@@ -208,12 +181,8 @@ pn_inject_class_init (PnInjectClass *klass)
     object_class->set_property = pn_inject_set_property;
     object_class->finalize     = pn_inject_finalize;
 
-    /* The instance icon flips between 💉 and ❗ depending on whether
-     * a text payload has been configured.  The palette wants a stable
-     * glyph regardless of state, so pin the normal one here. */
-    node_class->palette_icon   = PN_INJECT_NORMAL_ICON;
     node_class->class_name     = "Injector";
-    node_class->icon           = PN_INJECT_NORMAL_ICON;
+    node_class->icon           = PN_INJECT_ICON;
     node_class->color          = (PnColor){ 0.30, 0.66, 0.66, 1.0 };
     node_class->category       = "Sources";
     node_class->has_input      = FALSE;
@@ -222,8 +191,8 @@ pn_inject_class_init (PnInjectClass *klass)
     props[PROP_TEXT] = g_param_spec_string (
             "text", "Text",
             "Text payload to emit on activation under the message's "
-            "\"output\" data member; while empty the node is marked "
-            "as needing configuration and refuses to fire",
+            "\"output\" data member; may be empty when only the number "
+            "matters",
             NULL,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
@@ -259,7 +228,8 @@ pn_inject_class_init (PnInjectClass *klass)
 static void
 pn_inject_init (PnInject *self)
 {
-    PnNode *node = PN_NODE (self);
+    PnNode  *node = PN_NODE (self);
+    PnColor  teal = { 0.30, 0.66, 0.66, 1.0 };
 
     self->text        = NULL;
     self->value       = 0.0;
@@ -267,13 +237,13 @@ pn_inject_init (PnInject *self)
     self->button_icon = NULL;
 
     pn_node_set_class_name (node, "Injector");
+    pn_node_set_icon       (node, PN_INJECT_ICON);
+    pn_node_set_color      (node, &teal);
     pn_node_set_has_input  (node, FALSE);
     pn_node_set_has_output (node, TRUE);
 
-    /* Pre-populate with a friendly default so a freshly-dropped node
-     * is immediately fireable; the user can change it via the
-     * Configure dialog or clear it to drop back into the
-     * unconfigured (red ❗) state. */
+    /* A friendly default, so a freshly-dropped node sends something
+     * that can be recognised downstream. */
     inject_set_text (self, "Injector activated.");
 }
 
@@ -295,12 +265,11 @@ pn_inject_fire (PnInject *self)
 
     g_return_if_fail (PN_IS_INJECT (self));
 
-    if (self->text == NULL || *self->text == '\0')
-        return;
-
     node = PN_NODE (self);
     msg  = pn_message_new (node, NULL);
-    pn_message_set_string  (msg, "output",  self->text);
+    /* "output" is a mandatory member, so an empty text is sent as "". */
+    pn_message_set_string  (msg, "output",
+                            self->text != NULL ? self->text : "");
     pn_message_set_double  (msg, "value",   self->value);
     pn_message_set_boolean (msg, "success", self->success);
 

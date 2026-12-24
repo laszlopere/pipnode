@@ -269,7 +269,7 @@ these methods when you want the emission.
 | Method | Signature | Notes |
 |--------|-----------|-------|
 | `SetControlValue` | `(s uuid, d value)` | Knob: clamps `value` to `[min, max]`, repaints, and emits a `value` message. Emits on **every** call, even when the value is unchanged, so one call is always one message. A non-finite value → `BadPropertyValue`. |
-| `ActivateNode` | `(s uuid)` | Switch: toggles and emits its new state. Inject: fires its message once (a no-op while its text is empty, as a click is). |
+| `ActivateNode` | `(s uuid)` | Switch: toggles and emits its new state. Inject: fires its message once. |
 | `PressKey` | `(s uuid, s code)` | Keypad: presses the key whose emitted code is `code` (`"7"`, `"+"`, `"CE"`, …). A code the pad does not carry → `BadPropertyValue`. |
 
 A node that cannot be operated that way (e.g. `SetControlValue` on a Debug

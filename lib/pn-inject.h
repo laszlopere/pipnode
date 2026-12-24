@@ -25,9 +25,8 @@ G_BEGIN_DECLS
 /*                                                                     */
 /*  Manual source node.  Carries a configurable text payload and      */
 /*  emits a #PnMessage with that text in its "output" data member    */
-/*  whenever pn_inject_fire() is called.  While the text is empty    */
-/*  the node enters a "configuration required" red state and         */
-/*  pn_inject_fire() becomes a no-op.                                  */
+/*  whenever pn_inject_fire() is called.  The text may be empty, for   */
+/*  a message where only the number matters.                           */
 /* ------------------------------------------------------------------ */
 
 #define PN_TYPE_INJECT (pn_inject_get_type ())
@@ -42,8 +41,8 @@ PnInject *pn_inject_new  (void);
  *
  * Emit a single message carrying the configured text in the data
  * bag's "output" member, the configured number in "value", and the
- * configured flag in "success".  Silently does nothing while the
- * text is unset.  Must be called from the main thread.
+ * configured flag in "success".  An unset text is sent as "".
+ * Must be called from the main thread.
  */
 void      pn_inject_fire (PnInject *self);
 

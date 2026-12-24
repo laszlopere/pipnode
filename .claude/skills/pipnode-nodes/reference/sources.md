@@ -57,18 +57,18 @@ in both `class_init` and `init`.
 
 **Purpose** — Manual one-shot source. Emits a single configured message when
 the user clicks its fire button on the worksheet (`pn_inject_fire`,
-`lib/pn-inject.c:298`).
+`lib/pn-inject.c:261`).
 
 **When to use** — To kick a flow by hand — testing, triggering an action,
 injecting a fixed payload on demand. The auto-firing cousin is AutoInjector
 (no button, ticks on a timer); use Injector when you want a manual one-shot.
 
-**Ports** — `has_input = FALSE`, `has_output = TRUE` (`pn-inject.c:227`).
+**Ports** — `has_input = FALSE`, `has_output = TRUE` (`pn-inject.c:188`).
 
-**Settings** (`g_object_class_install_properties`, `pn-inject.c:230`):
+**Settings** (`g_object_class_install_properties`, `pn-inject.c:191`):
 - `text` (string, default "Injector activated.") — payload emitted as
-  `data.output`. Empty/NULL puts the node in the red "configuration required"
-  state and firing becomes a no-op (`apply_visual_state`, `pn-inject.c:63`).
+  `data.output`. Empty/NULL is fine for a number-only message: `data.output`
+  is then `""`.
 - `value` (double, default 0.0) — number emitted as `data.value`.
 - `success` (boolean, default TRUE) — emitted as `data.success`.
 - `button-icon` (string, default NULL/empty) — freedesktop icon name shown on
@@ -77,12 +77,9 @@ injecting a fixed payload on demand. The auto-firing cousin is AutoInjector
   icon combo in the `pn-inject-gui.c` companion.
 
 **Emits** — On `pn_inject_fire()` (user click). Topic: default. Writes
-`output` (text), `value`, `success`. Refuses to emit while `text` is
-empty/NULL.
+`output` (text), `value`, `success`.
 
-**Gotchas** — Body flips teal `fa-paper-plane` ↔ red ❗ on the
-configured/unconfigured boundary; the palette icon is pinned to the normal
-glyph regardless of state. No startup-announce — Injector only ever fires on
+**Gotchas** — No startup-announce — Injector only ever fires on
 an explicit click.
 
 ## FileDrop

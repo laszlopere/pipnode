@@ -1305,7 +1305,7 @@
     [x] 97.2.  Dial: a first reading equal to the starting target (0 by
                default) does not repaint, so the needle stays hidden. The
                Analog Meter handles this already.
-    [ ] 97.3.  Inject with an empty text refuses to fire; let it send its
+    [x] 97.3.  Inject with an empty text refuses to fire; let it send its
                value, as a number-only setpoint needs no text.
     [ ] 97.4.  Threshold, Comparator, LED and Numeric ignore a number that
                arrives as a string ("21.5"); the Dial accepts it.

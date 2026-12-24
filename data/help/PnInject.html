@@ -16,9 +16,9 @@
 <p>
 Manual source. Emits a single message carrying the configured text
 in <code>data.output</code> whenever it is fired (typically by
-clicking the node's fire button on the worksheet). While the text
-is empty the node enters a red &ldquo;configuration required&rdquo;
-state and firing is a no-op.
+clicking the node's fire button on the worksheet). The text may be
+empty when only the number matters, a setpoint for example;
+<code>data.output</code> is then an empty string.
 </p>
 <table>
   <tr><th>Property</th><th>Description</th></tr>
