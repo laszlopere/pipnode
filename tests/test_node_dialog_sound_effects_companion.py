@@ -35,7 +35,7 @@ generated property tab(s) and the probe fails.
 
 Run directly:
 
-    PIPNODE_PLUGIN_DIR=plugins/sound-effects/.libs \\
+    PIPNODE_SOUND_EFFECTS_DIR=plugins/sound-effects/.libs \\
     python3 tests/test_node_dialog_sound_effects_companion.py
 """
 
@@ -56,7 +56,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 ROOT    = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PIPNODE = os.environ.get("PIPNODE", os.path.join(ROOT, "src", "pipnode-editor"))
 PLUGIN_DIR = os.environ.get(
-    "PIPNODE_PLUGIN_DIR",
+    "PIPNODE_SOUND_EFFECTS_DIR",
     os.path.join(ROOT, "plugins", "sound-effects", ".libs"))
 
 BUS_NAME    = f"org.pipas.pipnode.t{os.getpid()}_{uuid.uuid4().hex[:8]}"

@@ -36,7 +36,7 @@ auto-generated property tabs (no status row) and the probe fails.
 
 Run directly:
 
-    PIPNODE_PLUGIN_DIR=plugins/shell/.libs \\
+    PIPNODE_SHELL_DIR=plugins/shell/.libs \\
     python3 tests/test_node_dialog_shell_companion.py
 """
 
@@ -56,7 +56,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 
 ROOT    = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PIPNODE = os.environ.get("PIPNODE", os.path.join(ROOT, "src", "pipnode-editor"))
-PLUGIN_DIR = os.environ.get("PIPNODE_PLUGIN_DIR",
+PLUGIN_DIR = os.environ.get("PIPNODE_SHELL_DIR",
                             os.path.join(ROOT, "plugins", "shell", ".libs"))
 
 BUS_NAME    = f"org.pipas.pipnode.t{os.getpid()}_{uuid.uuid4().hex[:8]}"

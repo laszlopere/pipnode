@@ -19,10 +19,13 @@ PYTHON_TESTS = \
 	test_debug_view_toggle.py \
 	test_debug_view_wide_window.py \
 	test_debug_focus.py \
+	test_desktop_engine_run.py \
 	test_https_tunnel.py \
 	test_multi_worksheet.py \
 	test_node_dialog_dial.py \
 	test_node_dialog_led.py \
+	test_node_dialog_shell_companion.py \
+	test_node_dialog_sound_effects_companion.py \
 	test_node_error_text.py \
 	test_pipe_nodes_editor.py \
 	test_pipe_writer_reader.py \
@@ -33,6 +36,7 @@ PYTHON_TESTS = \
 	test_credentials_migration.py \
 	test_no_plugins_flag.py \
 	test_palette_activate.py \
+	test_panel_engine_run.py \
 	test_recovery.py \
 	test_topic_demux_route.py
 
@@ -77,15 +81,9 @@ test_pn_worksheet_select_SOURCES = \
 # pndbus.py is the shared reference client the D-Bus tests import, not a
 # test itself, so it ships in the tarball but is not in TESTS.
 #
-# The two engine tests drive a background service and its viewers over a
-# private bus name; they are run by hand rather than by `make check`, but
-# they ship all the same.
-#
 # data/ holds sheets the functional tests open: copies of examples, so
 # editing an example never breaks a test.
 EXTRA_DIST = $(PYTHON_TESTS) pndbus.py \
-	test_panel_engine_run.py \
-	test_desktop_engine_run.py \
 	data/figure-wheatstone-bridge.json \
 	data/figure-wheatstone-bridge-blocks.json
 
@@ -105,8 +103,12 @@ EXTRA_DIST = $(PYTHON_TESTS) pndbus.py \
 # way an installed binary does.  Multiple paths are colon-separated.
 # The echo-plugin path is *not* added here because the dedicated
 # plugin test ships its own per-process PIPNODE_PLUGIN_PATH override.
+# So do the tests of the shell and sound-effects dialogs, each with the
+# directory of its plugin.
 TESTS_ENVIRONMENT = \
 	PIPNODE='$(abs_top_builddir)/src/pipnode-editor' \
 	PIPNODE_RUN='$(abs_top_builddir)/src/pipnode-run' \
 	PIPNODE_PLUGIN_PATH='$(abs_top_builddir)/plugins/network/.libs' \
-	PIPNODE_PLUGIN_DIR='$(abs_top_builddir)/tests/plugins/echo/.libs'
+	PIPNODE_PLUGIN_DIR='$(abs_top_builddir)/tests/plugins/echo/.libs' \
+	PIPNODE_SHELL_DIR='$(abs_top_builddir)/plugins/shell/.libs' \
+	PIPNODE_SOUND_EFFECTS_DIR='$(abs_top_builddir)/plugins/sound-effects/.libs'

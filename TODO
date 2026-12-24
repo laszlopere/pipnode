@@ -1503,7 +1503,7 @@
     [x] 106.6.  Configure options for sanitizers and for coverage, and a CI job
                that runs the unit tests, and the GUI tests under Xvfb.
                Mention the tests in CONTRIBUTING.md.
-    [ ] 106.7.  Add the two forgotten tests to tests/Makefile.am:
+    [x] 106.7.  Add the two forgotten tests to tests/Makefile.am:
                test_node_dialog_shell_companion.py and
                test_node_dialog_sound_effects_companion.py. Decide whether
                the two engine tests, now run by hand, can join them.
@@ -1517,6 +1517,10 @@
                (all 84 load today).
     [ ] 106.11. Reword the rule "no filesystem" for unit tests: at least nine
                use temporary files, which is fine.
+    [ ] 106.12. After 107.2: fix the other leaks the sanitizers report in the
+               unit tests (test-pn-mesh-qr, test-pn-logger, test-pn-ws), and
+               turn the leak reports on in .github/workflows/tests.yml (now
+               detect_leaks=0). Update CONTRIBUTING.md.
 
 [ ] 107. Editor: two faults, and no tests of saving, undo, wires and sheet tabs.
          From the unit test review of 2026-12-24.
@@ -1539,3 +1543,7 @@
                delete the last sheet.
     [ ] 107.8.  After 107.4: move the hit tests and the search for a free spot
                out of pn-worksheet.c, so that unit tests can reach them.
+
+[ ] 108. Debian package: add libmgl-dev to the Build-Depends in debian/control.
+         configure requires MathGL, so the package does not build on a clean
+         machine.
