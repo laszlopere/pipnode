@@ -735,8 +735,10 @@ vector_to_base64 (PnVector *vec)
 }
 
 /* Decode a little-endian f64 base64 blob of @expect_len elements into a
- * fresh #PnVector.  Validates len*8 == nbytes so a truncated/garbled blob
- * fails loudly rather than rehydrating silent garbage. */
+ * fresh #PnVector.  Validates that the blob holds exactly that many so a
+ * truncated/garbled blob fails loudly rather than rehydrating silent
+ * garbage.  @expect_len comes from outside and can be anything: the size is
+ * divided, because multiplying the length could overflow. */
 static PnVector *
 vector_from_base64 (const gchar  *b64,
                     gsize         expect_len,
@@ -749,14 +751,15 @@ vector_from_base64 (const gchar  *b64,
 
     bytes = g_base64_decode (b64 != NULL ? b64 : "", &nbytes);
 
-    if (nbytes != expect_len * sizeof (gdouble))
+    if (nbytes % sizeof (gdouble) != 0 ||
+        nbytes / sizeof (gdouble) != expect_len)
     {
         g_set_error (error,
                      PN_MESSAGE_ERROR,
                      PN_MESSAGE_ERROR_WRONG_TYPE,
                      "vector blob is %" G_GSIZE_FORMAT " bytes, "
-                     "expected %" G_GSIZE_FORMAT " for len=%" G_GSIZE_FORMAT,
-                     nbytes, expect_len * sizeof (gdouble), expect_len);
+                     "which does not match len=%" G_GSIZE_FORMAT,
+                     nbytes, expect_len);
         g_free (bytes);
         return NULL;
     }

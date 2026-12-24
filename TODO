@@ -1359,7 +1359,7 @@
                an object loads as an empty document, and saving then destroys
                the original. Same for "connections", "properties" and an
                integer global given as "7".
-    [ ] 102.6.  A message with a vector length of 2^61 crashes the process
+    [x] 102.6.  A message with a vector length of 2^61 crashes the process
                (len * 8 overflows in vector_from_base64).
     [ ] 102.7.  A huge index in a node's "input-names" exhausts the memory; only
                placeholder nodes are capped.

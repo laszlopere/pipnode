@@ -351,6 +351,37 @@ test_deserialize_truncated_blob_fails (void)
     PN_CHECK_CMPINT (err->domain, ==, PN_MESSAGE_ERROR);
 }
 
+/* Lengths whose size in bytes does not fit 64 bits: it would wrap around to
+ * the size of the blob that is really there, here 0 and 8 bytes. */
+static void
+test_deserialize_huge_len_fails (void)
+{
+    const gchar *blobs[] = {
+        "\"len\": 2305843009213693952, \"b64\": \"\"",
+        "\"len\": 2305843009213693953, \"b64\": \"AAAAAAAA8D8=\"",
+        "\"len\": 9223372036854775807, \"b64\": \"AAAAAAAA8D8=\"",
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (blobs); i++)
+    {
+        GError    *err  = NULL;
+        gchar     *json = g_strdup_printf (
+            "{ \"data\": { \"w\": { \"$pnvector\": 1, \"len\": 1, "
+            "\"dtype\": \"f64\" } }, "
+            "\"blobs\": { \"1\": { \"dtype\": \"f64\", %s } } }", blobs[i]);
+        PnMessage *back = pn_message_deserialize (json, &err);
+
+        PN_CHECK (back == NULL);
+        PN_CHECK (g_error_matches (err, PN_MESSAGE_ERROR,
+                                   PN_MESSAGE_ERROR_WRONG_TYPE));
+
+        g_clear_object (&back);
+        g_clear_error (&err);
+        g_free (json);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -373,6 +404,7 @@ main (int argc, char **argv)
     pn_test_add ("vec_serialize_descriptor",  test_serialize_descriptor_only);
     pn_test_add ("vec_serialize_roundtrip",   test_serialize_full_roundtrip);
     pn_test_add ("vec_truncated_blob_fails",  test_deserialize_truncated_blob_fails);
+    pn_test_add ("vec_huge_len_fails",        test_deserialize_huge_len_fails);
 
     return pn_test_run ();
 }
