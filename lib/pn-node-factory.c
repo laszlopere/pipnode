@@ -65,6 +65,7 @@
 #include "pn-http.h"
 #include "pn-comment.h"
 #include "pn-inject.h"
+#include "pn-inverter.h"
 #include "pn-jump-in.h"
 #include "pn-jump-out.h"
 #include "pn-keypad.h"
@@ -328,6 +329,7 @@ register_builtins (PnNodeFactory *self)
     pn_node_factory_register (self, PN_TYPE_TABLE_MODEL);
     pn_node_factory_register (self, PN_TYPE_DEADLINE);
     pn_node_factory_register (self, PN_TYPE_THRESHOLD);
+    pn_node_factory_register (self, PN_TYPE_INVERTER);
     pn_node_factory_register (self, PN_TYPE_THROTTLE);
     pn_node_factory_register (self, PN_TYPE_WATCHDOG);
 
@@ -603,6 +605,14 @@ pn_node_factory_get_type_at (PnNodeFactory *self, guint index)
     return g_array_index (self->entries, Entry, index).type;
 }
 
+/* Names the same node has in worksheet files written by peth-nodes. */
+static const struct {
+    const gchar *alias;
+    const gchar *type_name;
+} type_aliases[] = {
+    { "PethInverter", "PnInverter" },
+};
+
 GType
 pn_node_factory_lookup (PnNodeFactory *self, const gchar *type_name)
 {
@@ -610,6 +620,13 @@ pn_node_factory_lookup (PnNodeFactory *self, const gchar *type_name)
 
     g_return_val_if_fail (PN_IS_NODE_FACTORY (self), G_TYPE_INVALID);
     g_return_val_if_fail (type_name != NULL, G_TYPE_INVALID);
+
+    for (i = 0; i < G_N_ELEMENTS (type_aliases); i++)
+        if (strcmp (type_aliases[i].alias, type_name) == 0)
+        {
+            type_name = type_aliases[i].type_name;
+            break;
+        }
 
     for (i = 0; i < self->entries->len; i++)
     {

@@ -213,6 +213,24 @@ Filters are `PnNode` subclasses that sit *inline* on a wire: they all set both `
 
 ---
 
+## Inverter
+
+**Purpose** — Logical NOT on `data.value`: > 0.5 → 0.0, otherwise 1.0. (`lib/pn-inverter.c`, `pn_inverter_receive`.)
+
+**When to use** — After a **Threshold** (or any on/off source) when the opposite is wanted: thermometer → Threshold → Inverter → heater (on when cold), or an LED lit while an alarm is off. Better than a Calculator `1 - value`, which overwrites `data.output` / `data.success`.
+
+**Ports** — `has_input` + `has_output`, single each.
+
+**Settings** — None.
+
+**Behaviour** — Forwards **every** usable message, not only changes. Accepts numbers, booleans and numeric strings (`"1"`); anything else, NaN or a missing value is dropped.
+
+**Writes** — Only `data.value`. Topic, id, `data.output`, `data.success` and other members untouched.
+
+**Gotchas** — Stateless: it emits nothing until a message arrives. Worksheets from peth-nodes name it `PethInverter`; that loads here and is saved as `PnInverter`. Yellow body, `tabler:logic-not` vector icon.
+
+---
+
 ## Calculator
 
 **Purpose** — Evaluates a small algebraic expression on every message and writes the result to `data.value`. Binds every numeric data-bag member as a variable by its member name. (`lib/pn-expression.c:95` receive; parser `lib/pn-expr-parser.c`, variable binding `lib/pn-var-store.c`.)

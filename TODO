@@ -1255,11 +1255,6 @@
              reference_node_class_vfunc_abi). That cost is why this is
              an entry to plan rather than a row to add.
 
-[ ] 94.  Inverter node (Filters/Gate): one input, sends the message on with
-         data.value 1 turned into 0 and 0 into 1 (any value over 0.5 counts
-         as 1), so a Threshold can switch a heater (on when cold) without a
-         Comparator and a setpoint Inject.
-
 [ ] 95.  Worksheet file compatibility with peth-nodes (~/peth-nodes, whose home
          automation worksheets use this file format). All 100 example files
          import there without loss, but a sheet exported from there often does
@@ -1327,7 +1322,7 @@
                below, same hysteresis. Also a safety matter: an inverted
                Threshold from peth-nodes runs un-inverted here, so a heater
                would be on when it is hot. See also 94.
-    [ ] 98.3.  Inverter (94): change only data.value and drop messages without
+    [x] 98.3.  Inverter (94): change only data.value and drop messages without
                a number; the Calculator workaround overwrites output and
                success.
     [ ] 98.4.  Knob "step" and "unit" properties. A wheel notch is always 1/24

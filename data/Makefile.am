@@ -48,6 +48,7 @@ pnhelp_DATA = \
 	help/PnOscilloscope.html \
 	help/PnHttp.html \
 	help/PnInject.html \
+	help/PnInverter.html \
 	help/PnKeypad.html \
 	help/PnKnob.html \
 	help/PnLabel.html \

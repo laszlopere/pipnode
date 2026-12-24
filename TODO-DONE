@@ -4740,3 +4740,8 @@
        device parallelogram, so `origin`, `stretch` and reversed views hold.
    [x] 94.4. Unit tests, help page, pipnode-nodes skill.
    [x] 94.5. Example: the double-slit experiment, top-down.
+
+[x] 94.  Inverter node (Filters/Gate): one input, sends the message on with
+         data.value 1 turned into 0 and 0 into 1 (any value over 0.5 counts
+         as 1), so a Threshold can switch a heater (on when cold) without a
+         Comparator and a setpoint Inject.

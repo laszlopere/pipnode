@@ -258,6 +258,12 @@ A few notes on the four blocks above.
     of `MyEcho` looks the same; pinning them once during
     `_class_init` saves an allocation per node.
 
+    `icon` is normally one glyph of FontAwesome 4.7 (the only version
+    whose glyphs render everywhere), as UTF-8 text.  For a symbol that
+    font lacks it may be the name of a vector icon, `"tabler:<name>"`,
+    e.g. `"tabler:logic-not"`.  Only the icons listed in
+    `lib/pn-icon-tabler.h` exist; any other name draws an empty square.
+
 (4) `G_MODULE_EXPORT` annotates the function so the linker keeps
     the symbol visible to `dlsym`.  On most ELF toolchains this
     is a no-op (symbols default to public), but on Windows it

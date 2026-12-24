@@ -27,6 +27,7 @@
 #include "pn-wire.h"
 #include "pn-wire-store.h"
 #include "pn-message.h"
+#include "pn-icon.h"
 #include "pn-inject.h"
 #include "pn-auto-trigger.h"
 #include "pn-switch.h"
@@ -1008,6 +1009,81 @@ draw_jump_flag (cairo_t *cr, PnNode *node, PnWorksheet *self)
     g_object_unref (layout);
 }
 
+/* Side of the square a vector icon is drawn in, in the icon panel. */
+#define PN_NODE_VECTOR_ICON_SIZE 20.0
+
+/** Paint a node's icon, text glyph or vector icon (see pn-icon.h), centred
+ *  in the icon panel of a node whose top-left corner is (@x, @y) and whose
+ *  header is @header_h high.  Uses @cr's current source, or with @emboss
+ *  white with a raised look. */
+static void
+paint_node_icon (
+        cairo_t     *cr,
+        const gchar *icon,
+        double       x,
+        double       y,
+        double       header_h,
+        gboolean     emboss)
+{
+    /* Raised emboss for the icon — matches the letterpress treatment on
+     * the label but inverted in direction, so the icon reads as standing
+     * proud of the dark panel rather than carved into it (engraving a
+     * near-white glyph into a near-black panel collapses contrast and
+     * disappears, so the icon pops out instead).  Highlight one pixel up
+     * catches overhead light on the glyph's top rim, shadow one pixel
+     * down lays down the cast shadow on the bottom rim, and the off-white
+     * face sits on top. */
+    static const struct { double dy, grey, alpha; } passes[] = {
+        { -1.0, 1.0, 0.55 },
+        {  1.0, 0.0, 0.55 },
+        {  0.0, 1.0, 1.00 },
+    };
+    const gboolean  vector = pn_icon_is_vector (icon);
+    PangoLayout    *layout = NULL;
+    double          w      = PN_NODE_VECTOR_ICON_SIZE;
+    double          h      = PN_NODE_VECTOR_ICON_SIZE;
+    double          ix, iy;
+    guint           i;
+
+    if (!vector)
+    {
+        /* Use Pango (not the cairo toy text API) so fontconfig can
+         * substitute a font that actually contains the requested symbol —
+         * otherwise unusual glyphs come out as tofu. */
+        PangoFontDescription *desc =
+                pango_font_description_from_string ("Sans, FontAwesome Bold 16");
+        int pw, ph;
+
+        layout = pango_cairo_create_layout (cr);
+        pango_layout_set_font_description (layout, desc);
+        pango_font_description_free (desc);
+        pango_layout_set_text (layout, icon, -1);
+        pango_layout_get_pixel_size (layout, &pw, &ph);
+        w = pw;
+        h = ph;
+    }
+
+    ix = x + (PN_NODE_ICON_WIDTH - w) / 2.0;
+    iy = y + (header_h           - h) / 2.0;
+
+    for (i = emboss ? 0 : G_N_ELEMENTS (passes) - 1;
+         i < G_N_ELEMENTS (passes); i++)
+    {
+        if (emboss)
+            cairo_set_source_rgba (cr, passes[i].grey, passes[i].grey,
+                                   passes[i].grey, passes[i].alpha);
+        if (vector)
+            pn_icon_paint (cr, icon, ix, iy + passes[i].dy, w);
+        else
+        {
+            cairo_move_to (cr, ix, iy + passes[i].dy);
+            pango_cairo_show_layout (cr, layout);
+        }
+    }
+
+    g_clear_object (&layout);
+}
+
 /** Paint a single Node-RED-style node, reading all visual attributes
  *  from a #PnNode instance.  The icon is rendered large and white
  *  inside the darker left panel, mirroring how Node-RED shows its
@@ -1255,48 +1331,7 @@ draw_node (
     cairo_stroke (cr);
     cairo_restore (cr);
 
-    /* Icon glyph, centred in the dark left panel.  Use Pango (not the
-     * cairo toy text API) so fontconfig can substitute a font that
-     * actually contains the requested symbol — otherwise unusual
-     * glyphs come out as tofu. */
-    {
-        PangoLayout          *layout;
-        PangoFontDescription *desc;
-        int                   pw;
-        int                   ph;
-
-        layout = pango_cairo_create_layout (cr);
-        desc   = pango_font_description_from_string ("Sans, FontAwesome Bold 16");
-        pango_layout_set_font_description (layout, desc);
-        pango_font_description_free (desc);
-        pango_layout_set_text (layout, icon, -1);
-        pango_layout_get_pixel_size (layout, &pw, &ph);
-
-        /* Raised emboss for the icon glyph — matches the letterpress
-         * treatment on the label but inverted in direction, so the
-         * icon reads as standing proud of the dark panel rather than
-         * carved into it (engraving a near-white glyph into a near-
-         * black panel collapses contrast and disappears, so the icon
-         * pops out instead).  Highlight one pixel up catches overhead
-         * light on the glyph's top rim, shadow one pixel down lays
-         * down the cast shadow on the bottom rim, and the off-white
-         * face sits on top. */
-        {
-            const double ix = x + (PN_NODE_ICON_WIDTH - pw) / 2.0;
-            const double iy = y + (header_h           - ph) / 2.0;
-            cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.55);
-            cairo_move_to (cr, ix, iy - 1.0);
-            pango_cairo_show_layout (cr, layout);
-            cairo_set_source_rgba (cr, 0.0, 0.0, 0.0, 0.55);
-            cairo_move_to (cr, ix, iy + 1.0);
-            pango_cairo_show_layout (cr, layout);
-            cairo_set_source_rgb (cr, 1.0, 1.0, 1.0);
-            cairo_move_to (cr, ix, iy);
-            pango_cairo_show_layout (cr, layout);
-        }
-
-        g_object_unref (layout);
-    }
+    paint_node_icon (cr, icon, x, y, header_h, TRUE);
 
     /* Label.  Painted in the area to the right of the icon panel,
      * centred when the text fits and end-ellipsized ("HTTPS Tu…")
@@ -1732,24 +1767,7 @@ draw_node_wireframe (
         cairo_stroke (cr);
     }
 
-    /* Icon glyph, centred in the icon panel. */
-    {
-        PangoLayout          *layout = pango_cairo_create_layout (cr);
-        PangoFontDescription *desc   =
-                pango_font_description_from_string ("Sans, FontAwesome Bold 16");
-        int pw, ph;
-
-        pango_layout_set_font_description (layout, desc);
-        pango_font_description_free (desc);
-        pango_layout_set_text (layout, icon, -1);
-        pango_layout_get_pixel_size (layout, &pw, &ph);
-
-        cairo_move_to (cr,
-                       x + (PN_NODE_ICON_WIDTH - pw) / 2.0,
-                       y + (header_h           - ph) / 2.0);
-        pango_cairo_show_layout (cr, layout);
-        g_object_unref (layout);
-    }
+    paint_node_icon (cr, icon, x, y, header_h, FALSE);
 
     /* Name, in the label area right of the icon panel — centred and
      * end-ellipsized exactly as the painted node does it. */

@@ -198,6 +198,10 @@ struct _PnNodeClass
      * state (e.g. a red warning glyph while unconfigured).  Read via
      * pn_node_class_get_icon().  The string is owned by the class
      * and must outlive every instance.
+     *
+     * Either text, normally one FontAwesome 4.7 glyph, or the name of
+     * a vector icon, "tabler:<name>", for a symbol that font lacks.
+     * The vector icons there are stand in pn-icon-tabler.h.
      */
     const gchar *icon;
 

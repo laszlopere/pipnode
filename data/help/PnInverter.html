@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inverter (PnInverter) - Pipnode Help</title>
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+
+<p><a href="help-index.html">&larr; Pipnode help index</a></p>
+
+<h4 id="PnInverter">Inverter</h4>
+<p>
+<em>Group:</em> Filters. <em>Type:</em> <code>PnInverter</code>.
+</p>
+<p>
+Turns on into off and off into on (a logical NOT). Every message is sent
+on with its <code>value</code> turned over: <code>0.0</code> when it was
+over <code>0.5</code>, otherwise <code>1.0</code>. The topic and all other
+members, <code>output</code> and <code>success</code> included, stay as
+they were.
+</p>
+<p>
+A <code>value</code> of <em>true</em> counts as 1 and <em>false</em> as 0,
+and text that is a number, such as <code>"1"</code>, counts as that number.
+A message without such a <code>value</code> is dropped.
+</p>
+<p>
+Example: a <a href="PnThreshold.html">Threshold</a> behind a thermometer is
+on when it is <em>warm</em>, but a heater has to be on when it is
+<em>cold</em>. Put an Inverter between them:
+</p>
+<pre>
+thermometer &rarr; Threshold &rarr; Inverter &rarr; heater switch
+</pre>
+<p>
+In the same way an LED can be lit while an alarm is off. The node has no
+settings of its own.
+</p>
+
+</body>
+</html>

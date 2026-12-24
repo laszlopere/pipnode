@@ -130,6 +130,8 @@ libpipnode_core_la_SOURCES = \
 	pn-inject.h \
 	pn-jmespath.c \
 	pn-jmespath.h \
+	pn-inverter.c \
+	pn-inverter.h \
 	pn-json-path.c \
 	pn-json-path.h \
 	pn-jump.c \
@@ -397,6 +399,9 @@ libpipnode_gui_la_SOURCES = \
 	pn-help-browser.h \
 	pn-log-dialog.c \
 	pn-log-dialog.h \
+	pn-icon.c \
+	pn-icon.h \
+	pn-icon-tabler.h \
 	pn-inject-gui.c \
 	pn-inject-gui.h \
 	pn-inline-edit-label.c \
@@ -595,6 +600,7 @@ pipnode_core_headers = \
 	pn-http.h \
 	pn-image-message.h \
 	pn-inject.h \
+	pn-inverter.h \
 	pn-jmespath.h \
 	pn-json-path.h \
 	pn-jump.h \

@@ -20,6 +20,7 @@
 #include "pn-palette.h"
 #include "pn-help-browser.h"
 #include "pn-help-text.h"
+#include "pn-icon.h"
 #include "pn-node-factory.h"
 #include "pn-preferences.h"
 
@@ -30,8 +31,8 @@
 /* ------------------------------------------------------------------ */
 /*  Tree model columns                                                 */
 /*                                                                     */
-/*  COL_ICON       — single-glyph icon string for leaves (empty for   */
-/*                   group rows).                                      */
+/*  COL_ICON       — icon string for leaves, a glyph or the name of a  */
+/*                   vector icon (empty for group rows).               */
 /*  COL_MARKUP     — display label.  Group rows pre-format with bold  */
 /*                   Pango markup; leaves carry the escaped class name*/
 /*                   so DnD-supplied markup never reaches the renderer*/
@@ -882,6 +883,184 @@ on_tree_query_tooltip (
 }
 
 /* ------------------------------------------------------------------ */
+/*  Icon cell                                                          */
+/*                                                                     */
+/*  A text cell that draws a "tabler:..." text as the vector icon of    */
+/*  that name, at the size and in the colour the text would have had.  */
+/* ------------------------------------------------------------------ */
+
+#define PN_TYPE_ICON_CELL (pn_icon_cell_get_type ())
+
+G_DECLARE_FINAL_TYPE (PnIconCell, pn_icon_cell, PN, ICON_CELL,
+                      GtkCellRendererText)
+
+struct _PnIconCell
+{
+    GtkCellRendererText parent_instance;
+};
+
+G_DEFINE_TYPE (PnIconCell, pn_icon_cell, GTK_TYPE_CELL_RENDERER_TEXT)
+
+/** The cell's text when it names a vector icon (free with g_free()),
+ *  else %NULL. */
+static gchar *
+icon_cell_dup_vector (GtkCellRenderer *cell)
+{
+    gchar *text = NULL;
+
+    g_object_get (cell, "text", &text, NULL);
+    if (!pn_icon_is_vector (text))
+        g_clear_pointer (&text, g_free);
+    return text;
+}
+
+/** Side of the icon: the em of the font a glyph would be drawn in. */
+static gint
+icon_cell_size (GtkCellRenderer *cell, GtkWidget *widget)
+{
+    PangoContext               *context = gtk_widget_get_pango_context (widget);
+    const PangoFontDescription *font    =
+            pango_context_get_font_description (context);
+    gdouble size  = (gdouble) pango_font_description_get_size (font)
+                    / PANGO_SCALE;
+    gdouble scale = 1.0;
+
+    if (!pango_font_description_get_size_is_absolute (font))
+    {
+        gdouble dpi = pango_cairo_context_get_resolution (context);
+
+        size *= (dpi > 0.0 ? dpi : 96.0) / 72.0;
+    }
+    g_object_get (cell, "scale", &scale, NULL);
+    return (gint) (size * scale + 0.5);
+}
+
+static void
+pn_icon_cell_get_preferred_width (
+        GtkCellRenderer *cell,
+        GtkWidget       *widget,
+        gint            *minimum,
+        gint            *natural)
+{
+    gchar *icon = icon_cell_dup_vector (cell);
+    gint   xpad, width;
+
+    if (icon == NULL)
+    {
+        GTK_CELL_RENDERER_CLASS (pn_icon_cell_parent_class)
+                ->get_preferred_width (cell, widget, minimum, natural);
+        return;
+    }
+
+    gtk_cell_renderer_get_padding (cell, &xpad, NULL);
+    width = icon_cell_size (cell, widget) + 2 * xpad;
+    if (minimum != NULL) *minimum = width;
+    if (natural != NULL) *natural = width;
+    g_free (icon);
+}
+
+/* The height has to be answered here too: the parent class would wrap the
+ * icon's name to the icon's width and make the row many lines high. */
+static void
+pn_icon_cell_get_preferred_height (
+        GtkCellRenderer *cell,
+        GtkWidget       *widget,
+        gint            *minimum,
+        gint            *natural)
+{
+    gchar *icon = icon_cell_dup_vector (cell);
+    gint   ypad, height;
+
+    if (icon == NULL)
+    {
+        GTK_CELL_RENDERER_CLASS (pn_icon_cell_parent_class)
+                ->get_preferred_height (cell, widget, minimum, natural);
+        return;
+    }
+
+    gtk_cell_renderer_get_padding (cell, NULL, &ypad);
+    height = icon_cell_size (cell, widget) + 2 * ypad;
+    if (minimum != NULL) *minimum = height;
+    if (natural != NULL) *natural = height;
+    g_free (icon);
+}
+
+static void
+pn_icon_cell_get_preferred_height_for_width (
+        GtkCellRenderer *cell,
+        GtkWidget       *widget,
+        gint             width,
+        gint            *minimum,
+        gint            *natural)
+{
+    gchar *icon = icon_cell_dup_vector (cell);
+
+    if (icon == NULL)
+        GTK_CELL_RENDERER_CLASS (pn_icon_cell_parent_class)
+                ->get_preferred_height_for_width (cell, widget, width,
+                                                  minimum, natural);
+    else
+        pn_icon_cell_get_preferred_height (cell, widget, minimum, natural);
+    g_free (icon);
+}
+
+static void
+pn_icon_cell_render (
+        GtkCellRenderer      *cell,
+        cairo_t              *cr,
+        GtkWidget            *widget,
+        const GdkRectangle   *background_area,
+        const GdkRectangle   *cell_area,
+        GtkCellRendererState  flags)
+{
+    gchar           *icon = icon_cell_dup_vector (cell);
+    GtkStyleContext *style;
+    GdkRGBA          color;
+    gint             size, xpad;
+
+    if (icon == NULL)
+    {
+        GTK_CELL_RENDERER_CLASS (pn_icon_cell_parent_class)
+                ->render (cell, cr, widget, background_area, cell_area, flags);
+        return;
+    }
+
+    /* The tree view has put the row's state (selected, ...) on its style
+     * context, so this is the colour of the row's label. */
+    style = gtk_widget_get_style_context (widget);
+    gtk_style_context_get_color (style, gtk_style_context_get_state (style),
+                                 &color);
+    gtk_cell_renderer_get_padding (cell, &xpad, NULL);
+    size = icon_cell_size (cell, widget);
+
+    cairo_save (cr);
+    gdk_cairo_set_source_rgba (cr, &color);
+    pn_icon_paint (cr, icon,
+                   cell_area->x + xpad,
+                   cell_area->y + (cell_area->height - size) / 2, size);
+    cairo_restore (cr);
+    g_free (icon);
+}
+
+static void
+pn_icon_cell_class_init (PnIconCellClass *klass)
+{
+    GtkCellRendererClass *cell_class = GTK_CELL_RENDERER_CLASS (klass);
+
+    cell_class->get_preferred_width  = pn_icon_cell_get_preferred_width;
+    cell_class->get_preferred_height = pn_icon_cell_get_preferred_height;
+    cell_class->get_preferred_height_for_width =
+            pn_icon_cell_get_preferred_height_for_width;
+    cell_class->render               = pn_icon_cell_render;
+}
+
+static void
+pn_icon_cell_init (PnIconCell *self)
+{
+    (void) self;
+}
+
+/* ------------------------------------------------------------------ */
 /*  Construction                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -922,7 +1101,7 @@ build_tree_view (PnPalette *self)
 
     /* Single column packing two text renderers: glyph then markup. */
     column     = gtk_tree_view_column_new ();
-    icon_cell  = gtk_cell_renderer_text_new ();
+    icon_cell  = g_object_new (PN_TYPE_ICON_CELL, NULL);
     label_cell = gtk_cell_renderer_text_new ();
 
     g_object_set (icon_cell,
