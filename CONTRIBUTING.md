@@ -74,8 +74,8 @@ that your normal build stays as it is:
 
 - `--enable-sanitizers` builds with AddressSanitizer and
   UndefinedBehaviorSanitizer; `--enable-sanitizers=LIST` takes others. Memory
-  leaks are reported too, and some are still known; set
-  `ASAN_OPTIONS=detect_leaks=0` to see the other faults only.
+  leaks fail a test too; set `ASAN_OPTIONS=detect_leaks=0` to see the other
+  faults only.
 - `--enable-coverage` records which lines the tests run. After the tests,
   `lcov --capture --directory . --output-file coverage.info` collects the
   result and `genhtml coverage.info --output-directory coverage` makes web

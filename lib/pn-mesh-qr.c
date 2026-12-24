@@ -69,6 +69,7 @@ static GBytes *
 encode_channel_settings (const PnMeshChannel *ch)
 {
     PnMeshPbWriter w;
+    GBytes        *bytes;
 
     pn_mesh_pb_writer_init (&w);
 
@@ -81,7 +82,9 @@ encode_channel_settings (const PnMeshChannel *ch)
     if (ch->name != NULL && ch->name[0] != '\0')
         pn_mesh_pb_write_string_field (&w, CS_NAME, ch->name);
 
-    return pn_mesh_pb_writer_take_bytes (&w);
+    bytes = pn_mesh_pb_writer_take_bytes (&w);
+    pn_mesh_pb_writer_clear (&w);
+    return bytes;
 }
 
 /* Build the LoRaConfig sub-message bytes (pip-mesh's QR subset). */
@@ -89,6 +92,7 @@ static GBytes *
 encode_lora_subset (const PnMeshLoraConfigWrite *lora)
 {
     PnMeshPbWriter w;
+    GBytes        *bytes;
 
     pn_mesh_pb_writer_init (&w);
 
@@ -97,7 +101,9 @@ encode_lora_subset (const PnMeshLoraConfigWrite *lora)
     pn_mesh_pb_write_varint_field (&w, LC_REGION,       lora->region);
     pn_mesh_pb_write_varint_field (&w, LC_HOP_LIMIT,    lora->hop_limit);
 
-    return pn_mesh_pb_writer_take_bytes (&w);
+    bytes = pn_mesh_pb_writer_take_bytes (&w);
+    pn_mesh_pb_writer_clear (&w);
+    return bytes;
 }
 
 /* Convert standard base64 (RFC 4648) to URL-safe base64 with no
@@ -182,6 +188,7 @@ pn_mesh_qr_build_share_url (const GPtrArray              *channels,
     }
 
     bytes = pn_mesh_pb_writer_take_bytes (&set_w);
+    pn_mesh_pb_writer_clear (&set_w);
     raw   = g_bytes_get_data (bytes, &raw_size);
 
     b64 = g_base64_encode (raw, raw_size);

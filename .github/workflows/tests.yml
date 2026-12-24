@@ -72,11 +72,11 @@ jobs:
           autoreconf -i
           ./configure --enable-sanitizers
           make -C lib -j"$(nproc)" libpipnode-core.la
-      # Memory that is never freed is not reported: this job looks for bad
-      # memory accesses and undefined behaviour.
+      # Bad memory accesses, undefined behaviour and memory that is never
+      # freed all fail a test.
       - name: Unit tests
         env:
-          ASAN_OPTIONS: detect_leaks=0
+          ASAN_OPTIONS: detect_leaks=1
         run: make -C tests/unit -j"$(nproc)" check
       - name: Logs of the failed tests
         if: failure()

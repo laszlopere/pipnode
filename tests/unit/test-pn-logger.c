@@ -127,14 +127,17 @@ test_json_format (void)
     PN_CHECK (body != NULL);
     if (body != NULL)
     {
+        gchar **lines = g_strsplit (body, "\n", -1);
+
         /* One line: prefix + a compact one-line JSON envelope. */
         PN_CHECK (strstr (body, " SUCCESS {")  != NULL);
         PN_CHECK (strstr (body, "\"data\"")    != NULL);
         PN_CHECK (strstr (body, "\"output\"")  != NULL);
         /* Compact: exactly one newline (the line terminator) and no
          * pretty-printer indentation inside the object. */
-        PN_CHECK_CMPINT (g_strv_length (g_strsplit (body, "\n", -1)), ==, 2);
+        PN_CHECK_CMPINT (g_strv_length (lines), ==, 2);
         PN_CHECK (strstr (body, "\n  ") == NULL);
+        g_strfreev (lines);
     }
 
     g_free (body);

@@ -215,8 +215,6 @@ spin (guint max_iters)
 
 /* --- shared temp store ---------------------------------------------- */
 
-static gchar *tmp_dir = NULL;
-
 /* Wipe every test-ws-endpoint profile from the singleton vault so each
  * test starts from a known-empty state.  pn_node_get_profile() goes
  * through the singleton — there is no per-test vault to swap in. */
@@ -405,12 +403,12 @@ register_test_schema (void)
 static void
 isolate_vault_singleton (void)
 {
-    gchar *cred;
+    gchar *tmp_dir = g_dir_make_tmp ("pn-ws-XXXXXX", NULL);
+    gchar *cred    = g_build_filename (tmp_dir, "singleton.json", NULL);
 
-    tmp_dir = g_dir_make_tmp ("pn-ws-XXXXXX", NULL);
-    cred    = g_build_filename (tmp_dir, "singleton.json", NULL);
     g_setenv ("PIPNODE_CREDENTIALS_FILE", cred, TRUE);
     g_free (cred);
+    g_free (tmp_dir);
 }
 
 int
