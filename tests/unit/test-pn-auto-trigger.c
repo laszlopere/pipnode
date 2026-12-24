@@ -66,7 +66,7 @@ test_trigger_trigger (PnAutoTrigger *trigger)
     }
 
     msg = pn_message_new (PN_NODE (self), NULL);
-    self->trigger_calls++;
+    g_atomic_int_inc (&self->trigger_calls);
     pn_message_set_double (msg, "value", 42.0);
     pn_message_set_string (msg, "output", "tick");
 
@@ -247,6 +247,34 @@ test_dispose_cancels (void)
     PN_CHECK_CMPINT (g_atomic_int_get (&cancelled_triggers), ==, 1);
 }
 
+/* Not periodic: a kick triggers, the passing of the period does not. */
+static void
+test_not_periodic (void)
+{
+    TestTrigger *node = g_object_new (TEST_TYPE_TRIGGER, NULL);
+    guint        i;
+
+    pn_auto_trigger_set_period   (PN_AUTO_TRIGGER (node), 1);
+    pn_auto_trigger_set_periodic (PN_AUTO_TRIGGER (node), FALSE);
+    g_usleep (1300 * 1000);
+    PN_CHECK_CMPINT (g_atomic_int_get (&node->trigger_calls), ==, 0);
+
+    pn_auto_trigger_kick (PN_AUTO_TRIGGER (node));
+    for (i = 0; i < 3000 && g_atomic_int_get (&node->trigger_calls) < 1; i++)
+        g_usleep (1000);
+    PN_CHECK_CMPINT (g_atomic_int_get (&node->trigger_calls), ==, 1);
+
+    /* Periodic again. */
+    pn_auto_trigger_set_periodic (PN_AUTO_TRIGGER (node), TRUE);
+    for (i = 0; i < 3000 && g_atomic_int_get (&node->trigger_calls) < 2; i++)
+        g_usleep (1000);
+    PN_CHECK (g_atomic_int_get (&node->trigger_calls) >= 2);
+
+    while (g_main_context_iteration (NULL, FALSE))
+        ;
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -257,5 +285,6 @@ main (int argc, char **argv)
     pn_test_add ("autostart_quiescent",   test_autostart_false_is_quiescent);
     pn_test_add ("period_clamping",       test_period_clamping);
     pn_test_add ("dispose_cancels",       test_dispose_cancels);
+    pn_test_add ("not_periodic",          test_not_periodic);
     return pn_test_run ();
 }

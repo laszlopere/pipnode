@@ -31,8 +31,9 @@ G_BEGIN_DECLS
 /*  lines, define functions, loop, and pipe exactly as a saved `.sh`   */
 /*  would — the GUI never blocks on a slow script.                     */
 /*                                                                     */
-/*  Logically identical to #PnShellCommand; the only differences are   */
-/*  cosmetic (its own icon / palette name) and that the settings       */
+/*  When run by the clock it is logically identical to                 */
+/*  #PnShellCommand; the only differences then are cosmetic (its own   */
+/*  icon / palette name) and that the settings                         */
 /*  dialog presents the body in a full-width GtkSourceView code        */
 /*  editor with `sh` syntax highlighting, declared through the         */
 /*  GTK-free #PnSettingsSchema so the node stays headless.             */
@@ -41,9 +42,25 @@ G_BEGIN_DECLS
 /*    data.success  - whether the script exited with status 0,         */
 /*    data.output   - the combined stdout/stderr verbatim.             */
 /*                                                                     */
+/*  With #PnShellScript:run-on set to "message" the node has an input   */
+/*  and runs the script once for each message instead, one after the   */
+/*  other.  The script finds the message as JSON on its standard input */
+/*  and in MESSAGE_TOPIC, MESSAGE_VALUE, MESSAGE_OUTPUT and            */
+/*  MESSAGE_SUCCESS.                                                   */
+/*                                                                     */
 /*  While #PnShellScript:shell-script is empty the node switches to a  */
 /*  red body with a warning glyph and skips its triggers entirely.     */
 /* ------------------------------------------------------------------ */
+
+/* What makes the script run. */
+typedef enum
+{
+    PN_SHELL_RUN_ON_PERIOD,     /* the clock, every period seconds */
+    PN_SHELL_RUN_ON_MESSAGE     /* each message on the input */
+} PnShellRunOn;
+
+#define PN_TYPE_SHELL_RUN_ON (pn_shell_run_on_get_type ())
+GType pn_shell_run_on_get_type (void) G_GNUC_CONST;
 
 #define PN_TYPE_SHELL_SCRIPT (pn_shell_script_get_type ())
 

@@ -2001,6 +2001,29 @@ node_to_json (PnNode *node)
     return obj;
 }
 
+/** The Script node of peth-nodes is our Shell Script, but always runs once
+ *  per message.  Ours has that as a choice, "run-on", and would run every
+ *  few seconds by default.  A file of ours always has the "period", one of
+ *  peth-nodes never. */
+static void
+adopt_message_script (PnNode *node, JsonObject *props)
+{
+    GParamSpec *pspec = g_object_class_find_property (
+            G_OBJECT_GET_CLASS (node), "run-on");
+    GEnumValue *message;
+
+    if (pspec == NULL || !G_IS_PARAM_SPEC_ENUM (pspec))
+        return;
+    if (props != NULL && (json_object_has_member (props, "period") ||
+                          json_object_has_member (props, "run-on")))
+        return;
+
+    message = g_enum_get_value_by_nick (
+            G_PARAM_SPEC_ENUM (pspec)->enum_class, "message");
+    if (message != NULL)
+        g_object_set (node, "run-on", message->value, NULL);
+}
+
 /** Build a #PnNode from its JSON representation.  An unknown type gives
  *  a #PnPlaceholder.  What is lost is added to @problems.  Returns %NULL on failure with @error set;
  *  otherwise the caller owns the new node. */
@@ -2111,6 +2134,9 @@ node_from_json (
     if (!PN_IS_PLACEHOLDER (node))
         set_extra (node, extra_members_quark (),
                    collect_extra_members (obj, node_members));
+
+    /* Before the script is set, so that it is never run by the clock. */
+    adopt_message_script (node, props);
 
     if (props != NULL)
     {

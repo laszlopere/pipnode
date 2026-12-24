@@ -409,7 +409,7 @@ enum_worker (gpointer data)
     pn_ssh_login_dup_locked (&self->mutex, &self->ssh_login, &login);
     argv = tm_build_argv (host, &login, base_argv);
 
-    pn_shell_run (argv, PN_SHELL_TIMEOUT_DEFAULT, NULL, &result);
+    pn_shell_run (argv, NULL, NULL, PN_SHELL_TIMEOUT_DEFAULT, NULL, &result);
 
     r->error = classify_enum_failure (host,
                                       result.end != PN_SHELL_RUN_NOT_STARTED,
@@ -863,8 +863,8 @@ pn_tmux_monitor_trigger (PnAutoTrigger *trigger)
     timeout_s = self->timeout_s;
     g_mutex_unlock (&self->mutex);
 
-    pn_shell_run (argv, timeout_s, pn_auto_trigger_get_cancellable (trigger),
-                  &result);
+    pn_shell_run (argv, NULL, NULL, timeout_s,
+                  pn_auto_trigger_get_cancellable (trigger), &result);
 
     /* The node is going away: there is nobody left to tell. */
     if (result.end == PN_SHELL_RUN_CANCELLED)

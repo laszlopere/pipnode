@@ -18,11 +18,13 @@ The multi-line sibling of
 <a href="PnShellCommand.html"><em>Shell&nbsp;Command</em></a>:
 an auto-triggered runner that executes a whole shell <em>script</em>
 every <code>period</code> seconds and emits one message per run on its
-output port. Runtime behaviour is identical to Shell&nbsp;Command &mdash;
+output port. It can also run once for each message it gets, see
+<a href="#run-on">below</a>. Otherwise its behaviour is identical to
+Shell&nbsp;Command &mdash;
 the script is fed to <code>/bin/sh -c</code> on a worker thread so the
 GUI never blocks on a slow run, and functions, loops, here-documents,
 pipes, redirections and shell variable expansion all work as they would
-in a saved <code>.sh</code> file. The only difference is the editor: the
+in a saved <code>.sh</code> file. The other difference is the editor: the
 settings dialog presents the body in a full-width <em>GtkSourceView</em>
 code editor with <code>sh</code> syntax highlighting, line numbers and
 bracket matching, so a longer script reads and edits comfortably.
@@ -45,6 +47,39 @@ The emitted message carries:
 <p>
 While <code>shell-script</code> is empty the node turns red, shows a
 warning glyph, and skips its triggers entirely.
+</p>
+<h5 id="run-on">Running once per message</h5>
+<p>
+With <code>run-on</code> set to <strong>message</strong> the node gets an
+input, and the script runs once for each message that arrives there instead
+of every <code>period</code> seconds. The runs come one after the other, in
+the order of the messages. Up to 100 messages wait for their turn; more are
+dropped, and the node shows an error until there is room again. Setting it
+back to <strong>period</strong> removes the input and the wires on it.
+</p>
+<p>
+The script finds the message in two places:
+</p>
+<ul>
+  <li>on its standard input, as JSON with <code>topic</code>,
+      <code>data</code> and the other members, for example
+      <code>jq .data.value</code>;</li>
+  <li>in environment variables: <code>MESSAGE_TOPIC</code>,
+      <code>MESSAGE_VALUE</code> (<code>data.value</code>, 0 if there is
+      none), <code>MESSAGE_OUTPUT</code> (<code>data.output</code>) and
+      <code>MESSAGE_SUCCESS</code> (1 or 0). Each is cut at 64&nbsp;KiB; the
+      standard input has everything.</li>
+</ul>
+<p>
+Both work on a remote <code>host</code> too, where the script is then run by
+<code>/bin/sh</code> rather than by the login shell. Quote the variables, as
+in <code>"$MESSAGE_OUTPUT"</code>: their content comes from whatever sent the
+message.
+</p>
+<p>
+A Script node in a worksheet from peth-nodes, which has no
+<code>period</code>, is loaded with <code>run-on</code> set to
+<strong>message</strong>.
 </p>
 <h5>Output format</h5>
 <p>
@@ -123,8 +158,14 @@ the node keeps the original passwordless-SSH behaviour.
           <code>data.value</code>, invalid JSON becomes a
           <code>success=false</code> message. See <em>Output format</em>
           above.</td></tr>
+  <tr><td><code>run-on</code></td>
+      <td><code>period</code> (default) runs the script every
+          <code>period</code> seconds, <code>message</code> once for each
+          message on the input. See
+          <a href="#run-on"><em>Running once per message</em></a>.</td></tr>
   <tr><td><code>period</code></td>
-      <td>Seconds between executions.</td></tr>
+      <td>Seconds between executions. Not used when <code>run-on</code> is
+          <code>message</code>.</td></tr>
   <tr><td><code>timeout-s</code></td>
       <td>Seconds a run may take, 1 to 3600, 60 by default. One that takes
           longer is killed together with everything it started, and sends

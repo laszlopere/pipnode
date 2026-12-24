@@ -17,11 +17,17 @@
 #include "config.h"
 #endif
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE             /* memfd_create */
+#endif
+
 #include "pn-shell-run.h"
 
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
+#include <string.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -128,6 +134,44 @@ child_kill (GPid pid, gint *status)
 }
 
 /* ------------------------------------------------------------------ */
+/*  Input                                                              */
+/* ------------------------------------------------------------------ */
+
+/* A file in memory with @text in it, to be read from its start; -1 with
+ * @error set on failure.  With a file rather than a pipe there is nothing
+ * to feed while the program runs, and no SIGPIPE when it does not read. */
+static int
+open_input (const gchar *text, GError **error)
+{
+    gsize left = strlen (text);
+    int   fd   = memfd_create ("pipnode-shell-input", MFD_CLOEXEC);
+
+    while (fd >= 0 && left > 0)
+    {
+        gssize n = write (fd, text, left);
+
+        if (n > 0)
+        {
+            text += n;
+            left -= n;
+        }
+        else if (n == 0 || errno != EINTR)
+            break;
+    }
+
+    if (fd < 0 || left > 0 || lseek (fd, 0, SEEK_SET) < 0)
+    {
+        g_set_error (error, G_FILE_ERROR, g_file_error_from_errno (errno),
+                     "cannot pass the input: %s", g_strerror (errno));
+        if (fd >= 0)
+            close (fd);
+        return -1;
+    }
+
+    return fd;
+}
+
+/* ------------------------------------------------------------------ */
 /*  Output                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -167,8 +211,23 @@ append_timeout_note (GString *out, GString *err, gdouble timeout_s)
 /*  Public                                                             */
 /* ------------------------------------------------------------------ */
 
+gsize
+pn_shell_text_cut (const gchar *text, gsize len, gsize max)
+{
+    if (len <= max)
+        return len;
+
+    /* text[max] is the first byte to go: if it continues a character, the
+     * beginning of that one has to go too. */
+    while (max > 0 && ((guchar) text[max] & 0xc0) == 0x80)
+        max--;
+    return max;
+}
+
 void
 pn_shell_run (gchar        **argv,
+              gchar        **envp,
+              const gchar   *stdin_text,
               gdouble        timeout_s,
               GCancellable  *cancellable,
               PnShellResult *result)
@@ -181,6 +240,8 @@ pn_shell_run (gchar        **argv,
     GError  *error  = NULL;
     GPid     pid    = 0;
     gint64   deadline;
+    int      input  = -1;
+    gboolean started;
     guint    i;
 
     g_return_if_fail (argv != NULL && argv[0] != NULL);
@@ -197,13 +258,21 @@ pn_shell_run (gchar        **argv,
         return;
     }
 
-    if (!g_spawn_async_with_pipes_and_fds (
-                NULL, (const gchar * const *) argv, NULL,
+    if (stdin_text != NULL)
+        input = open_input (stdin_text, &error);
+
+    started = error == NULL && g_spawn_async_with_pipes_and_fds (
+                NULL, (const gchar * const *) argv,
+                (const gchar * const *) envp,
                 G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_SEARCH_PATH |
                 G_SPAWN_CLOEXEC_PIPES,
                 child_setup, NULL,
-                -1, -1, -1, NULL, NULL, 0,
-                &pid, NULL, &fds[0].fd, &fds[1].fd, &error))
+                input, -1, -1, NULL, NULL, 0,
+                &pid, NULL, &fds[0].fd, &fds[1].fd, &error);
+    if (input >= 0)
+        close (input);
+
+    if (!started)
     {
         result->end         = PN_SHELL_RUN_NOT_STARTED;
         result->stdout_text = g_strdup ("");

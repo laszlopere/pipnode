@@ -16,7 +16,8 @@
 /* ------------------------------------------------------------------ */
 /*  PnShellScript — the multi-line sibling of PnShellCommand.          */
 /*                                                                     */
-/*  Runtime behaviour is identical to PnShellCommand (periodically     */
+/*  Runtime behaviour is, unless the script is to run for each         */
+/*  message, identical to PnShellCommand (periodically                 */
 /*  spawn `/bin/sh -c <body>` on the worker thread, local or ssh,      */
 /*  emit data.success + data.output); the only differences are         */
 /*  cosmetic — its own palette name and icon — and that the body is    */
@@ -41,11 +42,28 @@
 #include "pn-ssh-profile.h"
 #include "pn-vault.h"
 
+#include <json-glib/json-glib.h>
+#include <string.h>
+
 /* fa-file-code-o (U+F120's script cousin) keeps the steel-blue shell
  * family look while reading as "a script file" rather than a prompt. */
 #define PN_SHELL_SCRIPT_NORMAL_ICON  "\xef\x87\x89"   /* fa-file-code-o U+F1C9 */
 
 #define PN_SHELL_SCRIPT_DEFAULT_PERIOD 5u
+
+/* Messages waiting for their run; more than that are dropped. */
+#define PN_SHELL_SCRIPT_WAITING_MAX 100u
+
+/* Bytes of the message in one environment variable.  Linux starts no
+ * program with one of 128 KiB or more. */
+#define PN_SHELL_SCRIPT_VAR_MAX (64u * 1024u)
+
+/* A message that the script is to be run for. */
+typedef struct
+{
+    gchar  *json;   /* for its standard input */
+    gchar **vars;   /* for its environment, as "NAME=value" */
+} PnScriptInput;
 
 struct _PnShellScript
 {
@@ -74,6 +92,14 @@ struct _PnShellScript
 
     /* Seconds a run may take; under @mutex. */
     gdouble     timeout_s;
+
+    /* What makes the script run, and the messages (#PnScriptInput) it has
+     * yet to run for; both under @mutex. */
+    PnShellRunOn run_on;
+    GQueue       waiting;
+
+    /* Messages are being dropped; main thread only. */
+    gboolean     overflow;
 };
 
 G_DEFINE_TYPE (PnShellScript, pn_shell_script, PN_TYPE_AUTO_TRIGGER)
@@ -85,10 +111,31 @@ enum {
     PROP_HOST,
     PROP_OUTPUT_FORMAT,
     PROP_TIMEOUT_S,
+    PROP_RUN_ON,
     N_PROPS,
 };
 
 static GParamSpec *props[N_PROPS];
+
+GType
+pn_shell_run_on_get_type (void)
+{
+    static gsize id = 0;
+
+    if (g_once_init_enter (&id))
+    {
+        static const GEnumValue values[] = {
+            { PN_SHELL_RUN_ON_PERIOD,  "PN_SHELL_RUN_ON_PERIOD",  "period" },
+            { PN_SHELL_RUN_ON_MESSAGE, "PN_SHELL_RUN_ON_MESSAGE", "message" },
+            { 0, NULL, NULL }
+        };
+
+        g_once_init_leave (&id, g_enum_register_static ("PnShellRunOn",
+                                                        values));
+    }
+
+    return id;
+}
 
 /* ------------------------------------------------------------------ */
 /*  Visual state                                                       */
@@ -197,18 +244,225 @@ shell_get_output_format_locked (PnShellScript *self)
 }
 
 /* ------------------------------------------------------------------ */
-/*  Trigger                                                            */
-/*                                                                     */
-/*  Runs on the worker thread inherited from #PnAutoTrigger.  Spawn    */
-/*  /bin/sh -c <script> so the user's whole multi-line script can use  */
-/*  functions, loops, pipes, redirections and variable expansion       */
-/*  without us having to tokenise it ourselves.                        */
+/*  Messages to run the script for                                     */
 /* ------------------------------------------------------------------ */
 
 static void
-pn_shell_script_trigger (PnAutoTrigger *trigger)
+script_input_free (gpointer data)
 {
-    PnShellScript      *self        = PN_SHELL_SCRIPT (trigger);
+    PnScriptInput *input = data;
+
+    g_free (input->json);
+    g_strfreev (input->vars);
+    g_free (input);
+}
+
+/* A number as a person would write it: 21.5, not 21.500000000000001. */
+static gchar *
+number_text (gdouble number)
+{
+    gchar text[G_ASCII_DTOSTR_BUF_SIZE];
+
+    g_ascii_formatd (text, sizeof text, "%.15g", number);
+    if (g_ascii_strtod (text, NULL) != number)
+        g_ascii_dtostr (text, sizeof text, number);
+    return g_strdup (text);
+}
+
+/* The member @name of the message's data as text, @fallback without it. */
+static gchar *
+member_text (PnMessage *message, const gchar *name, const gchar *fallback)
+{
+    JsonNode *member = pn_message_get_member (message, name);
+
+    if (member == NULL || JSON_NODE_HOLDS_NULL (member))
+        return g_strdup (fallback);
+
+    if (JSON_NODE_HOLDS_VALUE (member))
+        switch (json_node_get_value_type (member))
+        {
+        case G_TYPE_STRING:
+            return g_strdup (json_node_get_string (member));
+        case G_TYPE_BOOLEAN:
+            return g_strdup (json_node_get_boolean (member) ? "1" : "0");
+        case G_TYPE_INT64:
+            return g_strdup_printf ("%" G_GINT64_FORMAT,
+                                    json_node_get_int (member));
+        case G_TYPE_DOUBLE:
+            return number_text (json_node_get_double (member));
+        default:
+            break;
+        }
+
+    return json_to_string (member, FALSE);
+}
+
+/* "@name=@value", cut to what an environment variable may hold.  Takes
+ * @value. */
+static gchar *
+make_var (const gchar *name, gchar *value)
+{
+    gchar *var;
+
+    value[pn_shell_text_cut (value, strlen (value),
+                             PN_SHELL_SCRIPT_VAR_MAX)] = '\0';
+    var = g_strconcat (name, "=", value, NULL);
+    g_free (value);
+    return var;
+}
+
+static PnScriptInput *
+script_input_new (PnMessage *message)
+{
+    PnScriptInput *input   = g_new0 (PnScriptInput, 1);
+    JsonNode      *success = pn_message_get_member (message, "success");
+    const gchar   *topic   = pn_message_get_topic (message);
+
+    input->json    = pn_message_serialize (message, FALSE);
+    input->vars    = g_new0 (gchar *, 5);
+    input->vars[0] = make_var ("MESSAGE_TOPIC",
+                               g_strdup (topic != NULL ? topic : ""));
+    input->vars[1] = make_var ("MESSAGE_VALUE",
+                               member_text (message, "value", "0"));
+    input->vars[2] = make_var ("MESSAGE_OUTPUT",
+                               member_text (message, "output", ""));
+    input->vars[3] = g_strdup_printf (
+            "MESSAGE_SUCCESS=%d",
+            success != NULL && JSON_NODE_HOLDS_VALUE (success) &&
+            json_node_get_value_type (success) == G_TYPE_BOOLEAN &&
+            json_node_get_boolean (success));
+    return input;
+}
+
+/* Main thread: line the message up for the worker. */
+static void
+pn_shell_script_receive (PnNode *node, PnMessage *message)
+{
+    PnShellScript *self = PN_SHELL_SCRIPT (node);
+    PnScriptInput *input;
+    gboolean       wanted;
+    gboolean       full;
+
+    g_mutex_lock (&self->mutex);
+    wanted = self->run_on == PN_SHELL_RUN_ON_MESSAGE &&
+             self->shell_script != NULL && *self->shell_script != '\0';
+    full   = self->waiting.length >= PN_SHELL_SCRIPT_WAITING_MAX;
+    g_mutex_unlock (&self->mutex);
+
+    if (!wanted)
+        return;
+
+    if (full)
+    {
+        if (!self->overflow)
+            pn_node_log_warning (node, "more than %u messages waiting for "
+                                 "the script: dropping new ones",
+                                 PN_SHELL_SCRIPT_WAITING_MAX);
+        self->overflow = TRUE;
+        pn_node_set_has_error (node, TRUE);
+        return;
+    }
+
+    if (self->overflow)
+    {
+        self->overflow = FALSE;
+        pn_node_set_has_error (node, FALSE);
+    }
+
+    input = script_input_new (message);
+    g_mutex_lock (&self->mutex);
+    g_queue_push_tail (&self->waiting, input);
+    g_mutex_unlock (&self->mutex);
+
+    pn_auto_trigger_kick (PN_AUTO_TRIGGER (self));
+}
+
+static void
+shell_drop_waiting (PnShellScript *self)
+{
+    g_mutex_lock (&self->mutex);
+    g_queue_clear_full (&self->waiting, script_input_free);
+    g_mutex_unlock (&self->mutex);
+}
+
+static void
+shell_set_run_on (PnShellScript *self, PnShellRunOn run_on)
+{
+    PnNode   *node = PN_NODE (self);
+    gboolean  configured;
+
+    if (self->run_on == run_on)
+        return;
+
+    g_mutex_lock (&self->mutex);
+    self->run_on = run_on;
+    configured   = self->shell_script != NULL && *self->shell_script != '\0';
+    g_mutex_unlock (&self->mutex);
+
+    shell_drop_waiting (self);
+    self->overflow = FALSE;
+    apply_visual_state (self, configured);
+
+    pn_auto_trigger_set_periodic (PN_AUTO_TRIGGER (self),
+                                  run_on == PN_SHELL_RUN_ON_PERIOD);
+    pn_node_set_n_inputs (node, run_on == PN_SHELL_RUN_ON_MESSAGE ? 1 : 0);
+    g_object_notify_by_pspec (G_OBJECT (self), props[PROP_RUN_ON]);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Running the script (worker thread)                                 */
+/*                                                                     */
+/*  Spawn /bin/sh -c <script> so the user's whole multi-line script    */
+/*  can use functions, loops, pipes, redirections and variable         */
+/*  expansion without us having to tokenise it ourselves.              */
+/* ------------------------------------------------------------------ */
+
+/* ssh does not take our environment along, so set the message's variables
+ * on the remote side, by a command that any login shell understands. */
+static gchar *
+remote_command (const gchar *script, gchar **vars)
+{
+    GString *command = g_string_new ("env");
+    gchar   *quoted;
+
+    for (; *vars != NULL; vars++)
+    {
+        quoted = g_shell_quote (*vars);
+        g_string_append_printf (command, " %s", quoted);
+        g_free (quoted);
+    }
+
+    quoted = g_shell_quote (script);
+    g_string_append_printf (command, " /bin/sh -c %s", quoted);
+    g_free (quoted);
+
+    return g_string_free (command, FALSE);
+}
+
+/* Our environment with the message's variables. */
+static gchar **
+message_environ (gchar **vars)
+{
+    gchar **envp = g_get_environ ();
+
+    for (; *vars != NULL; vars++)
+    {
+        const gchar *equals = strchr (*vars, '=');
+        gchar       *name   = g_strndup (*vars, equals - *vars);
+
+        envp = g_environ_setenv (envp, name, equals + 1, TRUE);
+        g_free (name);
+    }
+
+    return envp;
+}
+
+/* Run the script once, for the message @input unless that is NULL, and
+ * send on what comes of it. */
+static void
+shell_run_script (PnShellScript *self, PnScriptInput *input)
+{
+    PnAutoTrigger      *trigger     = PN_AUTO_TRIGGER (self);
     PnNode             *node        = PN_NODE (self);
     gchar              *script_raw  = shell_dup_script_locked (self);
     gchar              *script;
@@ -219,6 +473,7 @@ pn_shell_script_trigger (PnAutoTrigger *trigger)
     PnMessage          *msg;
     const gchar        *base_argv[4];
     gchar             **argv;
+    gchar             **envp        = NULL;
     PnSshLogin          login       = { 0 };
 
     /* Skip work entirely while the node is in its "configuration
@@ -248,9 +503,18 @@ pn_shell_script_trigger (PnAutoTrigger *trigger)
         base_argv[1] = "-c";
         base_argv[2] = script;
         base_argv[3] = NULL;
+        if (input != NULL)
+            envp = message_environ (input->vars);
     }
     else
     {
+        if (input != NULL)
+        {
+            gchar *command = remote_command (script, input->vars);
+
+            g_free (script);
+            script = command;
+        }
         base_argv[0] = script;
         base_argv[1] = NULL;
     }
@@ -264,8 +528,8 @@ pn_shell_script_trigger (PnAutoTrigger *trigger)
     timeout_s = self->timeout_s;
     g_mutex_unlock (&self->mutex);
 
-    pn_shell_run (argv, timeout_s, pn_auto_trigger_get_cancellable (trigger),
-                  &result);
+    pn_shell_run (argv, envp, input != NULL ? input->json : NULL, timeout_s,
+                  pn_auto_trigger_get_cancellable (trigger), &result);
 
     /* The node is going away: there is nobody left to tell. */
     if (result.end == PN_SHELL_RUN_CANCELLED)
@@ -288,7 +552,48 @@ out:
     g_free (script);
     g_free (host);
     g_strfreev (argv);
+    g_strfreev (envp);
     pn_ssh_login_clear (&login);
+}
+
+static void
+pn_shell_script_trigger (PnAutoTrigger *trigger)
+{
+    PnShellScript *self        = PN_SHELL_SCRIPT (trigger);
+    GCancellable  *cancellable = pn_auto_trigger_get_cancellable (trigger);
+    PnShellRunOn   run_on;
+
+    g_mutex_lock (&self->mutex);
+    run_on = self->run_on;
+    g_mutex_unlock (&self->mutex);
+
+    if (run_on == PN_SHELL_RUN_ON_PERIOD)
+    {
+        shell_run_script (self, NULL);
+        return;
+    }
+
+    /* One kick may stand for several messages. */
+    while (!g_cancellable_is_cancelled (cancellable))
+    {
+        PnScriptInput *input;
+
+        /* Disabled while messages were waiting: they are not for later. */
+        if (pn_node_get_disabled (PN_NODE (self)))
+        {
+            shell_drop_waiting (self);
+            break;
+        }
+
+        g_mutex_lock (&self->mutex);
+        input = g_queue_pop_head (&self->waiting);
+        g_mutex_unlock (&self->mutex);
+        if (input == NULL)
+            break;
+
+        shell_run_script (self, input);
+        script_input_free (input);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -319,6 +624,9 @@ pn_shell_script_get_property (
         g_mutex_lock (&self->mutex);
         g_value_set_double (value, self->timeout_s);
         g_mutex_unlock (&self->mutex);
+        break;
+    case PROP_RUN_ON:
+        g_value_set_enum (value, self->run_on);
         break;
     case PROP_OUTPUT_FORMAT:
         g_value_set_enum (value, shell_get_output_format_locked (self));
@@ -356,6 +664,9 @@ pn_shell_script_set_property (
         self->timeout_s = g_value_get_double (value);
         g_mutex_unlock (&self->mutex);
         break;
+    case PROP_RUN_ON:
+        shell_set_run_on (self, g_value_get_enum (value));
+        break;
     case PROP_OUTPUT_FORMAT:
         g_mutex_lock (&self->mutex);
         self->output_format = g_value_get_enum (value);
@@ -388,6 +699,7 @@ pn_shell_script_finalize (GObject *object)
     g_clear_pointer (&self->host,         g_free);
     g_clear_pointer (&self->auth_profile, g_free);
     pn_ssh_login_clear (&self->ssh_login);
+    g_queue_clear_full (&self->waiting, script_input_free);
     g_mutex_clear (&self->mutex);
 
     G_OBJECT_CLASS (pn_shell_script_parent_class)->finalize (object);
@@ -403,6 +715,7 @@ pn_shell_script_class_init (PnShellScriptClass *klass)
     object_class->get_property = pn_shell_script_get_property;
     object_class->set_property = pn_shell_script_set_property;
     object_class->finalize     = pn_shell_script_finalize;
+    node_class->receive        = pn_shell_script_receive;
     trigger_class->trigger     = pn_shell_script_trigger;
 
     node_class->palette_icon   = PN_SHELL_SCRIPT_NORMAL_ICON;
@@ -449,11 +762,21 @@ pn_shell_script_class_init (PnShellScriptClass *klass)
 
     props[PROP_TIMEOUT_S] = pn_shell_timeout_param_spec ();
 
+    props[PROP_RUN_ON] = g_param_spec_enum (
+            "run-on", "Run On",
+            "What makes the script run.  Period: the clock, every period "
+            "seconds.  Message: each message on the input, one after the "
+            "other; the script finds it as JSON on its standard input and "
+            "in MESSAGE_TOPIC, MESSAGE_VALUE, MESSAGE_OUTPUT and "
+            "MESSAGE_SUCCESS (1 or 0).",
+            PN_TYPE_SHELL_RUN_ON, PN_SHELL_RUN_ON_PERIOD,
+            G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
     g_object_class_install_properties (object_class, N_PROPS, props);
 
     /* Declarative settings schema, split across two tabs: a "Settings"
-     * tab with the where/how-to-connect fields and the output mode
-     * (SSH login, host, output-format), then a "Script" tab that is the
+     * tab with when to run, the where/how-to-connect fields, the output
+     * mode and the timeout, then a "Script" tab that is the
      * script body alone in a full-width GtkSourceView code editor with
      * `sh` syntax highlighting.  The editor gets its own last tab so it
      * can use the whole page; the tabs render in declaration order,
@@ -469,6 +792,7 @@ pn_shell_script_class_init (PnShellScriptClass *klass)
         PnSettingsSchema *schema = pn_settings_schema_new ();
 
         pn_settings_schema_tab (schema, "Settings");
+        pn_settings_schema_row (schema, "run-on",        PN_EDITOR_AUTO);
         pn_settings_schema_row (schema, "auth-profile",  PN_EDITOR_AUTO);
         pn_settings_schema_row (schema, "host",          PN_EDITOR_AUTO);
         pn_settings_schema_row (schema, "output-format", PN_EDITOR_AUTO);
@@ -496,6 +820,8 @@ pn_shell_script_init (PnShellScript *self)
     self->ssh_login     = (PnSshLogin){ 0 };
     self->timeout_s     = PN_SHELL_TIMEOUT_DEFAULT;
     self->output_format = PN_SHELL_OUTPUT_TEXT;
+    self->run_on        = PN_SHELL_RUN_ON_PERIOD;
+    g_queue_init (&self->waiting);
 
     /* Keep the login snapshot current as the user edits credentials, and
      * seed it now (default ref "" -> primary SSH Login profile, or ambient

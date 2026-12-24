@@ -56,6 +56,7 @@ typedef struct
     gboolean stop;
     gboolean due;          /* one-shot trigger requested via kick() */
     gboolean first;        /* TRUE until the first deadline is set */
+    gboolean periodic;     /* FALSE: only kick() makes it trigger */
 
     /* Construct-only: when FALSE the worker thread is never spawned, so
      * the instance stays quiescent and a caller drives a single tick
@@ -139,7 +140,10 @@ pn_auto_trigger_worker (gpointer data)
          * disturbing the periodic deadline. */
         while (!priv->stop && !priv->due)
         {
-            if (!g_cond_wait_until (&priv->cond, &priv->mutex, deadline))
+            if (!priv->periodic)
+                g_cond_wait (&priv->cond, &priv->mutex);
+            else if (!g_cond_wait_until (&priv->cond, &priv->mutex, deadline)
+                     && priv->periodic)
                 break;  /* timer expired */
         }
         should_stop = priv->stop;
@@ -486,6 +490,7 @@ pn_auto_trigger_init (PnAutoTrigger *self)
     priv->period       = PN_AUTO_TRIGGER_PERIOD_DEF;
     priv->stop         = FALSE;
     priv->first        = TRUE;
+    priv->periodic     = TRUE;
     priv->autostart    = TRUE;   /* overridden by the construct property */
     priv->deliver_sync = FALSE;
     priv->cancellable  = g_cancellable_new ();
@@ -545,6 +550,23 @@ pn_auto_trigger_set_period (
 
     if (changed)
         g_object_notify_by_pspec (G_OBJECT (self), props[PROP_PERIOD]);
+}
+
+void
+pn_auto_trigger_set_periodic (
+        PnAutoTrigger *self,
+        gboolean       periodic)
+{
+    PnAutoTriggerPrivate *priv;
+
+    g_return_if_fail (PN_IS_AUTO_TRIGGER (self));
+
+    priv = pn_auto_trigger_get_instance_private (self);
+
+    g_mutex_lock (&priv->mutex);
+    priv->periodic = !!periodic;
+    g_cond_broadcast (&priv->cond);
+    g_mutex_unlock (&priv->mutex);
 }
 
 void

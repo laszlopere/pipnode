@@ -59,6 +59,10 @@ typedef struct
  * pn_shell_run:
  * @argv:        (array zero-terminated=1): the program and its arguments,
  *               looked up in the PATH
+ * @envp:        (nullable) (array zero-terminated=1): its environment;
+ *               %NULL for our own
+ * @stdin_text:  (nullable): what it finds on its standard input, which it
+ *               need not read; %NULL for nothing
  * @timeout_s:   seconds after which the program is killed
  * @cancellable: (nullable): kills the program when cancelled
  * @result:      (out caller-allocates): what came of it; free with
@@ -71,9 +75,17 @@ typedef struct
  * holds it.
  */
 void       pn_shell_run                (gchar        **argv,
+                                        gchar        **envp,
+                                        const gchar   *stdin_text,
                                         gdouble        timeout_s,
                                         GCancellable  *cancellable,
                                         PnShellResult *result);
+
+/** How much of the @len bytes of @text to keep so that it is at most @max
+ *  bytes and does not end within a UTF-8 character. */
+gsize      pn_shell_text_cut           (const gchar   *text,
+                                        gsize          len,
+                                        gsize          max);
 
 /** Did the program end by itself with exit code 0? */
 gboolean   pn_shell_result_success     (const PnShellResult *result);

@@ -37,7 +37,7 @@ run_script (const gchar   *script,
     gchar  *argv[] = { "/bin/sh", "-c", (gchar *) script, NULL };
     gint64  start  = g_get_monotonic_time ();
 
-    pn_shell_run (argv, timeout_s, cancellable, result);
+    pn_shell_run (argv, NULL, NULL, timeout_s, cancellable, result);
     return (g_get_monotonic_time () - start) / (gdouble) G_TIME_SPAN_SECOND;
 }
 
@@ -118,7 +118,7 @@ test_not_started (void)
     gchar        *argv[] = { "/nonexistent/program", NULL };
     PnShellResult result;
 
-    pn_shell_run (argv, 10, NULL, &result);
+    pn_shell_run (argv, NULL, NULL, 10, NULL, &result);
 
     PN_CHECK_CMPINT (result.end, ==, PN_SHELL_RUN_NOT_STARTED);
     PN_CHECK_CMPINT (result.status, ==, -1);
@@ -226,6 +226,50 @@ test_cancel (void)
     }
 }
 
+static void
+test_input (void)
+{
+    gchar        *cat[]    = { "cat", NULL };
+    gchar        *ignore[] = { "/bin/sh", "-c", "echo \"$WHAT\"", NULL };
+    gchar       **envp     = g_environ_setenv (g_get_environ (), "WHAT",
+                                               "a b", TRUE);
+    gchar        *big      = g_strnfill (300 * 1000, 'x');
+    PnShellResult result;
+
+    /* More than a pipe holds. */
+    pn_shell_run (cat, NULL, big, 10, NULL, &result);
+    PN_CHECK (pn_shell_result_success (&result));
+    PN_CHECK (g_strcmp0 (result.stdout_text, big) == 0);
+    pn_shell_result_clear (&result);
+
+    /* Nobody has to read it. */
+    pn_shell_run (ignore, envp, big, 10, NULL, &result);
+    PN_CHECK (pn_shell_result_success (&result));
+    PN_CHECK_CMPSTR (result.stdout_text, ==, "a b\n");
+    pn_shell_result_clear (&result);
+
+    /* No input: at its end at once. */
+    pn_shell_run (cat, NULL, NULL, 10, NULL, &result);
+    PN_CHECK (pn_shell_result_success (&result));
+    PN_CHECK_CMPSTR (result.stdout_text, ==, "");
+    pn_shell_result_clear (&result);
+
+    g_free (big);
+    g_strfreev (envp);
+}
+
+static void
+test_text_cut (void)
+{
+    PN_CHECK_CMPINT (pn_shell_text_cut ("abc", 3, 3), ==, 3);
+    PN_CHECK_CMPINT (pn_shell_text_cut ("abc", 3, 2), ==, 2);
+    /* "a", then a character of three bytes. */
+    PN_CHECK_CMPINT (pn_shell_text_cut ("a\xe2\x82\xac", 4, 4), ==, 4);
+    PN_CHECK_CMPINT (pn_shell_text_cut ("a\xe2\x82\xac", 4, 3), ==, 1);
+    PN_CHECK_CMPINT (pn_shell_text_cut ("a\xe2\x82\xac", 4, 2), ==, 1);
+    PN_CHECK_CMPINT (pn_shell_text_cut ("a\xe2\x82\xac", 4, 1), ==, 1);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -237,5 +281,7 @@ main (int argc, char **argv)
     pn_test_add ("timeout_note_line", test_timeout_note_line);
     pn_test_add ("timeout_busy",      test_timeout_busy);
     pn_test_add ("cancel",            test_cancel);
+    pn_test_add ("input",             test_input);
+    pn_test_add ("text_cut",          test_text_cut);
     return pn_test_run ();
 }

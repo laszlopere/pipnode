@@ -74,6 +74,17 @@ guint pn_auto_trigger_get_period (PnAutoTrigger *self);
 void  pn_auto_trigger_set_period (PnAutoTrigger *self, guint seconds);
 
 /**
+ * pn_auto_trigger_set_periodic:
+ * @self: the auto-trigger instance
+ * @periodic: whether to trigger every #PnAutoTrigger:period seconds
+ *
+ * With %FALSE the period is ignored and only pn_auto_trigger_kick() makes
+ * the node trigger: for a subclass that can also work on demand.  %TRUE is
+ * the default.
+ */
+void  pn_auto_trigger_set_periodic (PnAutoTrigger *self, gboolean periodic);
+
+/**
  * pn_auto_trigger_kick:
  * @self: the auto-trigger instance
  *

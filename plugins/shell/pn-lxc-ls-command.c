@@ -375,8 +375,8 @@ pn_lxc_ls_command_trigger (PnAutoTrigger *trigger)
     timeout_s = self->timeout_s;
     g_mutex_unlock (&self->mutex);
 
-    pn_shell_run (argv, timeout_s, pn_auto_trigger_get_cancellable (trigger),
-                  &result);
+    pn_shell_run (argv, NULL, NULL, timeout_s,
+                  pn_auto_trigger_get_cancellable (trigger), &result);
 
     /* The node is going away: there is nobody left to tell. */
     if (result.end == PN_SHELL_RUN_CANCELLED)

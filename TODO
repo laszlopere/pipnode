@@ -1304,7 +1304,7 @@
                success false. Now a hung script stops its node for good, and
                deleting the node waits for it. Share it with the other shell
                nodes.
-    [ ] 96.2.  Shell Script: optional input, one run per message, with the
+    [x] 96.2.  Shell Script: optional input, one run per message, with the
                message as JSON on stdin and in MESSAGE_TOPIC, MESSAGE_VALUE,
                MESSAGE_OUTPUT and MESSAGE_SUCCESS. Periodic stays the default
                for existing files. Mind that a script from peth-nodes has no
