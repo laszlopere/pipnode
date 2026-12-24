@@ -1347,28 +1347,3 @@
                spot.
     [ ] 99.8.  Periodic recovery file for unsaved work, never overwriting the
                user's document. peth-nodes saves every edit after a second.
-
-[ ] 100. Zigbee plugin (../pipnode-zigbee-plugin): enhancements from
-         peth-nodes. Keep the Source and Sink design.
-    [x] 100.1. One generic Zigbee Sensor node (device, property, begin / end /
-               both, on change only) for motion, door, smoke, gas and
-               measurements, where peth-nodes has a node for each. Sends a
-               number in data.value, open door = 1, with the unit from the
-               device's exposes. Type name PnZigbeeSensor. The peth-nodes
-               nodes have other properties, so a load alias alone is not
-               enough: translate their settings on load.
-    [x] 100.2. Offline alarm: a device silent for N hours (25 by default)
-               raises one alarm, and one message when it is back. Watchdog is
-               limited to an hour, repeats, and never reports recovery.
-    [x] 100.3. Switch: show an error when the device does not confirm a
-               command within about 3 seconds.
-    [x] 100.4. Match a device by IEEE address as well as by name, so renaming
-               it does not break the sheet, and accept "device" from
-               peth-nodes files (95.7).
-    [x] 100.5. Switch: accept a plain data.value, with a value / toggle input
-               mode, so an Inject or a button can drive it directly. Not from
-               zigbee2mqtt/ topics, to keep the loop protection.
-    [x] 100.6. Remote and Button: set data.device and data.action.
-    [ ] 100.7. Water Leak: option to report a leak already active at start. It
-               is deliberately silent now, so a leak that began while pipnode
-               was closed is never reported.
