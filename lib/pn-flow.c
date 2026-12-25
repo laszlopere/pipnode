@@ -2445,7 +2445,8 @@ node_from_json (
     /* Restore per-input display names (see node_to_json).  Applied after
      * the properties bag so the input count — carried by a subclass
      * property such as Calculator's "inputs" — is already in place.
-     * Missing entries keep their lazily-generated "valueN" default. */
+     * Missing entries keep their lazily-generated "valueN" default;
+     * names of inputs that the node does not have are dropped. */
     if (json_object_has_member (obj, "input-names"))
     {
         JsonObject *names = json_object_get_object_member (obj, "input-names");
@@ -2461,13 +2462,32 @@ node_from_json (
                 JsonNode    *vn   = json_object_get_member (names, idxs);
                 gint64       idx  = g_ascii_strtoll (idxs, NULL, 10);
 
-                if (idx >= 0 &&
-                    (!PN_IS_PLACEHOLDER (node) ||
-                     idx < PN_PLACEHOLDER_MAX_PORTS)
-                    && JSON_NODE_HOLDS_VALUE (vn)
-                    && json_node_get_value_type (vn) == G_TYPE_STRING)
+                /* The names are kept in an array, so an index taken from
+                 * the file as it is could use up the memory.  A placeholder
+                 * gets its inputs later, from the wires. */
+                const gint   limit = PN_IS_PLACEHOLDER (node)
+                    ? PN_PLACEHOLDER_MAX_PORTS
+                    : pn_node_get_n_inputs (node);
+
+                if (idx < 0 || !JSON_NODE_HOLDS_VALUE (vn)
+                    || json_node_get_value_type (vn) != G_TYPE_STRING)
+                    continue;
+
+                if (idx < limit)
                     pn_node_set_input_name (node, (gint) idx,
                                             json_node_get_string (vn));
+                else if (!PN_IS_PLACEHOLDER (node))
+                {
+                    /* Counted from 1 for the user, as for the wires.  A
+                     * placeholder still has the name, in its entry. */
+                    gchar *label = problem_node_label (node);
+
+                    add_problem (problems, "%s: name \"%s\" dropped: there "
+                                 "is no input %" G_GUINT64_FORMAT,
+                                 label, json_node_get_string (vn),
+                                 (guint64) idx + 1);
+                    g_free (label);
+                }
             }
             g_list_free (members);
         }

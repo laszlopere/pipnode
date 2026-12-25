@@ -1361,7 +1361,7 @@
                integer global given as "7".
     [x] 102.6.  A message with a vector length of 2^61 crashes the process
                (len * 8 overflows in vector_from_base64).
-    [ ] 102.7.  A huge index in a node's "input-names" exhausts the memory; only
+    [x] 102.7.  A huge index in a node's "input-names" exhausts the memory; only
                placeholder nodes are capped.
     [ ] 102.8.  A plugin with an empty name crashes the process: its node types
                stay registered after the module is closed.

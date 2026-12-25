@@ -1220,6 +1220,52 @@ test_load_drops_stale_port_wires (void)
     g_object_unref (flow);
 }
 
+/* Names of inputs that the node does not have are dropped and reported,
+ * whatever the index is: it must not size an array, nor wrap around to an
+ * input that exists. */
+static void
+test_load_drops_stale_input_names (void)
+{
+    static const gchar json[] =
+        "{\"nodes\": [{\"type\": \"PnExpression2\", \"name\": \"calc\","
+        "  \"properties\": {\"inputs\": 3},"
+        "  \"input-names\": {\"0\": \"first\", \"2\": \"last\","
+        "    \"3\": \"stale\", \"10000000\": \"far\","
+        "    \"4294967296\": \"wrapped\","
+        "    \"9223372036854775807\": \"huge\"}}]}";
+    PnFlow *flow = pn_flow_new ();
+    PnNode *node;
+    GList  *pasted;
+
+    PN_CHECK (pn_flow_load_from_data (flow, json, NULL));
+    PN_CHECK_CMPINT (pn_node_store_get_length (pn_flow_get_nodes (flow)),
+                     ==, 1u);
+    node = pn_node_store_get_node (pn_flow_get_nodes (flow), 0);
+    PN_CHECK_CMPINT (pn_node_get_n_inputs (node), ==, 3);
+    PN_CHECK_CMPSTR (pn_node_get_input_name (node, 0), ==, "first");
+    PN_CHECK_CMPSTR (pn_node_get_input_name (node, 1), ==, "value2");
+    PN_CHECK_CMPSTR (pn_node_get_input_name (node, 2), ==, "last");
+
+    PN_CHECK_CMPINT (n_problems (flow), ==, 4u);
+    PN_CHECK (has_problem (flow, "\"calc\" (PnExpression2): name \"stale\" "
+                                 "dropped: there is no input 4"));
+    PN_CHECK (has_problem (flow, "there is no input 10000001"));
+    PN_CHECK (has_problem (flow, "there is no input 4294967297"));
+    PN_CHECK (has_problem (flow, "there is no input 9223372036854775808"));
+
+    /* The name is gone, not waiting for the input to appear. */
+    g_object_set (node, "inputs", 4, NULL);
+    PN_CHECK_CMPSTR (pn_node_get_input_name (node, 3), ==, "value4");
+
+    pasted = pn_flow_paste_from_string (flow, json, 20.0, 20.0, NULL);
+    PN_CHECK_CMPINT (g_list_length (pasted), ==, 1u);
+    PN_CHECK_CMPSTR (pn_node_get_input_name (pasted->data, 0), ==, "first");
+    PN_CHECK_CMPINT (n_problems (flow), ==, 4u);
+    g_list_free (pasted);
+
+    g_object_unref (flow);
+}
+
 /* ------------------------------------------------------------------ */
 /*  Members and properties unknown here                                */
 /* ------------------------------------------------------------------ */
@@ -2339,6 +2385,7 @@ main (int argc, char **argv)
     pn_test_add ("graph_saved_data_off",
                  test_graph_saved_data_off_writes_nothing);
     pn_test_add ("load_drops_stale_ports", test_load_drops_stale_port_wires);
+    pn_test_add ("load_drops_stale_names", test_load_drops_stale_input_names);
     pn_test_add ("extras_roundtrip",      test_extras_roundtrip);
     pn_test_add ("extras_paste",          test_extras_paste);
     pn_test_add ("type_alias",            test_type_alias);
