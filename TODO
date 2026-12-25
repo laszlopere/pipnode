@@ -1421,6 +1421,12 @@
     [ ] 103.13. Smaller tests: Rate with GeckoTerminal and with HTTP errors, the
                distributions of Auto Random, the operators of Filter, the
                time zone table.
+    [ ] 103.14. JMESPath: the remaining differences from the official compliance
+               suite (35 of 892 cases): escapes in a quoted name, as "\b" or
+               "\u00e9", are not decoded; sort() accepts an array of mixed
+               types; < and > on values that are not numbers give false, not
+               null; invalid forms such as a.{}, foo.[0] and "to_string"(@)
+               are accepted; '\\' gives one backslash, the suite expects two.
 
 [ ] 104. Bundled plugins: wrong target host, an open receiver, image errors, and
          hardly any test of what the nodes do. From the unit test review of
