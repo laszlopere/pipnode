@@ -151,8 +151,10 @@ check_PROGRAMS = \
 	test-pn-ssh-profile \
 	test-pn-ssh-build-argv \
 	test-pn-vault \
+	test-pn-plugin-load \
 	test-pn-plugin-reject \
 	test-pn-secret-scrub \
+	test-pn-wire \
 	test-pn-http \
 	test-pn-ws \
 	test-pn-mesh-pb \
@@ -229,9 +231,15 @@ test_pn_ssh_profile_SOURCES  = test-pn-ssh-profile.c  pntest.c pntest.h
 test_pn_ssh_build_argv_SOURCES = test-pn-ssh-build-argv.c pntest.c pntest.h
 test_pn_vault_SOURCES        = test-pn-vault.c        pntest.c pntest.h
 
-# Plugins that the loader must refuse, one source built once per reason.
+# Plugins for the tests of the loader, one source built once per case: three
+# that load, one without an entry point, and those that the loader must
+# refuse, once per reason.
 # -rpath makes libtool build a loadable module; they are never installed.
 check_LTLIBRARIES = \
+	fixture_one.la \
+	fixture_two.la \
+	fixture_three.la \
+	fixture_no_entry.la \
 	fixture_empty_name.la \
 	fixture_null_name.la \
 	fixture_null_info.la \
@@ -240,6 +248,31 @@ check_LTLIBRARIES = \
 FIXTURE_CPPFLAGS = $(AM_CPPFLAGS) $(GMODULE_CFLAGS)
 FIXTURE_LDFLAGS  = -module -avoid-version -shared -rpath $(libdir)
 FIXTURE_LIBADD   = $(top_builddir)/lib/libpipnode-core.la
+
+fixture_one_la_SOURCES  = plugin-fixture.c
+fixture_one_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureOne"' -DFIXTURE_NAME='"One"'
+fixture_one_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_one_la_LIBADD   = $(FIXTURE_LIBADD)
+
+fixture_two_la_SOURCES  = plugin-fixture.c
+fixture_two_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureTwo"' -DFIXTURE_NAME='"Two"'
+fixture_two_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_two_la_LIBADD   = $(FIXTURE_LIBADD)
+
+fixture_three_la_SOURCES  = plugin-fixture.c
+fixture_three_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureThree"' -DFIXTURE_NAME='"Three"' \
+	-DFIXTURE_PLUGIN_NAME='"Pinned"'
+fixture_three_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_three_la_LIBADD   = $(FIXTURE_LIBADD)
+
+fixture_no_entry_la_SOURCES  = plugin-fixture.c
+fixture_no_entry_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureNoEntry"' -DFIXTURE_NO_ENTRY
+fixture_no_entry_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_no_entry_la_LIBADD   = $(FIXTURE_LIBADD)
 
 fixture_empty_name_la_SOURCES  = plugin-fixture.c
 fixture_empty_name_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
@@ -265,11 +298,16 @@ fixture_wrong_abi_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
 fixture_wrong_abi_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
 fixture_wrong_abi_la_LIBADD   = $(FIXTURE_LIBADD)
 
+test_pn_plugin_load_SOURCES  = test-pn-plugin-load.c pntest.c pntest.h
+test_pn_plugin_load_CPPFLAGS = $(AM_CPPFLAGS) $(GMODULE_CFLAGS) \
+	-DFIXTURE_DIR='"$(abs_builddir)/.libs"'
+
 test_pn_plugin_reject_SOURCES  = test-pn-plugin-reject.c pntest.c pntest.h
 test_pn_plugin_reject_CPPFLAGS = $(AM_CPPFLAGS) $(GMODULE_CFLAGS) \
 	-DFIXTURE_DIR='"$(abs_builddir)/.libs"'
 
 test_pn_secret_scrub_SOURCES = test-pn-secret-scrub.c pntest.c pntest.h
+test_pn_wire_SOURCES         = test-pn-wire.c         pntest.c pntest.h
 test_pn_http_SOURCES         = test-pn-http.c         pntest.c pntest.h \
 	pncannedsoup.c pncannedsoup.h
 test_pn_ws_SOURCES           = test-pn-ws.c           pntest.c pntest.h

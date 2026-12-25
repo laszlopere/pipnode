@@ -13,11 +13,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* A plugin the loader must refuse, although its entry point registers a node
- * type and a profile type first.  Built once per reason to refuse it, each
- * with a FIXTURE_TYPE of its own; without FIXTURE_NULL_INFO the entry point
- * returns a descriptor of FIXTURE_NAME and FIXTURE_ABI.  Loaded by
- * test-pn-plugin-reject. */
+/* A small plugin with one node type and one profile type.  Built several
+ * times, each with a FIXTURE_TYPE of its own.  The entry point registers both
+ * types and returns a descriptor of FIXTURE_NAME and FIXTURE_ABI, or %NULL
+ * with FIXTURE_NULL_INFO; with FIXTURE_NO_ENTRY there is none.  The node class
+ * names its plugin itself with FIXTURE_PLUGIN_NAME.  Loaded by
+ * test-pn-plugin-load and, those that the loader must refuse although the
+ * types are registered by then, by test-pn-plugin-reject. */
 
 #include <gmodule.h>
 
@@ -33,6 +35,18 @@
 #define FIXTURE_ABI PN_PLUGIN_ABI_VERSION
 #endif
 
+#ifdef FIXTURE_NO_ENTRY
+
+G_MODULE_EXPORT const gchar *fixture_not_a_plugin (void);
+
+const gchar *
+fixture_not_a_plugin (void)
+{
+    return FIXTURE_TYPE;
+}
+
+#else
+
 typedef struct { PnNode      parent_instance; } Fixture;
 typedef struct { PnNodeClass parent_class;    } FixtureClass;
 
@@ -40,6 +54,9 @@ static void
 fixture_class_init (gpointer klass, gpointer data G_GNUC_UNUSED)
 {
     PN_NODE_CLASS (klass)->class_name = FIXTURE_TYPE;
+#ifdef FIXTURE_PLUGIN_NAME
+    PN_NODE_CLASS (klass)->plugin_name = FIXTURE_PLUGIN_NAME;
+#endif
 }
 
 static void
@@ -71,9 +88,12 @@ pn_plugin_init (PnNodeFactory *factory)
             .abi_version = FIXTURE_ABI,
             .name        = FIXTURE_NAME,
             .version     = "1.0.0",
+            .description = "A fixture",
         };
 
         return &info;
     }
 #endif
 }
+
+#endif /* FIXTURE_NO_ENTRY */

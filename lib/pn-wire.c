@@ -106,6 +106,10 @@ on_source_message (
 
     copy = pn_message_clone (message);
 
+    /* A handler of the signal below may remove the wire, which then has no
+     * target any more, and drop the last reference to it. */
+    g_object_ref (self);
+
     /* Announce the crossing *before* delivering downstream.  Delivery is
      * synchronous and depth-first, so emitting first means handlers fire
      * in travel order (root hop first) and observe the dispatch depth of
@@ -115,7 +119,10 @@ on_source_message (
      * emission is near-free when nobody is listening. */
     g_signal_emit (self, sigs[SIG_MESSAGE_PASSED], 0, message);
 
-    pn_node_receive_message_on_input (self->target, copy, self->target_input);
+    if (self->target != NULL)
+        pn_node_receive_message_on_input (self->target, copy,
+                                          self->target_input);
+    g_object_unref (self);
     g_object_unref (copy);
 }
 

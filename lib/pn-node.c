@@ -1028,6 +1028,10 @@ pn_node_receive_message_on_input (
         const gboolean prev_looped  = pn_node_dispatch_looped;
         const guint    prev_dropped = pn_node_dispatch_dropped;
 
+        /* The handler, or a node further down, may remove this node from
+         * the document, which can hold the last reference. */
+        g_object_ref (self);
+
         pn_node_current_input_idx = input;
         /* Latch this input's value for the worksheet readout and — when the
          * node opted into collation — surface every input under its name
@@ -1054,6 +1058,7 @@ pn_node_receive_message_on_input (
          * way through, so the loop is gone. */
         if (--priv->receiving == 0 && pn_node_dispatch_dropped == prev_dropped)
             pn_node_set_guard_text (self, NULL);
+        g_object_unref (self);
     }
 }
 

@@ -1339,49 +1339,6 @@
                stop during the handshake (may block the main thread for 4 s).
                Also the board table in pn-mesh-formats.
 
-[ ] 102. Document core: data loss in saving, loading, undo and the credentials
-         file. From the unit test review of 2026-12-24.
-    [x] 102.1.  Deleting a sheet leaves the wires of its nodes. They keep the
-               nodes alive, so an Auto Injector on a deleted sheet goes on
-               sending, and the dangling wires are saved to the file. Check
-               the sheet replacement over D-Bus as well.
-    [x] 102.2.  A document global of NaN or infinity is saved as something the
-               loader cannot parse, so the file does not open again. Undo
-               snapshots and recovery copies use the same serialiser.
-    [x] 102.3.  A credentials file that does not parse loads as empty, and the
-               next edit of a profile overwrites it: all credentials are
-               lost. Keep the broken file and tell the user.
-    [x] 102.4.  Setting a global, and changing sheets or layouts, is not
-               recorded in the undo history: add a node, set a global, undo,
-               redo, and the global is gone; after a save in between the
-               document even counts as unmodified.
-    [x] 102.5.  Wrong-typed parts of a file vanish without a report: "nodes" as
-               an object loads as an empty document, and saving then destroys
-               the original. Same for "connections", "properties" and an
-               integer global given as "7".
-    [x] 102.6.  A message with a vector length of 2^61 crashes the process
-               (len * 8 overflows in vector_from_base64).
-    [x] 102.7.  A huge index in a node's "input-names" exhausts the memory; only
-               placeholder nodes are capped.
-    [x] 102.8.  A plugin with an empty name crashes the process: its node types
-               stay registered after the module is closed.
-    [x] 102.9.  Saving replaces a symbolic link by a regular file and turns the
-               mode 0600 into 0664.
-    [x] 102.10. A paste that fails leaves the nodes made before the failure.
-    [x] 102.11. Undo history: a redo while an edit is not yet committed drops
-               that edit; a save during a drag and then an undo reports the
-               document as unmodified though the file differs.
-    [x] 102.12. Unit tests that would have caught these: sheet remove, rename
-               and reorder (wires gone, nodes freed); undo of globals, sheets
-               and layouts through the main loop, without the explicit
-               commit_now() that hides 102.4; a table of malformed documents
-               and of malformed messages; a corrupt credentials file.
-    [ ] 102.13. More unit tests: pn-wire (has none: a target that changes its
-               message, rewiring, a wire removed during delivery); secrets
-               absent from the clipboard and the undo snapshots; the plugin
-               loader with small fixture plugins; order of the recovery files
-               and those locked by a running editor.
-
 [ ] 103. Computing nodes: crashes and wrong results on odd input. From the unit
          test review of 2026-12-24.
     [x] 103.1.  Ramp aborts the process when N is NaN, e.g. from sqrt(-1).

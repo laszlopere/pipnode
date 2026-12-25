@@ -15,7 +15,8 @@
 
 /* Guards the credentials feature's core promise (plugin ABI v5): a property
  * tagged with pn_param_spec_set_secret() is NEVER written to the workflow
- * file, while ordinary properties still round-trip.  Uses a throwaway PnNode
+ * file, to the clipboard or to a snapshot of the undo history, while ordinary
+ * properties still round-trip.  Uses a throwaway PnNode
  * subclass so the test stays in libpipnode-core (the bundled nodes that carry
  * real secrets live in plugins, out of the unit-test link). */
 
@@ -25,7 +26,10 @@
 
 #include "pntest.h"
 #include "pn-flow.h"
+#include "pn-history.h"
 #include "pn-node.h"
+#include "pn-node-factory.h"
+#include "pn-node-store.h"
 
 #include <glib/gstdio.h>
 #include <string.h>
@@ -156,10 +160,110 @@ test_secret_not_serialized (void)
     g_object_unref (flow);
 }
 
+/* TRUE if @json has the label but nothing of the password, and frees it. */
+static gboolean
+is_scrubbed (gchar *json)
+{
+    gboolean ok = json != NULL &&
+                  strstr (json, "VISIBLE-LABEL-VALUE") != NULL &&
+                  strstr (json, "TOP-SECRET-PASSWORD") == NULL &&
+                  strstr (json, "password") == NULL;
+
+    g_free (json);
+    return ok;
+}
+
+static PnFlow *
+make_flow (SecretNode **out)
+{
+    PnFlow     *flow = pn_flow_new ();
+    SecretNode *n    = g_object_new (SECRET_TYPE_NODE, NULL);
+
+    g_object_set (n,
+                  "label",    "VISIBLE-LABEL-VALUE",
+                  "password", "TOP-SECRET-PASSWORD",
+                  NULL);
+    pn_flow_add_node (flow, PN_NODE (n));
+    g_object_unref (n);     /* the flow holds it */
+    *out = n;
+    return flow;
+}
+
+/* What a copy puts on the clipboard, any program can read. */
+static void
+test_secret_not_copied (void)
+{
+    SecretNode *n;
+    PnFlow     *flow  = make_flow (&n);
+    GList      *nodes = g_list_prepend (NULL, n);
+    GList      *pasted;
+    gchar      *json;
+
+    PN_CHECK (is_scrubbed (pn_flow_serialize_nodes (flow, nodes)));
+
+    json   = pn_flow_serialize_nodes (flow, nodes);
+    pasted = pn_flow_paste_from_string (flow, json, 0.0, 0.0, NULL);
+    PN_CHECK_CMPINT (g_list_length (pasted), ==, 1u);
+    if (pasted != NULL)
+    {
+        PN_CHECK_CMPSTR (SECRET_NODE (pasted->data)->label, ==,
+                         "VISIBLE-LABEL-VALUE");
+        PN_CHECK_CMPSTR (SECRET_NODE (pasted->data)->password, ==, "");
+    }
+    PN_CHECK_CMPSTR (n->password, ==, "TOP-SECRET-PASSWORD");
+
+    g_list_free (pasted);
+    g_list_free (nodes);
+    g_free (json);
+    g_object_unref (flow);
+}
+
+/* A snapshot is the text of the document, which recovery copies hold as
+ * well.  The history shows that there is no secret in its own: a change of
+ * the password alone is no difference between two of them, and a node that
+ * comes back from one has none. */
+static void
+test_secret_not_in_history (void)
+{
+    SecretNode *n;
+    PnFlow     *flow = make_flow (&n);
+    PnHistory  *h    = pn_flow_get_history (flow);
+    PnNode     *back;
+
+    PN_CHECK (is_scrubbed (pn_flow_to_string (flow)));
+
+    pn_history_clear (h);
+    g_object_set (n, "password", "TOP-SECRET-PASSWORD-2", NULL);
+    pn_history_commit_now (h);
+    PN_CHECK_FALSE (pn_history_can_undo (h));
+    g_object_set (n, "label", "other", NULL);
+    pn_history_commit_now (h);
+    PN_CHECK (pn_history_can_undo (h));
+
+    pn_history_clear (h);
+    g_object_set (n, "label", "VISIBLE-LABEL-VALUE", NULL);
+    pn_history_commit_now (h);
+    pn_flow_remove_node (flow, PN_NODE (n));
+    pn_history_commit_now (h);
+    pn_history_undo (h);
+    PN_CHECK (is_scrubbed (pn_flow_to_string (flow)));
+    back = pn_node_store_get_node (pn_flow_get_nodes (flow), 0);
+    PN_CHECK (SECRET_IS_NODE (back));
+    PN_CHECK_CMPSTR (SECRET_NODE (back)->label, ==, "VISIBLE-LABEL-VALUE");
+    PN_CHECK_CMPSTR (SECRET_NODE (back)->password, ==, "");
+
+    g_object_unref (flow);
+}
+
 int
 main (int argc, char **argv)
 {
     pn_test_init (&argc, &argv, "pn-secret-scrub");
+    pn_node_factory_register (pn_node_factory_get_default (),
+                              SECRET_TYPE_NODE);
+
     pn_test_add ("secret_not_serialized", test_secret_not_serialized);
+    pn_test_add ("secret_not_copied",     test_secret_not_copied);
+    pn_test_add ("secret_not_in_history", test_secret_not_in_history);
     return pn_test_run ();
 }

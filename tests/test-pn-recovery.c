@@ -23,7 +23,10 @@
 #include "config.h"
 #endif
 
+#include <signal.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <utime.h>
 
 #include <glib/gstdio.h>
@@ -160,6 +163,128 @@ test_newest_first (void)
     g_free (dir);
 }
 
+/** Leave a recovery file of @document from the time @when behind. */
+static void
+leave_orphan (const gchar *dir, const gchar *document, time_t when)
+{
+    PnRecovery     *r = pn_recovery_new (document, NULL);
+    struct utimbuf  times = { when, when };
+    GDir           *d;
+    const gchar    *name;
+
+    pn_recovery_write (r, document, NULL);
+    pn_recovery_release (r);
+
+    /* The names are random: it is the one that has this text. */
+    d = g_dir_open (dir, 0, NULL);
+    while ((name = g_dir_read_name (d)) != NULL)
+    {
+        gchar *path = g_build_filename (dir, name, NULL);
+        gchar *text = NULL;
+
+        if (g_str_has_suffix (name, ".json") &&
+            g_file_get_contents (path, &text, NULL, NULL) &&
+            g_strcmp0 (text, document) == 0)
+            g_utime (path, &times);
+        g_free (text);
+        g_free (path);
+    }
+    g_dir_close (d);
+}
+
+/** The documents of the orphans in the order they are offered, which are
+ *  discarded or else left for the next one to claim. */
+static gchar *
+claim_names (gboolean discard)
+{
+    GList   *found = pn_recovery_claim_orphans ();
+    GString *names = g_string_new (NULL);
+    GList   *l;
+
+    for (l = found; l != NULL; l = l->next)
+        g_string_append_printf (names, "%s ",
+                                pn_recovery_get_document_path (l->data));
+    g_list_free_full (found, (GDestroyNotify) (discard
+                                               ? pn_recovery_discard
+                                               : pn_recovery_release));
+    return g_string_free (names, FALSE);
+}
+
+static void
+check_claim (gboolean discard, const gchar *expected)
+{
+    gchar *names = claim_names (discard);
+
+    PN_CHECK_CMPSTR (names, ==, expected);
+    g_free (names);
+}
+
+/* By the time of the last write, whatever the order they were made in. */
+static void
+test_order_of_many (void)
+{
+    gchar *dir = fresh_dir ("many");
+
+    leave_orphan (dir, "/c", 3000);
+    leave_orphan (dir, "/e", 5000);
+    leave_orphan (dir, "/a", 1000);
+    leave_orphan (dir, "/d", 4000);
+    leave_orphan (dir, "/b", 2000);
+
+    /* Not restored and not discarded, they are offered again. */
+    check_claim (FALSE, "/e /d /c /b /a ");
+    check_claim (TRUE,  "/e /d /c /b /a ");
+    check_claim (TRUE,  "");
+    PN_CHECK_CMPINT (count_files (dir), ==, 0);
+    g_free (dir);
+}
+
+/* Another process keeps its file as long as it runs, while those around it
+ * are offered; once it is killed, its file is offered too. */
+static void
+test_running_editor (void)
+{
+    gchar *dir = fresh_dir ("running");
+    int    ready[2];
+    pid_t  pid;
+    char   byte = 0;
+    int    status;
+
+    leave_orphan (dir, "/old", 1000);
+    leave_orphan (dir, "/older", 500);
+    PN_CHECK_CMPINT (pipe (ready), ==, 0);
+
+    pid = fork ();
+    if (pid == 0)
+    {
+        PnRecovery *r = pn_recovery_new ("/running", NULL);
+
+        if (r == NULL || !pn_recovery_write (r, "{}", NULL) ||
+            write (ready[1], "x", 1) != 1)
+            _exit (1);
+        alarm (60);     /* should the test die first */
+        for (;;)
+            pause ();
+    }
+    close (ready[1]);
+    PN_CHECK (pid > 0);
+    PN_CHECK_CMPINT (read (ready[0], &byte, 1), ==, 1);
+    close (ready[0]);
+
+    check_claim (FALSE, "/old /older ");
+    check_claim (TRUE,  "/old /older ");
+    PN_CHECK_CMPINT (count_files (dir), ==, 2);
+
+    if (pid > 0)
+    {
+        kill (pid, SIGKILL);
+        waitpid (pid, &status, 0);
+    }
+    check_claim (TRUE, "/running ");
+    PN_CHECK_CMPINT (count_files (dir), ==, 0);
+    g_free (dir);
+}
+
 static void
 test_unusable_directory (void)
 {
@@ -181,7 +306,8 @@ test_unusable_directory (void)
 int
 main (int argc, char **argv)
 {
-    const gchar *names[] = { "orphan", "never-saved", "empty", "order" };
+    const gchar *names[] = { "orphan", "never-saved", "empty", "order",
+                             "many", "running" };
     guint        i;
     int          status;
 
@@ -192,6 +318,8 @@ main (int argc, char **argv)
     pn_test_add ("never_saved",         test_never_saved);
     pn_test_add ("empty_is_cleaned_up", test_empty_is_cleaned_up);
     pn_test_add ("newest_first",        test_newest_first);
+    pn_test_add ("order_of_many",       test_order_of_many);
+    pn_test_add ("running_editor",      test_running_editor);
     pn_test_add ("unusable_directory",  test_unusable_directory);
     status = pn_test_run ();
 
