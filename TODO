@@ -1367,7 +1367,7 @@
                stay registered after the module is closed.
     [x] 102.9.  Saving replaces a symbolic link by a regular file and turns the
                mode 0600 into 0664.
-    [ ] 102.10. A paste that fails leaves the nodes made before the failure.
+    [x] 102.10. A paste that fails leaves the nodes made before the failure.
     [ ] 102.11. Undo history: a redo while an edit is not yet committed drops
                that edit; a save during a drag and then an undo reports the
                document as unmodified though the file differs.

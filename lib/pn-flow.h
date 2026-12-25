@@ -646,7 +646,7 @@ void pn_flow_history_thaw   (PnFlow *self);
  * Returns: (transfer container) (element-type PnNode): a list of
  *   borrowed pointers to the newly-pasted nodes (in JSON order); the
  *   caller frees the list shell with g_list_free().  Returns %NULL
- *   with @error set on parse failure.
+ *   with @error set on failure, which leaves the flow untouched.
  */
 GList       *pn_flow_paste_from_string (PnFlow      *self,
                                         const gchar *json,

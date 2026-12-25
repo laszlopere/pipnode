@@ -2002,6 +2002,37 @@ test_nodes_not_a_list (void)
     g_object_unref (flow);
 }
 
+/* A paste that fails on a later node adds none of those before it. */
+static void
+test_failed_paste_adds_nothing (void)
+{
+    static const gchar bad[] =
+        "{\"nodes\": [{\"type\": \"PnInject\"}, {\"type\": \"PnDebug\"},"
+        "             {\"name\": \"no type\"}]}";
+    static const gchar good[] =
+        "{\"nodes\": [{\"type\": \"PnInject\"}, {\"type\": \"PnInject\"}]}";
+    PnFlow *flow  = pn_flow_new ();
+    GError *error = NULL;
+    GList  *pasted;
+
+    PN_CHECK (pn_flow_paste_from_string (flow, bad, 0.0, 0.0, &error) == NULL);
+    PN_CHECK (error != NULL);
+    g_clear_error (&error);
+    PN_CHECK_CMPINT (pn_node_store_get_length (pn_flow_get_nodes (flow)),
+                     ==, 0u);
+    PN_CHECK_FALSE (pn_flow_is_modified (flow));
+
+    /* Nodes without a name still get different ones. */
+    pasted = pn_flow_paste_from_string (flow, good, 0.0, 0.0, NULL);
+    PN_CHECK_CMPINT (g_list_length (pasted), ==, 2u);
+    PN_CHECK (g_strcmp0 (pn_node_get_name (pasted->data),
+                         pn_node_get_name (pasted->next->data)) != 0);
+    PN_CHECK (pn_node_store_get_node (pn_flow_get_nodes (flow), 0)
+              == pasted->data);
+    g_list_free (pasted);
+    g_object_unref (flow);
+}
+
 /* What can be converted without a loss is taken without a word. */
 static void
 test_scalars_converted (void)
@@ -2566,6 +2597,7 @@ main (int argc, char **argv)
     pn_test_add ("problem_kinds",         test_problem_kinds);
     pn_test_add ("wrong_types",           test_wrong_types);
     pn_test_add ("nodes_not_a_list",      test_nodes_not_a_list);
+    pn_test_add ("failed_paste",          test_failed_paste_adds_nothing);
     pn_test_add ("scalars_converted",     test_scalars_converted);
     pn_test_add ("problems_lifetime",     test_problems_lifetime);
     pn_test_add ("property_string",       test_property_string);

@@ -4269,6 +4269,7 @@ pn_flow_paste_from_string (
     GHashTable  *by_old_name; /* old-name -> PnNode* (borrowed) */
     GHashTable  *by_old_uuid; /* clipboard-uuid -> PnNode* (borrowed) */
     GList       *added = NULL;
+    GPtrArray   *new_nodes;
     GPtrArray   *problems;
     guint        n;
     guint        i;
@@ -4301,6 +4302,7 @@ pn_flow_paste_from_string (
     problems = new_problems ();
     check_document_format (obj, problems);
 
+    new_nodes   = g_ptr_array_new_with_free_func (g_object_unref);
     by_old_name = g_hash_table_new_full (g_str_hash, g_str_equal,
                                          g_free, NULL);
     by_old_uuid = g_hash_table_new_full (g_str_hash, g_str_equal,
@@ -4365,6 +4367,15 @@ pn_flow_paste_from_string (
             !g_hash_table_contains (by_old_name, old_name))
             g_hash_table_insert (by_old_name, g_strdup (old_name), node);
 
+        g_ptr_array_add (new_nodes, node);
+    }
+
+    /* Nothing can fail from here on, so the flow gets all of the nodes or,
+     * above, none. */
+    for (i = 0; i < new_nodes->len; i++)
+    {
+        PnNode *node = new_nodes->pdata[i];
+
         /* Only fills in a default when the JSON had no name; verbatim
          * names (including ones that collide with existing nodes) are
          * preserved. */
@@ -4372,8 +4383,8 @@ pn_flow_paste_from_string (
 
         pn_node_store_add (self->nodes, node);
         added = g_list_prepend (added, node);
-        g_object_unref (node); /* store holds the strong ref now */
     }
+    g_ptr_array_unref (new_nodes); /* the store holds the nodes now */
 
     conns_arr = read_array (obj, "connections", NULL, problems);
     n = conns_arr != NULL ? json_array_get_length (conns_arr) : 0;
@@ -4410,9 +4421,9 @@ pn_flow_paste_from_string (
 
 fail:
     g_ptr_array_unref (problems);
+    g_ptr_array_unref (new_nodes);
     g_hash_table_destroy (by_old_name);
     g_hash_table_destroy (by_old_uuid);
-    g_list_free (added);
     g_object_unref (parser);
     return NULL;
 }
