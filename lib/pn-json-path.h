@@ -61,6 +61,28 @@ gboolean   pn_json_node_get_number        (JsonNode    *node,
                                            gdouble     *out);
 
 /**
+ * pn_json_object_deep_copy:
+ * @obj: the object to copy
+ *
+ * Returns: (transfer full): a copy of @obj that shares no object or array
+ *          with it, so a change of one leaves the other untouched.
+ */
+JsonObject *pn_json_object_deep_copy       (JsonObject  *obj);
+
+/**
+ * pn_json_node_deep_copy:
+ * @node: (nullable): the node to copy
+ *
+ * Copies @node with everything below it.  json_node_copy() does that for
+ * scalars only: the copy of an object or array node refers to the same
+ * object or array.  Use this one before storing a part of a message in the
+ * same message, which could otherwise come to contain itself.
+ *
+ * Returns: (transfer full) (nullable): the copy, %NULL for a %NULL @node.
+ */
+JsonNode   *pn_json_node_deep_copy         (JsonNode    *node);
+
+/**
  * pn_json_lookup_root_for_message:
  * @message: the message whose payload should be addressable
  *

@@ -691,10 +691,6 @@ pn_message_has_member (
     return json_object_has_member (priv->data, name);
 }
 
-/* Recursive deep-copy of a JSON tree (defined in the cloning section
- * below); used here to fold a parsed data bag off the parser tree. */
-static JsonNode *deep_copy_node (JsonNode *node);
-
 /* ------------------------------------------------------------------ */
 /*  Serialization (TODO #43.4)                                         */
 /*                                                                     */
@@ -1109,7 +1105,7 @@ pn_message_deserialize (
     {
         const gchar *name   = l->data;
         JsonNode    *member = json_object_get_member (data, name);
-        pn_message_set_member (msg, name, deep_copy_node (member));
+        pn_message_set_member (msg, name, pn_json_node_deep_copy (member));
     }
     g_list_free (members);
 
@@ -1207,83 +1203,9 @@ pn_message_is_valid (PnMessage *self)
 /*  one branch and a Debug Print on another can still be correlated    */
 /*  back to the original emission by their shared id.                  */
 /*                                                                     */
-/*  json-glib's json_node_copy() is a deep copy only for scalar value  */
-/*  nodes -- for OBJECT and ARRAY nodes it merely ref-counts the       */
-/*  underlying container, so a naive clone built on top of it would    */
-/*  still share the data bag with the original.  The helpers below     */
-/*  walk every member recursively to produce a genuinely independent   */
-/*  tree.                                                              */
+/*  pn_json_object_deep_copy() makes the copy: json_node_copy() alone  */
+/*  would still share the data bag with the original.                  */
 /* ------------------------------------------------------------------ */
-
-static JsonNode   *deep_copy_node   (JsonNode   *node);
-static JsonObject *deep_copy_object (JsonObject *obj);
-static JsonArray  *deep_copy_array  (JsonArray  *arr);
-
-static JsonObject *
-deep_copy_object (JsonObject *obj)
-{
-    JsonObject *copy = json_object_new ();
-    GList      *members;
-    GList      *l;
-
-    members = json_object_get_members (obj);
-    for (l = members; l != NULL; l = l->next)
-    {
-        const gchar *name  = l->data;
-        JsonNode    *value = json_object_get_member (obj, name);
-        json_object_set_member (copy, name, deep_copy_node (value));
-    }
-    g_list_free (members);
-
-    return copy;
-}
-
-static JsonArray *
-deep_copy_array (JsonArray *arr)
-{
-    JsonArray *copy = json_array_new ();
-    guint      n    = json_array_get_length (arr);
-    guint      i;
-
-    for (i = 0; i < n; i++)
-    {
-        JsonNode *element = json_array_get_element (arr, i);
-        json_array_add_element (copy, deep_copy_node (element));
-    }
-
-    return copy;
-}
-
-static JsonNode *
-deep_copy_node (JsonNode *node)
-{
-    JsonNode *out;
-
-    if (node == NULL)
-        return NULL;
-
-    switch (json_node_get_node_type (node))
-    {
-    case JSON_NODE_OBJECT:
-        out = json_node_new (JSON_NODE_OBJECT);
-        json_node_take_object (out,
-                               deep_copy_object (json_node_get_object (node)));
-        return out;
-
-    case JSON_NODE_ARRAY:
-        out = json_node_new (JSON_NODE_ARRAY);
-        json_node_take_array (out,
-                              deep_copy_array (json_node_get_array (node)));
-        return out;
-
-    case JSON_NODE_VALUE:
-    case JSON_NODE_NULL:
-    default:
-        /* json_node_copy() is a true copy for value / null nodes
-         * because there is no container to share. */
-        return json_node_copy (node);
-    }
-}
 
 PnMessage *
 pn_message_clone (PnMessage *self)
@@ -1320,7 +1242,7 @@ pn_message_clone (PnMessage *self)
      * no JsonObject / JsonArray container, so mutations on either
      * side leave the other untouched. */
     json_object_unref (dst->data);
-    dst->data = deep_copy_object (src->data);
+    dst->data = pn_json_object_deep_copy (src->data);
 
     /* Share the out-of-band vector payloads (TODO #43): the deep-copied
      * data bag already carries the "$pnvector" markers verbatim, so we

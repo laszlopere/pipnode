@@ -114,6 +114,74 @@ pn_json_node_get_number (
     return FALSE;
 }
 
+static JsonArray *deep_copy_array (JsonArray *arr);
+
+JsonObject *
+pn_json_object_deep_copy (JsonObject *obj)
+{
+    JsonObject *copy = json_object_new ();
+    GList      *members;
+    GList      *l;
+
+    members = json_object_get_members (obj);
+    for (l = members; l != NULL; l = l->next)
+    {
+        const gchar *name  = l->data;
+        JsonNode    *value = json_object_get_member (obj, name);
+        json_object_set_member (copy, name, pn_json_node_deep_copy (value));
+    }
+    g_list_free (members);
+
+    return copy;
+}
+
+static JsonArray *
+deep_copy_array (JsonArray *arr)
+{
+    JsonArray *copy = json_array_new ();
+    guint      n    = json_array_get_length (arr);
+    guint      i;
+
+    for (i = 0; i < n; i++)
+    {
+        JsonNode *element = json_array_get_element (arr, i);
+        json_array_add_element (copy, pn_json_node_deep_copy (element));
+    }
+
+    return copy;
+}
+
+JsonNode *
+pn_json_node_deep_copy (JsonNode *node)
+{
+    JsonNode *out;
+
+    if (node == NULL)
+        return NULL;
+
+    switch (json_node_get_node_type (node))
+    {
+    case JSON_NODE_OBJECT:
+        out = json_node_new (JSON_NODE_OBJECT);
+        json_node_take_object (out,
+                pn_json_object_deep_copy (json_node_get_object (node)));
+        return out;
+
+    case JSON_NODE_ARRAY:
+        out = json_node_new (JSON_NODE_ARRAY);
+        json_node_take_array (out,
+                deep_copy_array (json_node_get_array (node)));
+        return out;
+
+    case JSON_NODE_VALUE:
+    case JSON_NODE_NULL:
+    default:
+        /* json_node_copy() is a true copy for value / null nodes
+         * because there is no container to share. */
+        return json_node_copy (node);
+    }
+}
+
 JsonObject *
 pn_json_lookup_root_for_message (PnMessage *message)
 {

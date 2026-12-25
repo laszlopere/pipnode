@@ -132,6 +132,36 @@ test_root_for_message (void)
     g_object_unref (msg);
 }
 
+/* The deep copy equals the original and shares no container with it, at
+ * any depth. */
+static void
+test_deep_copy (void)
+{
+    JsonNode   *node = json_from_string (
+            "{\"a\":{\"b\":[1,{\"c\":2.5},null,\"x\",true]}}", NULL);
+    JsonNode   *copy = pn_json_node_deep_copy (node);
+    JsonArray  *array;
+    gchar      *text;
+
+    PN_CHECK (json_node_equal (node, copy));
+
+    array = json_object_get_array_member (
+            json_object_get_object_member (json_node_get_object (node), "a"),
+            "b");
+    json_object_set_int_member (json_array_get_object_element (array, 1),
+                                "c", 9);
+    json_array_add_int_element (array, 10);
+
+    text = json_to_string (copy, FALSE);
+    PN_CHECK_CMPSTR (text, ==,
+                     "{\"a\":{\"b\":[1,{\"c\":2.5},null,\"x\",true]}}");
+    PN_CHECK (pn_json_node_deep_copy (NULL) == NULL);
+
+    g_free (text);
+    json_node_unref (copy);
+    json_node_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -141,5 +171,6 @@ main (int argc, char **argv)
     pn_test_add ("resolve_slashes",    test_resolve_slash_tolerance);
     pn_test_add ("resolve_misses",     test_resolve_misses);
     pn_test_add ("root_for_message",   test_root_for_message);
+    pn_test_add ("deep_copy",          test_deep_copy);
     return pn_test_run ();
 }

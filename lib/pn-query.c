@@ -51,7 +51,9 @@ static GParamSpec *props[N_PROPS];
  *  is empty we query the whole message root (topic / id / created /
  *  data); otherwise we resolve the path through the same /-separated
  *  pointer the rest of the codebase uses, and fall back to a JSON
- *  null when the path doesn't resolve. */
+ *  null when the path doesn't resolve.  The node shares the live data
+ *  bag of @message, so neither it nor a query result may be changed or
+ *  stored as it is. */
 static JsonNode *
 build_input (PnQuery *self, PnMessage *message, JsonObject **out_root)
 {
@@ -129,6 +131,17 @@ pn_query_receive (PnNode *node, PnMessage *message)
             input, &error);
     json_node_unref (input);
     json_object_unref (root);
+
+    /* The input refers to the live data bag, and so may the result: "data"
+     * or "@" returns the bag itself.  Storing that would put the bag into
+     * itself, or empty the result together with the bag, so store a copy
+     * that shares nothing with the message. */
+    if (result != NULL)
+    {
+        JsonNode *copy = pn_json_node_deep_copy (result);
+        json_node_unref (result);
+        result = copy;
+    }
 
     if (replace_bag)
     {

@@ -16,7 +16,8 @@
 /* Unit tests for PnQuery: run a JMESPath expression against (part of)
  * the incoming message and store the result.  A non-empty result-field
  * writes that one member; an empty result-field replaces the whole data
- * bag (scalars wrapped under "value"). */
+ * bag (scalars wrapped under "value").  A result that is or contains the
+ * data bag must be a copy: a bag inside itself has no end. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -105,6 +106,129 @@ test_source_field_scopes_input (void)
     g_object_unref (node);
 }
 
+/* Runs @expression on a message with the data
+ *   { "value": 7, "list": [1, 2], "sub": { "k": "v" } }
+ * and returns the data bag after it as JSON text,.  Free
+ * with g_free(). */
+static gchar *
+query_data (const gchar *expression,
+            const gchar *result_field,
+            const gchar *source_field)
+{
+    guint      emits;
+    PnNode    *node = make_node (expression, result_field, source_field,
+                                 &emits);
+    GError    *error = NULL;
+    PnMessage *msg   = pn_message_deserialize (
+            "{\"value\":7,\"list\":[1,2],\"sub\":{\"k\":\"v\"}}", &error);
+    JsonNode  *bag;
+    gchar     *text;
+
+    g_assert_no_error (error);
+    /* Make the envelope the same in every run. */
+    pn_message_set_topic   (msg, "t");
+    pn_message_set_id      (msg, "i");
+    pn_message_set_created (msg, "c");
+
+    pn_node_receive_message (node, msg);
+    PN_CHECK_CMPINT (emits, ==, 1);
+
+    bag = json_node_new (JSON_NODE_OBJECT);
+    json_node_set_object (bag, pn_message_get_data (msg));
+    text = json_to_string (bag, FALSE);
+
+    json_node_unref (bag);
+    g_object_unref (msg);
+    g_object_unref (node);
+    return text;
+}
+
+#define BAG "\"value\":7,\"list\":[1,2],\"sub\":{\"k\":\"v\"}"
+#define ENVELOPE "\"topic\":\"t\",\"id\":\"i\",\"created\":\"c\""
+
+/* The whole bag, alone or inside something, stored in a member of it. */
+static void
+test_bag_into_member (void)
+{
+    static const struct
+    {
+        const gchar *expression;
+        const gchar *source;
+        const gchar *expected;
+    } cases[] = {
+        { "data",        "",     "{" BAG ",\"result\":{" BAG "}}" },
+        { "@",           "data", "{" BAG ",\"result\":{" BAG "}}" },
+        { "@",           "",
+          "{" BAG ",\"result\":{" ENVELOPE ",\"data\":{" BAG "}}}" },
+        { "[data]",      "",     "{" BAG ",\"result\":[{" BAG "}]}" },
+        { "{a: data}",   "",     "{" BAG ",\"result\":{\"a\":{" BAG "}}}" },
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        gchar *text = query_data (cases[i].expression, "result",
+                                  cases[i].source);
+        PN_CHECK_CMPSTR (text, ==, cases[i].expected);
+        g_free (text);
+    }
+}
+
+/* The whole bag as the new bag: nothing is lost.  "" and "data" mean the
+ * same result field. */
+static void
+test_bag_replaces_itself (void)
+{
+    static const struct
+    {
+        const gchar *expression;
+        const gchar *source;
+        const gchar *expected;
+    } cases[] = {
+        { "data",      "",     "{" BAG "}" },
+        { "@",         "data", "{" BAG "}" },
+        { "@",         "",     "{" ENVELOPE ",\"data\":{" BAG "}}" },
+        { "[data]",    "",     "{\"value\":[{" BAG "}]}" },
+        { "data.sub",  "",     "{\"k\":\"v\"}" },
+        { "data.list", "",     "{\"value\":[1,2]}" },
+    };
+    static const gchar *fields[] = { "", "data" };
+    guint i, f;
+
+    for (f = 0; f < G_N_ELEMENTS (fields); f++)
+        for (i = 0; i < G_N_ELEMENTS (cases); i++)
+        {
+            gchar *text = query_data (cases[i].expression, fields[f],
+                                      cases[i].source);
+            PN_CHECK_CMPSTR (text, ==, cases[i].expected);
+            g_free (text);
+        }
+}
+
+/* A result taken out of the bag is independent of the member it came
+ * from: a later change of one does not show in the other. */
+static void
+test_result_is_independent (void)
+{
+    guint       emits;
+    PnNode     *node = make_node ("data.sub", "result", "", &emits);
+    PnMessage  *msg  = pn_message_deserialize (
+            "{\"sub\":{\"k\":\"v\"}}", NULL);
+    JsonObject *bag  = pn_message_get_data (msg);
+
+    pn_node_receive_message (node, msg);
+    PN_CHECK_CMPINT (emits, ==, 1);
+
+    json_object_set_string_member (
+            json_object_get_object_member (bag, "sub"), "k", "changed");
+    PN_CHECK_CMPSTR (json_object_get_string_member (
+                         json_object_get_object_member (bag, "result"), "k"),
+                     ==, "v");
+
+    g_object_unref (msg);
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -112,5 +236,8 @@ main (int argc, char **argv)
     pn_test_add ("extracts_into_field",   test_extracts_into_named_field);
     pn_test_add ("empty_field_replaces",  test_empty_result_field_replaces_bag);
     pn_test_add ("source_field_scopes",   test_source_field_scopes_input);
+    pn_test_add ("bag_into_member",       test_bag_into_member);
+    pn_test_add ("bag_replaces_itself",   test_bag_replaces_itself);
+    pn_test_add ("result_is_independent", test_result_is_independent);
     return pn_test_run ();
 }
