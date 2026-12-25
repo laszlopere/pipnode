@@ -67,6 +67,10 @@ Built-in functions: <code>length</code>, <code>type</code>,
 <code>not_null</code>, <code>merge</code>, <code>join</code>,
 <code>map</code>.
 </p>
+<p>
+An expression may nest at most 256 levels deep and consist of at most
+5000 names, operators and brackets; beyond that it is a parse error.
+</p>
 <pre>expression:    data.transactions[?value != `"0x0"`].hash
 result-field:  hashes
 

@@ -927,6 +927,80 @@ test_recursion_depth_limit (void)
     g_object_unref (p);
 }
 
+/* @head, @n times @part, @tail: parse it and say whether it was refused
+ * with a SYNTAX error. */
+static gboolean
+refused (PnExprParser *p, const gchar *head, const gchar *part, guint n,
+         const gchar *tail)
+{
+    GString    *s   = g_string_new (head);
+    GError     *err = NULL;
+    PnExprNode *ast;
+    gboolean    ret;
+    guint       i;
+
+    for (i = 0; i < n; i++)
+        g_string_append (s, part);
+    g_string_append (s, tail);
+
+    ast = pn_expr_parser_parse (p, s->str, &err);
+    ret = ast == NULL && g_error_matches (err, PN_EXPR_PARSER_ERROR,
+                                          PN_EXPR_PARSER_ERROR_SYNTAX);
+    pn_expr_node_free (ast);
+    g_clear_error (&err);
+    g_string_free (s, TRUE);
+    return ret;
+}
+
+/* A chain of operators or statements makes a tree as high as it is long.
+ * One too long to walk is refused; a merely long one still works. */
+static void
+test_length_limit (void)
+{
+    PnExprParser *p    = pn_expr_parser_new ();
+    PnVarStore   *vars = pn_var_store_new ();
+    GString      *s;
+    gboolean      ok;
+    guint         i;
+
+    PN_CHECK (refused (p, "1", "+1",      100000, ""));
+    PN_CHECK (refused (p, "1", "*1",      100000, ""));
+    PN_CHECK (refused (p, "1", "&1",      100000, ""));
+    PN_CHECK (refused (p, "1", "<1",      100000, ""));
+    PN_CHECK (refused (p, "1", "\na=1",   100000, ""));
+    /* The heights of nested chains add up. */
+    s = g_string_new ("1");
+    for (i = 0; i < 100; i++)
+    {
+        guint j;
+
+        /* (…)+1+1+…: each pair of parentheses with 60 more operators. */
+        g_string_prepend_c (s, '(');
+        g_string_append_c (s, ')');
+        for (j = 0; j < 60; j++)
+            g_string_append (s, "+1");
+    }
+    PN_CHECK (refused (p, s->str, "", 0, ""));
+    g_string_free (s, TRUE);
+
+    s = g_string_new ("1");
+    for (i = 1; i < 4900; i++)
+        g_string_append (s, "+1");
+    PN_CHECK_NEAR (parse_eval (p, vars, s->str, &ok), 4900.0, 1e-9);
+    PN_CHECK (ok);
+    g_string_free (s, TRUE);
+
+    s = g_string_new ("a=0");
+    for (i = 1; i < 4900; i++)
+        g_string_append (s, "\na=a+1");
+    PN_CHECK_NEAR (parse_eval (p, vars, s->str, &ok), 4899.0, 1e-9);
+    PN_CHECK (ok);
+    g_string_free (s, TRUE);
+
+    g_object_unref (vars);
+    g_object_unref (p);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -952,5 +1026,6 @@ main (int argc, char **argv)
     pn_test_add ("parse_error_codes",     test_parse_error_codes);
     pn_test_add ("parse_errors",          test_parse_errors);
     pn_test_add ("recursion_depth_limit", test_recursion_depth_limit);
+    pn_test_add ("length_limit",          test_length_limit);
     return pn_test_run ();
 }

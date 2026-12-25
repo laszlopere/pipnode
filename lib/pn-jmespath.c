@@ -76,10 +76,24 @@ typedef struct
     JsonNode *node;
 } Tok;
 
+/* The parser, the evaluator and ast_free() recurse, so two limits keep
+ * them, with a wide margin, inside the usual 8 MB stack.
+ *
+ * MAX_DEPTH is for what the parser recurses into: brackets of every kind,
+ * a chain of `!`, one projection inside another; and for the brackets in a
+ * `<json>` literal, which json-glib parses recursively.
+ *
+ * MAX_TOKENS is for chains such as a.a.a… or a || a || a…, which the parser
+ * takes in a loop, but which make a tree as high as they are long.  A tree
+ * has no more levels than the expression has tokens. */
+#define PN_JMESPATH_MAX_DEPTH  256
+#define PN_JMESPATH_MAX_TOKENS 5000
+
 typedef struct
 {
     GArray *toks;        /* array of Tok                           */
     guint   pos;
+    guint   depth;       /* current recursion depth of the parser  */
 } Lexer;
 
 static void
@@ -182,6 +196,44 @@ parse_single_quoted (const gchar **pp, gchar **out, GError **error)
     return TRUE;
 }
 
+static void
+set_too_deep_error (GError **error)
+{
+    g_set_error (error, PN_JMESPATH_ERROR, PN_JMESPATH_ERROR_PARSE,
+                 "expression nesting too deep (limit %d levels)",
+                 PN_JMESPATH_MAX_DEPTH);
+}
+
+/** Whether the arrays and objects in @json, which need not be valid, nest
+ *  deeper than the limit. */
+static gboolean
+json_text_too_deep (const gchar *json)
+{
+    gboolean in_string = FALSE;
+    gint     depth     = 0;
+
+    for (; *json != '\0'; json++)
+    {
+        if (in_string)
+        {
+            if (*json == '\\' && json[1] != '\0')
+                json++;
+            else if (*json == '"')
+                in_string = FALSE;
+        }
+        else if (*json == '"')
+            in_string = TRUE;
+        else if (*json == '[' || *json == '{')
+        {
+            if (++depth > PN_JMESPATH_MAX_DEPTH)
+                return TRUE;
+        }
+        else if (*json == ']' || *json == '}')
+            depth--;
+    }
+    return FALSE;
+}
+
 static gboolean
 parse_backquoted (const gchar **pp, JsonNode **out_node, GError **error)
 {
@@ -209,6 +261,13 @@ parse_backquoted (const gchar **pp, JsonNode **out_node, GError **error)
         g_string_free (raw, TRUE);
         g_set_error (error, PN_JMESPATH_ERROR, PN_JMESPATH_ERROR_PARSE,
                      "unterminated literal");
+        return FALSE;
+    }
+
+    if (json_text_too_deep (raw->str))
+    {
+        g_string_free (raw, TRUE);
+        set_too_deep_error (error);
         return FALSE;
     }
 
@@ -261,6 +320,14 @@ lex (const gchar *expr, Lexer *out, GError **error)
 
     while (*p != '\0')
     {
+        if (out->toks->len >= PN_JMESPATH_MAX_TOKENS)
+        {
+            g_set_error (error, PN_JMESPATH_ERROR, PN_JMESPATH_ERROR_PARSE,
+                         "expression too long (limit %d names, operators "
+                         "and brackets)", PN_JMESPATH_MAX_TOKENS);
+            return FALSE;
+        }
+
         if (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')
         {
             p++;
@@ -531,6 +598,7 @@ ast_new (AstKind k)
 /* ================================================================== */
 
 static Ast *parse_expression (Lexer *l, GError **error);
+static Ast *parse_pipe        (Lexer *l, GError **error);
 static Ast *parse_or          (Lexer *l, GError **error);
 static Ast *parse_and         (Lexer *l, GError **error);
 static Ast *parse_not         (Lexer *l, GError **error);
@@ -544,8 +612,35 @@ static Ast *parse_dot_rhs     (Lexer *l, Ast *base, GError **error);
 static Ast *parse_multi_list  (Lexer *l, GError **error);
 static Ast *parse_multi_hash  (Lexer *l, GError **error);
 
+/** Enter one level of recursion of the parser; leave it with l->depth--.
+ *  %FALSE with @error set, and nothing to leave, beyond the limit. */
+static gboolean
+enter_level (Lexer *l, GError **error)
+{
+    if (l->depth >= PN_JMESPATH_MAX_DEPTH)
+    {
+        set_too_deep_error (error);
+        return FALSE;
+    }
+    l->depth++;
+    return TRUE;
+}
+
+/** A whole expression, at the start or inside brackets of any kind. */
 static Ast *
 parse_expression (Lexer *l, GError **error)
+{
+    Ast *e;
+
+    if (!enter_level (l, error))
+        return NULL;
+    e = parse_pipe (l, error);
+    l->depth--;
+    return e;
+}
+
+static Ast *
+parse_pipe (Lexer *l, GError **error)
 {
     Ast *left = parse_or (l, error);
     if (left == NULL)
@@ -614,7 +709,10 @@ parse_not (Lexer *l, GError **error)
     {
         Ast *n;
         advance (l);
-        Ast *e = parse_not (l, error);
+        Ast *e;
+        if (!enter_level (l, error)) return NULL;
+        e = parse_not (l, error);
+        l->depth--;
         if (e == NULL) return NULL;
         n = ast_new (AST_NOT);
         n->expr = e;
@@ -794,7 +892,13 @@ parse_lbracket_postfix (Lexer *l, Ast *base, GError **error)
 static Ast *
 parse_projection_tail (Lexer *l, GError **error)
 {
-    return parse_postfix (l, ast_new (AST_IDENTITY), TRUE, error);
+    Ast *tail;
+
+    if (!enter_level (l, error))
+        return NULL;
+    tail = parse_postfix (l, ast_new (AST_IDENTITY), TRUE, error);
+    l->depth--;
+    return tail;
 }
 
 /** Parse the `.x`, `[...]`, `[?...]` and `[]` that follow @base.

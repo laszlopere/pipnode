@@ -306,6 +306,89 @@ test_slice_steps (void)
     check_error_code ("a[8:2:0].b", "{}", PN_JMESPATH_ERROR_VALUE);
 }
 
+/* @n times @part between @head and @tail.  Free with g_free(). */
+static gchar *
+repeat (const gchar *head, const gchar *part, guint n, const gchar *tail)
+{
+    GString *s = g_string_new (head);
+    guint    i;
+
+    for (i = 0; i < n; i++)
+        g_string_append (s, part);
+    g_string_append (s, tail);
+    return g_string_free (s, FALSE);
+}
+
+/* An expression that is too deep or too long is an error, not a stack
+ * overflow, whatever it consists of. */
+static void
+test_too_deep_or_long (void)
+{
+    static const struct
+    {
+        const gchar *head, *part, *tail;
+    } cases[] = {
+        /* What the parser recurses into. */
+        { "",  "(",         "a" },
+        { "",  "!",         "a" },
+        { "",  "[",         "a" },
+        { "",  "{a:",       "a" },
+        { "",  "abs(",      "a" },
+        { "",  "@.abs(",    "a" },
+        { "",  "&",         "a" },
+        { "",  "[?",        "a" },
+        { "",  "a[?",       "a" },
+        { "a", "[*]",       ""  },
+        { "a", ".*",        ""  },
+        { "a", "[::1]",     ""  },
+        { "a", "[?a]",      ""  },
+        /* Chains, which make a high tree. */
+        { "a", ".a",        ""  },
+        { "a", "[0]",       ""  },
+        { "a", "[]",        ""  },
+        { "a", " | a",      ""  },
+        { "a", " || a",     ""  },
+        { "a", " && a",     ""  },
+        /* The JSON of a literal. */
+        { "`", "[",         "`" },
+        { "`", "{\"a\":",   "`" },
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        gchar *expr = repeat (cases[i].head, cases[i].part, 100000,
+                              cases[i].tail);
+        check_error_code (expr, "{\"a\":[1]}", PN_JMESPATH_ERROR_PARSE);
+        g_free (expr);
+    }
+}
+
+/* Below the limits, long and deep expressions work. */
+static void
+test_deep_and_long_work (void)
+{
+    gchar *open  = repeat ("",  "(",      200,  "a");
+    gchar *deep  = repeat (open, ")",     200,  "");
+    gchar *ors   = repeat ("b", " || b",  2000, " || a");
+    gchar *flat  = repeat ("c", "[]",     4900, "");
+    gchar *quote = repeat ("`\"", "[",   1000, "\"`");
+    gchar *text  = repeat ("\"",  "[",   1000, "\"");
+
+    check_eq (deep,  "{\"a\":7}",         "7");
+    check_eq (ors,   "{\"a\":7}",         "7");
+    check_eq (flat,  "{\"c\":[[1],2]}",   "[1,2]");
+    /* Brackets in a string do not nest. */
+    check_eq (quote, "{}",                text);
+
+    g_free (open);
+    g_free (deep);
+    g_free (ors);
+    g_free (flat);
+    g_free (quote);
+    g_free (text);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -321,5 +404,7 @@ main (int argc, char **argv)
     pn_test_add ("to_string_numbers", test_to_string_numbers);
     pn_test_add ("function_call_errors", test_function_call_errors);
     pn_test_add ("slice_steps",      test_slice_steps);
+    pn_test_add ("too_deep_or_long", test_too_deep_or_long);
+    pn_test_add ("deep_and_long_work", test_deep_and_long_work);
     return pn_test_run ();
 }

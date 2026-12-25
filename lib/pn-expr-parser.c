@@ -101,10 +101,16 @@ typedef enum
  * grammar below); without a limit a pathological input like ((((…)))) or a
  * long unary-minus chain overflows the native C stack and crashes the
  * process.  256 is far beyond any hand-written expression yet leaves the
- * real stack comfortably untouched.  The evaluator (pn-var-store.c) recurses
- * to the same depth, but the tree it walks can be no deeper than this, so
- * bounding the parser bounds it too. */
+ * real stack comfortably untouched. */
 #define PN_EXPR_MAX_DEPTH 256
+
+/* Cap on the height of the tree.  A chain such as 1+1+1+… is parsed in a
+ * loop, without recursion, but each operator puts one more level on top of
+ * the tree, and so does each statement of a program.  Everything that walks
+ * a tree recurses into it: the evaluator (pn-var-store.c), the Figure node
+ * and pn_expr_node_free().  5000 levels take a fraction of the usual 8 MB
+ * stack there. */
+#define PN_EXPR_MAX_HEIGHT 5000
 
 typedef struct
 {
@@ -120,6 +126,7 @@ typedef struct
     GError     **error;       /* borrowed; may be NULL */
     gboolean     failed;      /* an error has been recorded */
     gint         depth;       /* current parse_factor recursion depth */
+    gint         height;      /* levels of the tree parsed last */
 } Ctx;
 
 G_GNUC_PRINTF (3, 4)
@@ -144,6 +151,53 @@ ctx_set_error (Ctx               *c,
 
     g_set_error_literal (c->error, PN_EXPR_PARSER_ERROR, code, msg);
     g_free (msg);
+}
+
+/** Record @height as that of the tree parsed last.  %FALSE with an error
+ *  set when that is too many levels to walk. */
+static gboolean
+ctx_set_height (Ctx *c, gint height)
+{
+    c->height = height;
+    if (height <= PN_EXPR_MAX_HEIGHT)
+        return TRUE;
+
+    ctx_set_error (c, PN_EXPR_PARSER_ERROR_SYNTAX,
+                   "expression too long (limit %d operators or statements "
+                   "in a row)", PN_EXPR_MAX_HEIGHT);
+    return FALSE;
+}
+
+/** Every parse function returns its tree through this one or through
+ *  another parse function, so that the caller finds the height of the tree
+ *  in @c.  Takes @node with @height levels; when that is too many, frees it
+ *  and returns %NULL. */
+static PnExprNode *
+ctx_take_tree (Ctx *c, PnExprNode *node, gint height)
+{
+    if (ctx_set_height (c, height))
+        return node;
+
+    pn_expr_node_free (node);
+    return NULL;
+}
+
+/** The tree @left @op @right, where @left has @left_height levels and
+ *  @right is the tree parsed last.  Takes both; %NULL like
+ *  ctx_take_tree(). */
+static PnExprNode *
+ctx_take_binary (Ctx        *c,
+                 gchar       op,
+                 PnExprNode *left,
+                 gint        left_height,
+                 PnExprNode *right)
+{
+    PnExprNode *n = node_new (PN_EXPR_NODE_BINARY);
+
+    n->op    = op;
+    n->left  = left;
+    n->right = right;
+    return ctx_take_tree (c, n, MAX (left_height, c->height) + 1);
 }
 
 /** 1-based column of the current token, for error messages. */
@@ -346,7 +400,7 @@ parse_factor_body (Ctx *c)
             PnExprNode *n = node_new (PN_EXPR_NODE_NUMBER);
             n->number = c->number;
             lex_advance (c);
-            return n;
+            return ctx_take_tree (c, n, 1);
         }
 
     case TOK_MINUS:
@@ -359,7 +413,7 @@ parse_factor_body (Ctx *c)
             n = node_new (PN_EXPR_NODE_UNARY);
             n->op   = '-';
             n->left = operand;
-            return n;
+            return ctx_take_tree (c, n, c->height + 1);
         }
 
     case TOK_TILDE:
@@ -372,7 +426,7 @@ parse_factor_body (Ctx *c)
             n = node_new (PN_EXPR_NODE_UNARY);
             n->op   = '~';
             n->left = operand;
-            return n;
+            return ctx_take_tree (c, n, c->height + 1);
         }
 
     case TOK_PLUS:
@@ -416,7 +470,7 @@ parse_factor_body (Ctx *c)
             {
                 PnExprNode *n = node_new (PN_EXPR_NODE_VARIABLE);
                 n->name = name;     /* transfer ownership */
-                return n;
+                return ctx_take_tree (c, n, 1);
             }
         }
 
@@ -466,6 +520,7 @@ parse_call_args (Ctx   *c,
     const PnExprFunc *fn     = pn_expr_func_lookup (name);
     PnExprNode       *args[PN_EXPR_MAX_ARITY] = { NULL, };
     gint              n_args = 0;
+    gint              height = 0;   /* of the highest argument */
     PnExprNode       *call;
     PnExprNode       *chain  = NULL;
     gint              i;
@@ -487,6 +542,7 @@ parse_call_args (Ctx   *c,
             goto fail;
         }
         args[n_args++] = arg;
+        height = MAX (height, c->height);
 
         if (c->tok != TOK_COMMA)
             break;
@@ -535,7 +591,9 @@ parse_call_args (Ctx   *c,
     call->name  = name;             /* transfer ownership */
     call->left  = args[0];
     call->right = chain;            /* NULL for a one-argument call */
-    return call;
+
+    /* The last argument is n_args - 1 links down the chain. */
+    return ctx_take_tree (c, call, height + n_args);
 
 fail:
     for (i = 0; i < n_args; i++)
@@ -555,7 +613,8 @@ parse_term (Ctx *c)
     {
         gchar       op = (c->tok == TOK_STAR)  ? '*'
                        : (c->tok == TOK_SLASH) ? '/' : '%';
-        PnExprNode *right, *n;
+        gint        height = c->height;     /* of left */
+        PnExprNode *right;
 
         lex_advance (c);
         right = parse_factor (c);
@@ -565,11 +624,9 @@ parse_term (Ctx *c)
             return NULL;
         }
 
-        n = node_new (PN_EXPR_NODE_BINARY);
-        n->op    = op;
-        n->left  = left;
-        n->right = right;
-        left = n;
+        left = ctx_take_binary (c, op, left, height, right);
+        if (left == NULL)
+            return NULL;
     }
 
     return left;
@@ -585,7 +642,8 @@ parse_additive (Ctx *c)
     while (c->tok == TOK_PLUS || c->tok == TOK_MINUS)
     {
         gchar       op = (c->tok == TOK_PLUS) ? '+' : '-';
-        PnExprNode *right, *n;
+        gint        height = c->height;     /* of left */
+        PnExprNode *right;
 
         lex_advance (c);
         right = parse_term (c);
@@ -595,11 +653,9 @@ parse_additive (Ctx *c)
             return NULL;
         }
 
-        n = node_new (PN_EXPR_NODE_BINARY);
-        n->op    = op;
-        n->left  = left;
-        n->right = right;
-        left = n;
+        left = ctx_take_binary (c, op, left, height, right);
+        if (left == NULL)
+            return NULL;
     }
 
     return left;
@@ -638,7 +694,8 @@ parse_bitwise_level (Ctx         *c,
 
     while ((op = bitwise_op (c->tok)) != '\0' && (op == op_a || op == op_b))
     {
-        PnExprNode *right, *n;
+        gint        height = c->height;     /* of left */
+        PnExprNode *right;
 
         lex_advance (c);
         right = next (c);
@@ -648,11 +705,9 @@ parse_bitwise_level (Ctx         *c,
             return NULL;
         }
 
-        n = node_new (PN_EXPR_NODE_BINARY);
-        n->op    = op;
-        n->left  = left;
-        n->right = right;
-        left = n;
+        left = ctx_take_binary (c, op, left, height, right);
+        if (left == NULL)
+            return NULL;
     }
 
     return left;
@@ -708,7 +763,8 @@ parse_expression (Ctx *c)
 
     for (gchar op; (op = comparison_op (c->tok)) != '\0'; )
     {
-        PnExprNode *right, *n;
+        gint        height = c->height;     /* of left */
+        PnExprNode *right;
 
         lex_advance (c);
         right = parse_bitor (c);
@@ -718,11 +774,9 @@ parse_expression (Ctx *c)
             return NULL;
         }
 
-        n = node_new (PN_EXPR_NODE_BINARY);
-        n->op    = op;
-        n->left  = left;
-        n->right = right;
-        left = n;
+        left = ctx_take_binary (c, op, left, height, right);
+        if (left == NULL)
+            return NULL;
     }
 
     return left;
@@ -753,7 +807,7 @@ parse_statement (Ctx *c)
         n = node_new (PN_EXPR_NODE_ASSIGN);
         n->name = name;     /* transfer ownership */
         n->left = value;
-        return n;
+        return ctx_take_tree (c, n, c->height + 1);
     }
 
     return parse_expression (c);
@@ -768,6 +822,7 @@ parse_program (Ctx *c)
 {
     GPtrArray  *stmts;
     PnExprNode *result;
+    gint        height = 0;     /* of the highest statement */
     guint       i;
 
     /* Skip blank lines before the first statement. */
@@ -792,6 +847,7 @@ parse_program (Ctx *c)
             return NULL;
         }
         g_ptr_array_add (stmts, stmt);
+        height = MAX (height, c->height);
 
         /* A separator means another statement may follow; the end of
          * input (directly, or after a trailing newline) finishes. */
@@ -808,6 +864,15 @@ parse_program (Ctx *c)
         /* A complete statement followed by anything but a separator. */
         ctx_set_error (c, PN_EXPR_PARSER_ERROR_UNEXPECTED_TOKEN,
                        "unexpected token at position %d", ctx_column (c));
+        g_ptr_array_unref (stmts);
+        return NULL;
+    }
+
+    /* The last statement will be stmts->len - 1 links down the chain.
+     * Checked before the chain is built, since freeing one that is too
+     * long would recurse too deep as well. */
+    if (!ctx_set_height (c, height + (gint) stmts->len - 1))
+    {
         g_ptr_array_unref (stmts);
         return NULL;
     }
