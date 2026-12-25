@@ -1491,3 +1491,14 @@
                and say in DBUS-API.md which sheet it goes to.
     [ ] 114.2.  Test it in test_dbus_document.py: add a node with a second
                sheet active, and with the default sheet renamed.
+
+[ ] 115. A node position of NaN or infinity is saved as something the loader
+         cannot parse, so the file does not open again. MoveNode, AddNode and
+         AddNodeReturningUuid over D-Bus take such numbers unchecked. Seen in
+         the code only, not yet in a run.
+    [ ] 115.1.  Refuse them over D-Bus with BadPropertyValue, as
+               SetControlValue does, and keep the old position when
+               pn_node_set_position gets one. Check the positions and sizes
+               of the panel and desktop layouts as well.
+    [ ] 115.2.  Test both: the D-Bus error, and that the document can be
+               loaded again.
