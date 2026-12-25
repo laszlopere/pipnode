@@ -1526,3 +1526,12 @@
     [ ] 111.1.  Use pn_node_invoke_on_main in all six places, as the automatic
                nodes do, and test that the worker leaves the work to the main
                thread, without a real device.
+
+[ ] 112. Sheet tabs: dragging a tab to another place changes only the tab
+         strip. The document keeps the old order of the sheets and does not
+         count as modified, so the new order is lost on saving. Found while
+         writing the tests of the sheet tabs.
+    [ ] 112.1.  Take the new order over into the document when a tab is
+               dropped, also with a panel applet or desktop layout tab among
+               the sheets, and test it in test-pn-window-sheets.c. Undo of it
+               comes with 102.4.
