@@ -1463,7 +1463,7 @@
                registered types: tiny sizes, with and without alpha, padded
                rows, properties at their limits; the source unchanged, the
                file name kept, exact values for the simple filters.
-    [ ] 104.11. Unit tests of the shell nodes: local or remote, quoting of the
+    [x] 104.11. Unit tests of the shell nodes: local or remote, quoting of the
                remote command, tmux differences.
     [ ] 104.12. Unit tests of the HTTPS tunnel: login, partial login, empty,
                cut-off and deep bodies, sender to receiver round trip.

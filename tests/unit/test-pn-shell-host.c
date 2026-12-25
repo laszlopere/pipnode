@@ -146,7 +146,10 @@ test_no_credential (void)
 {
     check_nodes ("",          PN_PROFILE_REF_NONE, NULL);
     check_nodes ("localhost", PN_PROFILE_REF_NONE, NULL);
+    check_nodes ("127.0.0.1", PN_PROFILE_REF_NONE, NULL);
+    check_nodes ("::1",       PN_PROFILE_REF_NONE, NULL);
     check_nodes ("node.host", PN_PROFILE_REF_NONE, "node.host");
+    check_nodes ("me@node.host", PN_PROFILE_REF_NONE, "me@node.host");
 }
 
 /* ---- the credential names a host --------------------------------- */

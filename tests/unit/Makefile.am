@@ -199,6 +199,8 @@ check_PROGRAMS = \
 	test-pn-shell-script \
 	test-pn-shell-output \
 	test-pn-shell-host \
+	test-pn-shell-remote \
+	test-pn-tmux-delta \
 	test-pn-shell-run \
 	test-pn-tmux-monitor \
 	test-pn-sci-fi-sound \
@@ -522,6 +524,17 @@ test_pn_shell_host_SOURCES    = test-pn-shell-host.c    pntest.c pntest.h \
 	$(top_srcdir)/plugins/shell/pn-shell-script.c \
 	$(top_srcdir)/plugins/shell/pn-tmux-monitor.c \
 	$(top_srcdir)/plugins/shell/pn-shell-output.c \
+	$(top_srcdir)/plugins/shell/pn-shell-run.c \
+	$(top_srcdir)/plugins/shell/pn-shell-host.c
+test_pn_shell_remote_SOURCES  = test-pn-shell-remote.c  pntest.c pntest.h \
+	$(top_srcdir)/plugins/shell/pn-shell-command.c \
+	$(top_srcdir)/plugins/shell/pn-shell-script.c \
+	$(top_srcdir)/plugins/shell/pn-tmux-monitor.c \
+	$(top_srcdir)/plugins/shell/pn-shell-output.c \
+	$(top_srcdir)/plugins/shell/pn-shell-run.c \
+	$(top_srcdir)/plugins/shell/pn-shell-host.c
+test_pn_tmux_delta_SOURCES    = test-pn-tmux-delta.c    pntest.c pntest.h \
+	$(top_srcdir)/plugins/shell/pn-tmux-monitor.c \
 	$(top_srcdir)/plugins/shell/pn-shell-run.c \
 	$(top_srcdir)/plugins/shell/pn-shell-host.c
 test_pn_tmux_monitor_SOURCES  = test-pn-tmux-monitor.c  pntest.c pntest.h \
