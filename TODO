@@ -1464,27 +1464,6 @@
                host names that start with "-": they reach ping and dig as
                options.
 
-[ ] 105. Network nodes: failures that are not reported, and tests of replies and
-         reconnects. From the unit test review of 2026-12-24.
-    [x] 105.1.  A subscription that the MQTT broker refuses looks healthy; there
-               is no callback for the broker's answer.
-    [x] 105.2.  A refused connection or an invalid URL gives a failure message
-               with an empty "output" (default_emit_message in pn-http.c).
-               The Meshtastic node sets only "error", never "output".
-    [x] 105.3.  Check HTTP bodies and pipe lines for invalid UTF-8, as MQTT
-               does.
-    [x] 105.4.  Unit tests of pn-http and Weather with canned replies: refused
-               connection, 404, 429, empty, not JSON, invalid UTF-8.
-    [x] 105.5.  Unit tests of the MQTT callbacks: stale connection, full queue,
-               dispose with messages pending, sink re-queue.
-    [x] 105.6.  Decide on a separate test set with servers on the loopback
-               interface (MQTT, HTTP, WebSocket) for refused subscriptions,
-               reconnect, back-off and dispose in the middle of a handshake.
-               The unit tests stay without network.
-    [ ] 105.7.  Unit tests of Text to Speech (quoting of voice and sink, queue
-               limit, failed start), Chat text editing, Notify templates and
-               geocoder replies.
-
 [ ] 109. Devices over D-Bus: two faults, found while writing the tests of the
          interface.
     [ ] 109.1.  Close destroys the dialog directly, so the provider's close

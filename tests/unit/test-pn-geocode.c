@@ -13,16 +13,19 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* Unit tests for the shared geocoder's pure parse seam,
- * pn_geocode_parse() — the network half (pn_geocode_resolve_sync) does
- * I/O and is exercised live in the app instead. */
+/* Unit tests for the shared geocoder: its parse seam, pn_geocode_parse(),
+ * and whole lookups with pn_geocode_resolve_sync() on canned HTTP replies
+ * (pncannedsoup.h), so nothing reaches the network. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
 
+#include "pncannedsoup.h"
 #include "pntest.h"
 #include "pn-geocode.h"
+
+#include <string.h>
 
 /* Parse @text and return its root object, keeping the owning parser in
  * *@keep so the caller can unref it after inspecting the result. */
@@ -120,6 +123,116 @@ test_parse_null_root (void)
     pn_geocode_result_clear (&r);
 }
 
+/* ------------------------------------------------------------------ */
+/*  Whole lookups on canned replies                                    */
+/* ------------------------------------------------------------------ */
+
+static void
+test_resolve_found (void)
+{
+    PnGeocodeResult r = { 0 };
+
+    pn_canned_reset ();
+    pn_canned_reply (200, "{\"results\":[{\"name\":\"Pécs\","
+                          "\"country\":\"Hungary\","
+                          "\"timezone\":\"Europe/Budapest\","
+                          "\"latitude\":46.0725,\"longitude\":18.2323}]}", -1);
+
+    PN_CHECK        (pn_geocode_resolve_sync ("Pécs", 5, &r));
+    PN_CHECK        (r.resolved);
+    PN_CHECK_NEAR   (r.latitude,  46.0725, 1e-9);
+    PN_CHECK_NEAR   (r.longitude, 18.2323, 1e-9);
+    PN_CHECK_CMPSTR (r.name,     ==, "Pécs");
+    PN_CHECK_CMPSTR (r.country,  ==, "Hungary");
+    PN_CHECK_CMPSTR (r.timezone, ==, "Europe/Budapest");
+    PN_CHECK        (r.error == NULL);
+    PN_CHECK_CMPINT (pn_canned_requests (), ==, 1u);
+
+    pn_geocode_result_clear (&r);
+    pn_canned_reset ();
+}
+
+/* The name of the city is one parameter of the query, whatever is in it. */
+static void
+test_resolve_escapes_city (void)
+{
+    PnGeocodeResult r = { 0 };
+
+    pn_canned_reset ();
+    pn_canned_reply (200, "{}", -1);
+    pn_geocode_resolve_sync ("Pécs & Co?count=9#x", 5, &r);
+    PN_CHECK (strstr (pn_canned_last_url (),
+                      "?name=P%C3%A9cs%20%26%20Co%3Fcount%3D9%23x&count=1&")
+              != NULL);
+
+    pn_geocode_result_clear (&r);
+    pn_canned_reset ();
+}
+
+/* Every reply without a place in it gives a reason, and no place. */
+static void
+test_resolve_failures (void)
+{
+    static const struct
+    {
+        guint        status;      /* 0: no reply, @body is the reason */
+        const gchar *body;
+        gssize       len;
+        const gchar *error;       /* a part of the expected error text */
+    } cases[] = {
+        { 0,   "Connection refused", -1, "Connection refused" },
+        { 404, "{}",                 -1, "HTTP 404" },
+        { 429, "{\"error\":true}",   -1, "HTTP 429" },
+        { 500, "",                    0, "HTTP 500" },
+        /* An error status counts, even with a place in the body. */
+        { 503, "{\"results\":[{\"latitude\":1,\"longitude\":2}]}", -1,
+                                         "HTTP 503" },
+        { 200, "<html>busy</html>",  -1, "non-JSON" },
+        { 200, "{\"results\":[{\"name\":\"P\xe9" "cs\"}]}", -1, "non-JSON" },
+        { 200, "{\"results\":[",      -1, "non-JSON" },
+        { 200, "[1, 2]",             -1, "\"Pécs\"" },
+        { 200, "{\"results\":null}", -1, "\"Pécs\"" },
+        { 200, "{\"results\":[]}",   -1, "\"Pécs\"" },
+        { 200, "{\"results\":[7]}",  -1, "no coordinates" },
+        { 200, "{\"results\":[{\"latitude\":\"46\",\"longitude\":18}]}", -1,
+                                         "no coordinates" },
+    };
+
+    for (guint i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        PnGeocodeResult r = { 0 };
+
+        pn_canned_reset ();
+        if (cases[i].status == 0)
+            pn_canned_failure (cases[i].body);
+        else
+            pn_canned_reply (cases[i].status, cases[i].body, cases[i].len);
+
+        PN_CHECK_FALSE (pn_geocode_resolve_sync ("Pécs", 5, &r));
+        PN_CHECK_FALSE (r.resolved);
+        PN_CHECK (r.error != NULL && strstr (r.error, cases[i].error) != NULL);
+        PN_CHECK_CMPINT (pn_canned_requests (), ==, 1u);
+
+        pn_geocode_result_clear (&r);
+    }
+    pn_canned_reset ();
+}
+
+/* An empty body with a good status is no answer: there is an error text. */
+static void
+test_resolve_empty_body (void)
+{
+    PnGeocodeResult r = { 0 };
+
+    pn_canned_reset ();
+    pn_canned_reply (200, "", 0);
+    PN_CHECK_FALSE (pn_geocode_resolve_sync ("Pécs", 5, &r));
+    PN_CHECK (r.error != NULL && *r.error != '\0');
+
+    pn_geocode_result_clear (&r);
+    pn_canned_reset ();
+}
+
 int
 main (int argc, char **argv)
 {
@@ -129,5 +242,9 @@ main (int argc, char **argv)
     pn_test_add ("parse_empty_results",     test_parse_empty_results);
     pn_test_add ("parse_hit_without_coords", test_parse_hit_without_coords);
     pn_test_add ("parse_null_root",         test_parse_null_root);
+    pn_test_add ("resolve_found",           test_resolve_found);
+    pn_test_add ("resolve_escapes_city",    test_resolve_escapes_city);
+    pn_test_add ("resolve_failures",        test_resolve_failures);
+    pn_test_add ("resolve_empty_body",      test_resolve_empty_body);
     return pn_test_run ();
 }

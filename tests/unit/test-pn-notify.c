@@ -13,24 +13,96 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* Unit tests for PnNotify.  Receiving is an unconditional outward effect —
- * pn_notify_receive() always calls the org.freedesktop.Notifications
- * "Notify" method on the session bus — and the templated summary/body
- * expansion is inseparable from that D-Bus call (the expand_placeholders
- * helper is static and only ever feeds pn_notify_send).  So these tests
- * NEVER call pn_node_receive_message: doing so would raise a real desktop
- * notification.  What is covered headlessly is everything observable
- * without firing: the full property surface (summary/body/icon/app-name/
- * urgency/timeout/replace) with its template defaults and round-trips, the
- * empty-string normalisation, the urgency enum registration, and the
- * sink shape.  The templating itself is left to the integration layer. */
+/* Unit tests for PnNotify.  Receiving always calls the Notify() method of
+ * org.freedesktop.Notifications on the session bus, which would raise a
+ * real desktop notification.  So this program has its own versions of the
+ * three GIO functions that the node calls for that; they win over those of
+ * the library for libpipnode too, note what would have been shown, and no
+ * bus is ever contacted.  Covered are the property surface with its
+ * defaults and round-trips, the urgency enum, the sink shape, and the
+ * summary and body that the templates give for a message. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
 
 #include "pntest.h"
+#include "pn-flow.h"
 #include "pn-notify.h"
+
+#include <gio/gio.h>
+
+/* ------------------------------------------------------------------ */
+/*  In place of the session bus                                        */
+/* ------------------------------------------------------------------ */
+
+static guint  n_shown;
+static gchar *shown_summary;
+static gchar *shown_body;
+
+static void
+forget_shown (void)
+{
+    n_shown = 0;
+    g_clear_pointer (&shown_summary, g_free);
+    g_clear_pointer (&shown_body,    g_free);
+}
+
+/* A connection that is never set up: it is only passed around. */
+GDBusConnection *
+g_bus_get_sync (GBusType bus_type, GCancellable *cancellable, GError **error)
+{
+    (void) bus_type;
+    (void) cancellable;
+    (void) error;
+    return g_object_new (G_TYPE_DBUS_CONNECTION, NULL);
+}
+
+/* Answers before it returns. */
+void
+g_dbus_connection_call (GDBusConnection     *connection,
+                        const gchar         *bus_name,
+                        const gchar         *object_path,
+                        const gchar         *interface_name,
+                        const gchar         *method_name,
+                        GVariant            *parameters,
+                        const GVariantType  *reply_type,
+                        GDBusCallFlags       flags,
+                        gint                 timeout_msec,
+                        GCancellable        *cancellable,
+                        GAsyncReadyCallback  callback,
+                        gpointer             user_data)
+{
+    (void) bus_name;
+    (void) object_path;
+    (void) interface_name;
+    (void) reply_type;
+    (void) flags;
+    (void) timeout_msec;
+    (void) cancellable;
+
+    forget_shown ();
+    n_shown = 1;
+    PN_CHECK_CMPSTR (method_name, ==, "Notify");
+
+    g_variant_ref_sink (parameters);
+    g_variant_get_child (parameters, 3, "s", &shown_summary);
+    g_variant_get_child (parameters, 4, "s", &shown_body);
+    g_variant_unref (parameters);
+
+    callback (G_OBJECT (connection), NULL, user_data);
+}
+
+GVariant *
+g_dbus_connection_call_finish (GDBusConnection  *connection,
+                               GAsyncResult     *result,
+                               GError          **error)
+{
+    (void) connection;
+    (void) result;
+    (void) error;
+    return g_variant_ref_sink (g_variant_new ("(u)", 7u));
+}
 
 static void
 test_template_defaults (void)
@@ -201,14 +273,113 @@ test_replace_prop_and_sink (void)
     g_object_get (node, "replace", &rep, NULL);
     PN_CHECK (rep == FALSE);
 
-    /* Pure sink: an input port, no output port.  (We assert this rather
-     * than count emits, because receiving would fire a real
-     * notification.) */
+    /* Pure sink: an input port, no output port. */
     PN_CHECK (pn_node_get_has_input (node));
     PN_CHECK_FALSE (pn_node_get_has_output (node));
     PN_CHECK_CMPSTR (pn_node_get_class_name (node), ==, "Notify");
 
     g_object_unref (node);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Templates                                                          */
+/* ------------------------------------------------------------------ */
+
+/* What @node shows for a message about a disk, with @summary and @body as
+ * its templates (NULL: the default). */
+static void
+show (PnNode *node, const gchar *summary, const gchar *body)
+{
+    PnMessage *msg = pn_message_new (NULL, "disk/root");
+
+    pn_message_set_string  (msg, "output",  "92% used\non /");
+    pn_message_set_string  (msg, "host",    "mini \"02\"");
+    pn_message_set_double  (msg, "value",   92.5);
+    pn_message_set_boolean (msg, "success", FALSE);
+
+    if (summary != NULL)
+        g_object_set (node, "summary", summary, NULL);
+    if (body != NULL)
+        g_object_set (node, "body", body, NULL);
+
+    forget_shown ();
+    pn_node_receive_message (node, msg);
+    PN_CHECK_CMPINT (n_shown, ==, 1u);
+    g_object_unref (msg);
+}
+
+static void
+test_templates_default (void)
+{
+    PnNode *node = PN_NODE (pn_notify_new ());
+
+    show (node, NULL, NULL);
+    PN_CHECK_CMPSTR (shown_summary, ==, "disk/root");
+    PN_CHECK_CMPSTR (shown_body,    ==, "92% used\non /");
+
+    g_object_unref (node);
+}
+
+static void
+test_templates_fields (void)
+{
+    PnNode *node = PN_NODE (pn_notify_new ());
+
+    /* Plain text: nothing is quoted or escaped. */
+    show (node, "${data/host}: ${data/value} %",
+                "ok=${data/success} [${topic}] ${data/host}");
+    PN_CHECK_CMPSTR (shown_summary, ==, "mini \"02\": 92.5 %");
+    PN_CHECK_CMPSTR (shown_body, ==, "ok=false [disk/root] mini \"02\"");
+
+    /* No placeholder, and one that is not closed. */
+    show (node, "Disk full", "cost $5 ${data/value");
+    PN_CHECK_CMPSTR (shown_summary, ==, "Disk full");
+    PN_CHECK_CMPSTR (shown_body,    ==, "cost $5 ${data/value");
+
+    g_object_unref (node);
+}
+
+/* A field that the message does not have leaves nothing behind, and the
+ * notification is shown all the same. */
+static void
+test_templates_missing_field (void)
+{
+    PnNode *node = PN_NODE (pn_notify_new ());
+
+    show (node, "${data/nope}", "a${data/no/such}b");
+    PN_CHECK_CMPSTR (shown_summary, ==, "");
+    PN_CHECK_CMPSTR (shown_body,    ==, "ab");
+
+    show (node, "", "");
+    PN_CHECK_CMPSTR (shown_summary, ==, "");
+    PN_CHECK_CMPSTR (shown_body,    ==, "");
+
+    g_object_unref (node);
+}
+
+/* Globals of the document fill in what the message does not have. */
+static void
+test_templates_globals (void)
+{
+    PnFlow *flow = pn_flow_new ();
+    PnNode *node = PN_NODE (pn_notify_new ());
+    GValue  v    = G_VALUE_INIT;
+
+    g_value_init (&v, G_TYPE_STRING);
+    g_value_set_string (&v, "Home");
+    pn_flow_set_global (flow, "site", &v);
+    pn_flow_set_global (flow, "topic", &v);
+    g_value_unset (&v);
+
+    show (node, "${site}", NULL);
+    PN_CHECK_CMPSTR (shown_summary, ==, "");
+
+    pn_flow_add_node (flow, node);
+    show (node, "${site}: ${topic}", NULL);
+    PN_CHECK_CMPSTR (shown_summary, ==, "Home: disk/root");
+
+    g_object_unref (node);
+    g_object_unref (flow);
 }
 
 int
@@ -222,5 +393,9 @@ main (int argc, char **argv)
     pn_test_add ("urgency_enum_registered", test_urgency_enum_registered);
     pn_test_add ("timeout_prop",           test_timeout_prop);
     pn_test_add ("replace_prop_and_sink",  test_replace_prop_and_sink);
+    pn_test_add ("templates_default",      test_templates_default);
+    pn_test_add ("templates_fields",       test_templates_fields);
+    pn_test_add ("templates_missing_field", test_templates_missing_field);
+    pn_test_add ("templates_globals",      test_templates_globals);
     return pn_test_run ();
 }
