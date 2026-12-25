@@ -1518,20 +1518,6 @@
                SelectDevice on it answers true. Check the removal of a single
                row too, and test both.
 
-[ ] 110. Tests on GitHub: two that fail now and then, so that a failed run does
-         not say much. From the runs of 2026-12-25.
-    [x] 110.1.  test-pn-auto-trigger passed all its checks and then crashed:
-               "Resource deadlock avoided" in g_thread_join. It looks as if
-               the worker thread dropped the last reference to the node, so
-               that its dispose waited for the thread it ran on. Find out how,
-               and fix the node, not only the test: a crash like this could
-               happen in the editor too.
-    [ ] 110.2.  test_debug_focus.py: after the click on the first row of the
-               debug pane the node was still outside the visible part of the
-               worksheet. Find out whether the test only looks before the
-               scrolling is done, or the scrolling can really fail to happen,
-               and fix the one that is wrong.
-
 [ ] 111. Meshtastic node: its worker thread hands work to the main thread with
          g_main_context_invoke_full, which runs it on the worker itself while
          no main loop runs. The worker can then drop the last reference to

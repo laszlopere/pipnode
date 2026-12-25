@@ -126,8 +126,11 @@ struct _PnWorksheet
     guint    zoom_anchor_idle_id;
 
     /** The node reveal_node_idle() is to scroll to after the next layout,
-     *  borrowed; cleared when the node is removed first. */
+     *  borrowed; cleared when the node is removed first.  With
+     *  #reveal_center it goes to the middle of the view, otherwise the
+     *  sheet scrolls just enough to show it. */
     PnNode  *reveal_node;
+    gboolean reveal_center;
     guint    reveal_idle_id;
 
     /** Set of currently selected nodes.  Hashed by pointer; each key
@@ -3033,6 +3036,28 @@ draw_wire_pulses (
     }
 }
 
+/** Have reveal_node_idle() scroll to @node after the next layout, or with
+ *  %NULL take back an earlier request. */
+static void
+reveal_after_layout (
+        PnWorksheet *self,
+        PnNode      *node,
+        gboolean     center)
+{
+    /* An idle still waiting belongs to a layout that is over, and would
+     * use up this request before the new one. */
+    if (self->reveal_idle_id != 0)
+    {
+        g_source_remove (self->reveal_idle_id);
+        self->reveal_idle_id = 0;
+    }
+
+    self->reveal_node   = node;
+    self->reveal_center = center;
+    if (node != NULL)
+        gtk_widget_queue_resize (GTK_WIDGET (self));
+}
+
 /** Center @node in the enclosing #GtkScrolledWindow's viewport, when
  *  one exists.  Worksheets are always packed inside a scrolled
  *  window today; the NULL guard is purely defensive so this stays
@@ -3077,6 +3102,16 @@ scroll_to_center_node (
     gtk_adjustment_set_value (vadj, cy - vview / 2.0);
 }
 
+/** Center @node now, and once more after the next layout: when the
+ *  worksheet has just been loaded, or its window just opened, the canvas
+ *  does not reach to the node yet, and the scrolling stops at its edge. */
+static void
+center_node (PnWorksheet *self, PnNode *node)
+{
+    scroll_to_center_node (self, node);
+    reveal_after_layout (self, node, TRUE);
+}
+
 /** Locate the node carrying @uuid via a linear scan of the store
  *  (flows have tens of nodes — a hash index would be premature).
  *  Returns %NULL when no node matches. */
@@ -3118,7 +3153,7 @@ pn_worksheet_focus_node_by_uuid (
     if (node == NULL)
         return;
 
-    scroll_to_center_node (self, node);
+    center_node (self, node);
 
     /* Re-arm the pulse: setting pulse_node and stamping the start
      * time even if a previous pulse is still in flight, so a quick
@@ -5074,7 +5109,7 @@ pn_worksheet_center_on_uuid (PnWorksheet *self,
     if (node == NULL)
         return FALSE;
 
-    scroll_to_center_node (self, node);
+    center_node (self, node);
     return TRUE;
 }
 
@@ -5159,6 +5194,7 @@ pn_worksheet_fit_to_content (PnWorksheet *self)
     if (zoom > PN_ZOOM_MAX) zoom = PN_ZOOM_MAX;
 
     self->zoom = zoom;
+    reveal_after_layout (self, NULL, FALSE);
 
     /* Place the content centre at the viewport centre once the canvas
      * has resized for the new zoom (adjustment uppers grow then), reusing
@@ -5186,6 +5222,8 @@ pn_worksheet_set_scroll (PnWorksheet *self,
     sw = find_scrolled_window (self);
     if (sw == NULL)
         return;
+
+    reveal_after_layout (self, NULL, FALSE);
 
     hadj = gtk_scrolled_window_get_hadjustment (sw);
     vadj = gtk_scrolled_window_get_vadjustment (sw);
@@ -5329,7 +5367,7 @@ find_free_spot (PnWorksheet *self, PnNode *node, PnPoint *out)
     }
 }
 
-/** Idle callback that scrolls just enough to show #reveal_node.  Set by
+/** Idle callback that scrolls to #reveal_node.  Set by
  *  pn_worksheet_size_allocate(): the canvas grows for a node beyond its
  *  edge only in the next layout, which GTK runs from the frame clock, and
  *  until then it cannot be scrolled that far. */
@@ -5343,7 +5381,9 @@ reveal_node_idle (gpointer data)
     self->reveal_idle_id = 0;
     self->reveal_node    = NULL;
 
-    if (node != NULL && sw != NULL)
+    if (node != NULL && self->reveal_center)
+        scroll_to_center_node (self, node);
+    else if (node != NULL && sw != NULL)
     {
         const PnPoint *p = pn_node_get_position (node);
         double         w, h;
@@ -5405,8 +5445,7 @@ pn_worksheet_add_node_at_free_spot (PnWorksheet *self,
     selection_clear (self);
     selection_add   (self, node);
 
-    self->reveal_node = node;
-    gtk_widget_queue_resize (GTK_WIDGET (self));
+    reveal_after_layout (self, node, FALSE);
     return node;
 }
 
