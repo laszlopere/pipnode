@@ -1409,7 +1409,7 @@
                and expected result covering all 26 functions (21 have no
                test), slices, precedence, projections and parse errors; the
                message is serialised after every query.
-    [ ] 103.10. One test that sends NaN, infinity, huge numbers, invalid UTF-8,
+    [x] 103.10. One test that sends NaN, infinity, huge numbers, invalid UTF-8,
                null and empty vectors to every input of every pure node.
     [ ] 103.11. Solar times: compare with published values for Berlin, Auckland,
                Los Angeles and one southern place. Today's test passes even

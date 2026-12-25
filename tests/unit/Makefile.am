@@ -171,6 +171,7 @@ check_PROGRAMS = \
 	test-pn-tasmota-topic \
 	test-pn-node-log \
 	test-pn-node-error \
+	test-pn-odd-input \
 	test-pn-node-collate \
 	test-pn-node-processing \
 	test-pn-tasmota-energy-meter \
@@ -212,6 +213,7 @@ check_PROGRAMS = \
 
 test_pn_node_log_SOURCES     = test-pn-node-log.c     pntest.c pntest.h
 test_pn_node_error_SOURCES   = test-pn-node-error.c   pntest.c pntest.h
+test_pn_odd_input_SOURCES    = test-pn-odd-input.c    pntest.c pntest.h
 test_pn_node_collate_SOURCES = test-pn-node-collate.c pntest.c pntest.h
 test_pn_node_processing_SOURCES = test-pn-node-processing.c pntest.c pntest.h
 test_pn_color_SOURCES        = test-pn-color.c        pntest.c pntest.h
