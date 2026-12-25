@@ -248,6 +248,10 @@ static void       on_flow_sheet_renamed         (PnFlow      *flow,
                                                  gpointer     user_data);
 static void       on_flow_sheets_reordered      (PnFlow      *flow,
                                                  gpointer     user_data);
+static void       on_notebook_page_reordered    (GtkNotebook *notebook,
+                                                 GtkWidget   *page,
+                                                 guint        page_num,
+                                                 gpointer     user_data);
 static void       on_flow_active_sheet_changed  (PnFlow      *flow,
                                                  const gchar *name,
                                                  gpointer     user_data);
@@ -4822,6 +4826,10 @@ on_flow_sheets_reordered (
     const gchar *const  *sheets;
     (void) flow;
 
+    /* The tabs follow the document here: the half-sorted strip in between
+     * must not be taken for a new order. */
+    g_signal_handlers_block_by_func (self->notebook,
+                                     on_notebook_page_reordered, self);
     sheets = pn_flow_get_sheets (self->flow, &n);
     for (i = 0; i < n; i++)
     {
@@ -4831,6 +4839,44 @@ on_flow_sheets_reordered (
         gtk_notebook_reorder_child (GTK_NOTEBOOK (self->notebook),
                                     page, (gint) i);
     }
+    g_signal_handlers_unblock_by_func (self->notebook,
+                                       on_notebook_page_reordered, self);
+}
+
+/** The user dropped the tab of @page in another place: move its sheet
+ *  there in the document too.  The layout tabs are not sheets, so they do
+ *  not count for the place, and moving one changes nothing. */
+static void
+on_notebook_page_reordered (
+        GtkNotebook *notebook,
+        GtkWidget   *page,
+        guint        page_num,
+        gpointer     user_data)
+{
+    PnWindow    *self = PN_WINDOW (user_data);
+    PnWorksheet *ws   = g_object_get_data (G_OBJECT (page), "pn-worksheet");
+    guint        index = 0;
+    guint        i;
+
+    if (ws == NULL)
+        return;
+
+    for (i = 0; i < page_num; i++)
+    {
+        GtkWidget *before = gtk_notebook_get_nth_page (notebook, (gint) i);
+
+        if (g_object_get_data (G_OBJECT (before), "pn-worksheet") != NULL)
+            index++;
+    }
+
+    /* The tabs are in place already.  Sorting them again would push a
+     * layout tab from among the sheets to the end. */
+    g_signal_handlers_block_by_func (self->flow,
+                                     on_flow_sheets_reordered, self);
+    pn_flow_reorder_sheet (self->flow, pn_worksheet_get_sheet_name (ws),
+                           index);
+    g_signal_handlers_unblock_by_func (self->flow,
+                                       on_flow_sheets_reordered, self);
 }
 
 static void
@@ -5076,6 +5122,8 @@ pn_window_constructed (GObject *object)
 
     g_signal_connect (self->notebook, "switch-page",
                       G_CALLBACK (on_notebook_switch_page), self);
+    g_signal_connect (self->notebook, "page-reordered",
+                      G_CALLBACK (on_notebook_page_reordered), self);
 
     /* Build one tab per sheet currently in the flow.  A fresh flow
      * carries exactly one sheet named "Worksheet"; on file load the

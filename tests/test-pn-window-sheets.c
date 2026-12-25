@@ -14,11 +14,11 @@
  */
 
 /* Test for the sheet tabs of the editor window: the menu a right click on
- * a tab opens, and the close button of the tab.
+ * a tab opens, the close button of the tab, and dragging it.
  *
  * The windows, menus and dialogs are real and do show up, but the mouse is
- * not touched: the right click is a made-up event, and a timer answers the
- * dialogs.
+ * not touched: the right click and the drag are made-up events, and a timer
+ * answers the dialogs.
  *
  * Pinned here: renaming, moving and deleting act on the tab clicked, not
  * on the one shown; the tabs, the document and the nodes agree afterwards;
@@ -430,15 +430,20 @@ check_one_step (Fixture *f, const gchar *expected, const gchar *shown)
 /* ---- the tabs ---- */
 
 static GtkWidget *
-find_tab (Fixture *f, const gchar *sheet)
+find_page (Fixture *f, const gchar *title)
 {
     gint i;
 
     for (i = 0; i < gtk_notebook_get_n_pages (f->tabs); i++)
-        if (g_strcmp0 (tab_title (f, i), sheet) == 0)
-            return gtk_notebook_get_tab_label (
-                    f->tabs, gtk_notebook_get_nth_page (f->tabs, i));
-    g_error ("no tab is called %s", sheet);
+        if (g_strcmp0 (tab_title (f, i), title) == 0)
+            return gtk_notebook_get_nth_page (f->tabs, i);
+    g_error ("no tab is called %s", title);
+}
+
+static GtkWidget *
+find_tab (Fixture *f, const gchar *title)
+{
+    return gtk_notebook_get_tab_label (f->tabs, find_page (f, title));
 }
 
 /* The window's menu for the tabs, once a right click opened it. */
@@ -605,6 +610,202 @@ test_move_ends (void)
     teardown (&f);
 }
 
+/* ---- dragging ---- */
+
+static void
+send_mouse (Fixture *f, GdkEventType type, gint x, gint y)
+{
+    GtkWidget *widget = GTK_WIDGET (f->tabs);
+    GdkEvent  *event  = gdk_event_new (type);
+    GdkWindow *window = g_object_ref (gtk_widget_get_window (widget));
+    gint       left, top;
+
+    /* The notebook follows a drag by the place on the screen. */
+    gdk_window_get_origin (window, &left, &top);
+    if (type == GDK_MOTION_NOTIFY)
+    {
+        event->motion.window = window;
+        event->motion.x      = x;
+        event->motion.y      = y;
+        event->motion.x_root = left + x;
+        event->motion.y_root = top + y;
+        event->motion.state  = GDK_BUTTON1_MASK;
+    }
+    else
+    {
+        event->button.window = window;
+        event->button.x      = x;
+        event->button.y      = y;
+        event->button.x_root = left + x;
+        event->button.y_root = top + y;
+        event->button.button = GDK_BUTTON_PRIMARY;
+        event->button.state  = type == GDK_BUTTON_RELEASE ? GDK_BUTTON1_MASK
+                                                          : 0;
+    }
+    gdk_event_set_device (event, gdk_seat_get_pointer (
+            gdk_display_get_default_seat (gtk_widget_get_display (widget))));
+    gtk_widget_event (widget, event);
+    gdk_event_free (event);
+}
+
+/* Do the tabs stand side by side in their order?  A new or moved one does
+ * only after the next layout of the window. */
+static gboolean
+tabs_in_place (Fixture *f)
+{
+    gint end = 0;
+    gint i;
+
+    for (i = 0; i < gtk_notebook_get_n_pages (f->tabs); i++)
+    {
+        GtkWidget     *page = gtk_notebook_get_nth_page (f->tabs, i);
+        GtkAllocation  at;
+
+        gtk_widget_get_allocation (gtk_notebook_get_tab_label (f->tabs, page),
+                                   &at);
+        if (at.x < end || at.width <= 1)
+            return FALSE;
+        end = at.x + at.width;
+    }
+    return TRUE;
+}
+
+static void
+wait_for_tabs (Fixture *f)
+{
+    const gint64 deadline = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+
+    /* The timer of the fixture ends each wait for an event. */
+    settle ();
+    while (!tabs_in_place (f) && g_get_monotonic_time () < deadline)
+        gtk_main_iteration ();
+    PN_CHECK (tabs_in_place (f));
+}
+
+/* Drags the tab called @tab over the one called @over, to the far side of
+ * it, and drops it there. */
+static void
+drag_tab (Fixture *f, const gchar *tab, const gchar *over)
+{
+    GtkAllocation from, to;
+    gint          x, y, end;
+
+    wait_for_tabs (f);
+    gtk_widget_get_allocation (find_tab (f, tab), &from);
+    gtk_widget_get_allocation (find_tab (f, over), &to);
+    x   = from.x + from.width / 2;
+    y   = from.y + from.height / 2;
+    end = to.x > from.x ? to.x + to.width - 1 : to.x + 1;
+
+    send_mouse (f, GDK_BUTTON_PRESS, x, y);
+    send_mouse (f, GDK_MOTION_NOTIFY, (x + end) / 2, y);
+    send_mouse (f, GDK_MOTION_NOTIFY, end, y);
+    send_mouse (f, GDK_BUTTON_RELEASE, end, y);
+    settle ();
+}
+
+/* The titles of all tabs in order: "A,B,C". */
+static void
+check_tabs (Fixture *f, const gchar *expected)
+{
+    GString *text = g_string_new (NULL);
+    gint     i;
+
+    for (i = 0; i < gtk_notebook_get_n_pages (f->tabs); i++)
+        g_string_append_printf (text, "%s%s", i > 0 ? "," : "",
+                                tab_title (f, i));
+    PN_CHECK_CMPSTR (text->str, ==, expected);
+    g_string_free (text, TRUE);
+}
+
+/* A drag shows the sheet dragged. */
+static void
+test_drag (void)
+{
+    static const struct
+    {
+        const gchar *sheet, *over, *expected;
+    } cases[] = {
+        { "A", "B", "B:b1,b2 A:a1,a2 C:c1,c2" },
+        { "A", "C", "B:b1,b2 C:c1,c2 A:a1,a2" },
+        { "B", "A", "B:b1,b2 A:a1,a2 C:c1,c2" },
+        { "C", "A", "C:c1,c2 A:a1,a2 B:b1,b2" },
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        Fixture f;
+
+        setup (&f);
+        pn_flow_set_active_sheet (f.flow, cases[i].sheet);
+        forget_changes (&f);
+        drag_tab (&f, cases[i].sheet, cases[i].over);
+        check_sheets (&f, cases[i].expected, cases[i].sheet);
+        PN_CHECK (pn_flow_is_modified (f.flow));
+        teardown (&f);
+    }
+}
+
+/* The layout tabs stay where the user put them, and only the order of the
+ * sheets among themselves goes into the document. */
+static void
+test_drag_layouts (void)
+{
+    static const struct
+    {
+        const gchar *tab, *over, *tabs, *expected;
+        gboolean     modified;
+    } steps[] = {
+        /* A layout between the sheets is no change of the document. */
+        { "Panel Applet",   "B", "A,Panel Applet,B,C,Desktop Layout",
+          "A:a1,a2 B:b1,b2 C:c1,c2", FALSE },
+        { "Desktop Layout", "C", "A,Panel Applet,B,Desktop Layout,C",
+          "A:a1,a2 B:b1,b2 C:c1,c2", FALSE },
+        /* Nor is a sheet that only passes a layout. */
+        { "A", "Panel Applet",   "Panel Applet,A,B,Desktop Layout,C",
+          "A:a1,a2 B:b1,b2 C:c1,c2", FALSE },
+        { "C", "B",              "Panel Applet,A,C,B,Desktop Layout",
+          "A:a1,a2 C:c1,c2 B:b1,b2", TRUE },
+        { "A", "Desktop Layout", "Panel Applet,C,B,Desktop Layout,A",
+          "C:c1,c2 B:b1,b2 A:a1,a2", TRUE },
+        { "A", "Panel Applet",   "A,Panel Applet,C,B,Desktop Layout",
+          "A:a1,a2 C:c1,c2 B:b1,b2", TRUE },
+    };
+    Fixture f;
+    guint   i;
+
+    setup (&f);
+    pn_flow_set_panel_editor_open (f.flow, TRUE);
+    pn_flow_set_desktop_editor_open (f.flow, TRUE);
+    settle ();
+    check_tabs (&f, "A,B,C,Panel Applet,Desktop Layout");
+
+    for (i = 0; i < G_N_ELEMENTS (steps); i++)
+    {
+        PnFlow *copy = pn_flow_new ();
+        gchar  *json, *text;
+
+        /* Shown before the drag, as that is no change to look for. */
+        gtk_notebook_set_current_page (f.tabs, gtk_notebook_page_num (
+                f.tabs, find_page (&f, steps[i].tab)));
+        forget_changes (&f);
+        drag_tab (&f, steps[i].tab, steps[i].over);
+
+        check_tabs (&f, steps[i].tabs);
+        PN_CHECK_CMPINT (pn_flow_is_modified (f.flow), ==,
+                         steps[i].modified);
+        json = pn_flow_to_string (f.flow);
+        PN_CHECK (pn_flow_load_from_data (copy, json, NULL));
+        text = describe_flow (copy);
+        PN_CHECK_CMPSTR (text, ==, steps[i].expected);
+        g_free (text);
+        g_free (json);
+        g_object_unref (copy);
+    }
+    teardown (&f);
+}
+
 /* ---- deleting ---- */
 
 typedef void (*DeleteFunc) (Fixture *f, const gchar *sheet);
@@ -732,6 +933,8 @@ main (int argc, char **argv)
     pn_test_add ("rename_refused",   test_rename_refused);
     pn_test_add ("move",             test_move);
     pn_test_add ("move_ends",        test_move_ends);
+    pn_test_add ("drag",             test_drag);
+    pn_test_add ("drag_layouts",     test_drag_layouts);
     pn_test_add ("delete",           test_delete);
     pn_test_add ("delete_cancelled", test_delete_cancelled);
     pn_test_add ("delete_last",      test_delete_last);
