@@ -58,6 +58,7 @@ tests/__pycache__/
 /tests/test-pn-examples
 /tests/test-pn-recovery
 /tests/test-pn-window-save
+/tests/test-pn-window-sheets
 /tests/test-pn-window-undo
 /tests/test-pn-worksheet-select
 

@@ -45,7 +45,7 @@ PYTHON_TESTS = \
 TESTS = $(PYTHON_TESTS) $(check_PROGRAMS)
 
 # These drive the worksheet, the palette and the editor window in process.
-# Only test-pn-window-save and test-pn-window-undo show windows, but GTK
+# Only the tests of the window (test-pn-window-*) show windows, but GTK
 # wants a display for all, so they are not among the unit tests; without a
 # display they report themselves as skipped.  test-pn-recovery
 # needs none, and could be a unit test too.  test-pn-examples needs none
@@ -55,6 +55,7 @@ check_PROGRAMS = \
 	test-pn-palette-add \
 	test-pn-recovery \
 	test-pn-window-save \
+	test-pn-window-sheets \
 	test-pn-window-undo \
 	test-pn-worksheet-select
 
@@ -109,6 +110,9 @@ WINDOW_CPPFLAGS = \
 
 test_pn_window_save_SOURCES  = test-pn-window-save.c $(WINDOW_SOURCES)
 test_pn_window_save_CPPFLAGS = $(WINDOW_CPPFLAGS)
+
+test_pn_window_sheets_SOURCES  = test-pn-window-sheets.c $(WINDOW_SOURCES)
+test_pn_window_sheets_CPPFLAGS = $(WINDOW_CPPFLAGS)
 
 test_pn_window_undo_SOURCES  = test-pn-window-undo.c $(WINDOW_SOURCES)
 test_pn_window_undo_CPPFLAGS = $(WINDOW_CPPFLAGS)

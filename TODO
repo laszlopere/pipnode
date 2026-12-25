@@ -1502,7 +1502,7 @@
                dialog edit is one step.
     [x] 107.6.  Tests of the Devices D-Bus interface (none of its 9 methods is
                tested), with a made-up provider from a test plugin.
-    [ ] 107.7.  Tests of the sheet tabs: rename, move, delete, and refusing to
+    [x] 107.7.  Tests of the sheet tabs: rename, move, delete, and refusing to
                delete the last sheet.
     [ ] 107.8.  After 107.4: move the hit tests and the search for a free spot
                out of pn-worksheet.c, so that unit tests can reach them.
