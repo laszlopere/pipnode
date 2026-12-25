@@ -51,6 +51,19 @@
 #define CHILD_SECONDS 60
 #define CHILD_MEMORY  ((rlim_t) 2 * 1024 * 1024 * 1024)
 
+/* AddressSanitizer reserves terabytes of address space, so a limit on that
+ * would end every child at once.  It limits the size of a single allocation
+ * itself instead. */
+#ifdef __SANITIZE_ADDRESS__
+const char *__asan_default_options (void);
+
+const char *
+__asan_default_options (void)
+{
+    return "max_allocation_size_mb=2048";
+}
+#endif
+
 /* ------------------------------------------------------------------ */
 /*  The nodes                                                          */
 /* ------------------------------------------------------------------ */
@@ -490,7 +503,9 @@ run_node (GType type, OddClass class)
 static pid_t
 start_node (GType type, OddClass class)
 {
+#ifndef __SANITIZE_ADDRESS__
     const struct rlimit memory  = { CHILD_MEMORY, CHILD_MEMORY };
+#endif
     const struct rlimit no_core = { 0, 0 };
     pid_t               pid;
 
@@ -501,7 +516,9 @@ start_node (GType type, OddClass class)
     if (pid > 0)
         return pid;
 
+#ifndef __SANITIZE_ADDRESS__
     setrlimit (RLIMIT_AS, &memory);
+#endif
     setrlimit (RLIMIT_CORE, &no_core);
     alarm (CHILD_SECONDS);
     g_log_set_always_fatal (g_log_set_always_fatal (G_LOG_FATAL_MASK) |

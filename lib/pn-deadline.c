@@ -17,6 +17,7 @@
 #include "config.h"
 #endif
 
+#include <math.h>
 #include <stdio.h>      /* sscanf */
 #include <json-glib/json-glib.h>
 
@@ -99,7 +100,8 @@ resolve_offset_minutes (PnDeadline *self, PnMessage *message)
 /* ------------------------------------------------------------------ */
 
 /* Read the incoming "now" instant from data.value.  Accepts a double
- * or an int64 (the Clock emits a double; both decode the same epoch). */
+ * or an int64 (the Clock emits a double; both decode the same epoch).
+ * NaN and infinity are no instant. */
 static gboolean
 read_value (PnMessage *message, gdouble *out)
 {
@@ -114,7 +116,7 @@ read_value (PnMessage *message, gdouble *out)
         return FALSE;
 
     *out = json_node_get_double (node);
-    return TRUE;
+    return isfinite (*out);
 }
 
 /* Parse a "yyyy-mm-dd hh:MM:ss" wall-clock string interpreted at the
@@ -162,9 +164,10 @@ pn_deadline_receive (PnNode *node, PnMessage *message)
     if (!parse_target_epoch (self->target, off_min, &target_epoch))
         return;   /* unparseable target — stay silent */
 
-    /* Seconds remaining: counts down to 0 at the target, then negative. */
+    /* Whole seconds remaining: counts down to 0 at the target, then
+     * negative.  As doubles, since a huge "now" does not fit an integer. */
     pn_message_set_double (message, "value",
-                           (gdouble) (target_epoch - (gint64) now_epoch));
+                           (gdouble) target_epoch - trunc (now_epoch));
     pn_node_emit_message (node, message);
 }
 

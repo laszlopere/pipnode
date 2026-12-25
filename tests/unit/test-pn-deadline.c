@@ -81,6 +81,29 @@ epoch_utc (gint y, gint mo, gint d, gint h, gint mi, gint s)
     return e;
 }
 
+/* NaN and infinity are no instant: nothing is sent.  A huge finite one is
+ * far after the target. */
+static void
+test_odd_instants (void)
+{
+    Recorder rec;
+    PnNode  *node = make_node ("2030-01-01 00:00:00",
+                               "UTC — Coordinated Universal Time", &rec);
+
+    feed (node, NAN);
+    feed (node, INFINITY);
+    feed (node, -INFINITY);
+    PN_CHECK_CMPINT (rec.count, ==, 0);
+
+    feed (node, 1e300);
+    feed (node, -1e300);
+    PN_CHECK_CMPINT (rec.count, ==, 2);
+    PN_CHECK (rec.seen[0] == -1e300);
+    PN_CHECK (rec.seen[1] == 1e300);
+
+    g_object_unref (node);
+}
+
 /* A future target in UTC: feeding a "now" one hour earlier than the
  * target yields exactly 3600 seconds remaining. */
 static void
@@ -357,6 +380,7 @@ main (int argc, char **argv)
     pn_test_add ("empty_tz_is_gmt",     test_empty_timezone_is_gmt);
     pn_test_add ("negative_after",      test_negative_after_target);
     pn_test_add ("bad_input_silent",    test_bad_input_silent);
+    pn_test_add ("odd_instants",        test_odd_instants);
     pn_test_add ("default_timezone_is_not_set",
                  test_default_timezone_is_not_set);
     pn_test_add ("not_set_uses_message_abbreviation",

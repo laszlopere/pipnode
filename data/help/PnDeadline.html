@@ -17,7 +17,8 @@
 Reports how far away a fixed point in time is. Each incoming message
 must carry a numeric <code>value</code> holding the current instant as
 a Unix epoch &mdash; exactly what the <a href="PnRtc.html">Clock</a>
-node emits. The node interprets its configured <code>target</code>
+node emits; a message without one, or with NaN or infinity, is not
+forwarded. The node interprets its configured <code>target</code>
 wall-clock time in the selected <code>timezone</code>, converts it to a
 Unix epoch, and forwards the message with <code>value</code> rewritten
 to the <strong>seconds remaining</strong>,
