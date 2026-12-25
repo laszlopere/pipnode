@@ -120,6 +120,10 @@ def node_count(bus) -> int:
     return ws(bus, "GetNodeCount", None, "(u)").unpack()[0]
 
 
+def wire_count(bus) -> int:
+    return ws(bus, "GetWireCount", None, "(u)").unpack()[0]
+
+
 def sheets(bus) -> list[str]:
     return ed(bus, "ListSheets", None, "(as)").unpack()[0]
 
@@ -213,6 +217,9 @@ def run_test() -> None:
             fail(f"SetWorksheetJson should have left 1 node, got "
                  f"{node_count(bus)}")
 
+        if wire_count(bus) != 0:
+            fail("SetWorksheetJson left the wires of the replaced nodes")
+
         # A malformed SetWorksheetJson must be rejected and change nothing.
         expect(bus, ED_IFACE, "SetWorksheetJson",
                GLib.Variant("(s)", ("{ broken",)), None, ERR + "Failed")
@@ -254,9 +261,18 @@ def run_test() -> None:
         expect(bus, ED_IFACE, "RenameSheet",
                GLib.Variant("(ss)", ("Ghost", "X")), None, ERR + "SheetNotFound")
 
+        # The sheet goes with its nodes and their wires; the 2 nodes and
+        # the wire of the first sheet stay.
+        ed(bus, "SetWorksheetJson", GLib.Variant("(s)", (sheet_json,)))
+        if (node_count(bus), wire_count(bus)) != (4, 2):
+            fail(f"expected 4 nodes and 2 wires before RemoveSheet, got "
+                 f"{node_count(bus)} and {wire_count(bus)}")
         ed(bus, "RemoveSheet", GLib.Variant("(s)", ("Rules",)))
         if "Rules" in sheets(bus):
             fail("RemoveSheet did not drop the sheet")
+        if (node_count(bus), wire_count(bus)) != (2, 1):
+            fail(f"expected 2 nodes and 1 wire after RemoveSheet, got "
+                 f"{node_count(bus)} and {wire_count(bus)}")
         expect(bus, ED_IFACE, "RemoveSheet",
                GLib.Variant("(s)", ("Ghost",)), None, ERR + "SheetNotFound")
         # Cannot remove the last remaining sheet.
@@ -265,8 +281,11 @@ def run_test() -> None:
                GLib.Variant("(s)", (only,)), None, ERR + "BadPropertyValue")
 
         # IsModified / Save / SaveAs / Open / GetCurrentPath.
+        # With the extra sheet gone the document is as it was loaded, so
+        # it takes an edit that stays to make it a modified one.
+        ws(bus, "MoveNode", GLib.Variant("(sdd)", (a, 140.0, 120.0)), None)
         if not ed(bus, "IsModified", None, "(b)").unpack()[0]:
-            fail("document should read modified after all those edits")
+            fail("document should read modified after an edit")
         # No path yet -> Save fails, SaveAs adopts a path.
         expect(bus, ED_IFACE, "Save", None, None, ERR + "Failed")
         path = os.path.join(tmpdir, "doc.json")

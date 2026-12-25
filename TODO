@@ -1341,7 +1341,7 @@
 
 [ ] 102. Document core: data loss in saving, loading, undo and the credentials
          file. From the unit test review of 2026-12-24.
-    [ ] 102.1.  Deleting a sheet leaves the wires of its nodes. They keep the
+    [x] 102.1.  Deleting a sheet leaves the wires of its nodes. They keep the
                nodes alive, so an Auto Injector on a deleted sheet goes on
                sending, and the dangling wires are saved to the file. Check
                the sheet replacement over D-Bus as well.

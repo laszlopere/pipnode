@@ -3908,27 +3908,16 @@ wire_exists (
 /* ------------------------------------------------------------------ */
 
 /** Drop @node from the worksheet, removing every wire that references
- *  it as either source or target.  Wires are scanned back-to-front so
- *  index shifts during removal stay benign. */
+ *  it as either source or target. */
 void
 pn_worksheet_delete_node (
         PnWorksheet *self,
         PnNode      *node)
 {
-    gint i;
-
     g_return_if_fail (PN_IS_WORKSHEET (self));
     g_return_if_fail (PN_IS_NODE (node));
 
-    for (i = (gint) pn_wire_store_get_length (self->wires) - 1; i >= 0; i--)
-    {
-        PnWire *wire = pn_wire_store_get_wire (self->wires, (guint) i);
-        if (pn_wire_get_source (wire) == node ||
-            pn_wire_get_target (wire) == node)
-            pn_wire_store_remove (self->wires, wire);
-    }
-
-    pn_node_store_remove (self->nodes, node);
+    pn_flow_remove_node (self->flow, node);
 }
 
 /* Thaw the history freeze a property dialog opened, once it is gone. */

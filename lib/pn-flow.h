@@ -79,6 +79,17 @@ void         pn_flow_clear          (PnFlow *self);
 void         pn_flow_add_node       (PnFlow *self, PnNode *node);
 
 /**
+ * pn_flow_remove_node:
+ * @self: the flow
+ * @node: (transfer none): node to drop
+ *
+ * Removes @node from the flow together with every wire that starts or
+ * ends at it.  A wire holds a reference on both of its nodes, so one
+ * left behind would keep the removed node alive and running.
+ */
+void         pn_flow_remove_node    (PnFlow *self, PnNode *node);
+
+/**
  * pn_flow_load_from_file:
  * @self: the flow
  * @path: filesystem path of a JSON worksheet
@@ -535,9 +546,8 @@ gboolean pn_flow_add_sheet (PnFlow *self, const gchar *name);
  * @self: the flow
  * @name: name of the sheet to drop
  *
- * Removes every node tagged with @name (which transitively removes any
- * incident wires via the existing node-store signals) and then drops
- * the sheet entry itself.  Returns %FALSE when @name is the only sheet
+ * Removes every node tagged with @name, together with every wire that
+ * starts or ends at one of them, and then drops the sheet entry itself.  Returns %FALSE when @name is the only sheet
  * left or is not a known sheet — a flow always carries at least one
  * sheet.  When the removed sheet was active the active sheet shifts to
  * the neighbour on its right (or left, when removing the last one).

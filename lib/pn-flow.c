@@ -2548,6 +2548,27 @@ pn_flow_add_node (PnFlow *self, PnNode *node)
     pn_node_store_add (self->nodes, node);
 }
 
+void
+pn_flow_remove_node (PnFlow *self, PnNode *node)
+{
+    gint i;
+
+    g_return_if_fail (PN_IS_FLOW (self));
+    g_return_if_fail (PN_IS_NODE (node));
+
+    /* Back to front, so index shifts during removal stay benign. */
+    for (i = (gint) pn_wire_store_get_length (self->wires) - 1; i >= 0; i--)
+    {
+        PnWire *wire = pn_wire_store_get_wire (self->wires, (guint) i);
+
+        if (pn_wire_get_source (wire) == node ||
+            pn_wire_get_target (wire) == node)
+            pn_wire_store_remove (self->wires, wire);
+    }
+
+    pn_node_store_remove (self->nodes, node);
+}
+
 const gchar *const *
 pn_flow_get_sheets (PnFlow *self, guint *out_n)
 {
@@ -2647,7 +2668,7 @@ pn_flow_remove_sheet (PnFlow *self, const gchar *name)
         }
     }
     for (i = 0; i < victims->len; i++)
-        pn_node_store_remove (self->nodes, victims->pdata[i]);
+        pn_flow_remove_node (self, victims->pdata[i]);
     g_ptr_array_unref (victims);
 
     was_active = (g_strcmp0 (self->active_sheet, name) == 0);

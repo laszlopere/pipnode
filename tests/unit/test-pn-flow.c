@@ -29,6 +29,7 @@
 #include "pn-flow.h"
 #include "pn-node.h"
 #include "pn-inject.h"
+#include "pn-auto-injector.h"
 #include "pn-graph.h"
 #include "pn-subst.h"
 #include "pn-expression2.h"
@@ -2150,6 +2151,77 @@ test_save_link_loop (void)
     g_free (dir);
 }
 
+/* Put the new @node on @sheet of @flow.  The flow holds the only
+ * reference; @out is cleared when the node is freed. */
+static void
+add_watched (PnFlow *flow, const gchar *sheet, PnNode *node, PnNode **out)
+{
+    pn_node_set_worksheet (node, sheet);
+    pn_flow_add_node (flow, node);
+    *out = node;
+    g_object_add_weak_pointer (G_OBJECT (node), (gpointer *) out);
+    g_object_unref (node);
+}
+
+static void
+add_wire (PnFlow *flow, PnNode *source, PnNode *target)
+{
+    PnWire *wire = pn_wire_new (source, target);
+
+    pn_wire_store_add (pn_flow_get_wires (flow), wire);
+    g_object_unref (wire);
+}
+
+/* A sheet takes its nodes and all their wires with it, also a wire that
+ * leads to another sheet or comes from there; the nodes are freed, so
+ * their timers stop.  What is on the other sheets stays. */
+static void
+test_remove_sheet_drops_wires (void)
+{
+    PnFlow      *flow = pn_flow_new ();
+    PnWireStore *wires = pn_flow_get_wires (flow);
+    const gchar *first = pn_flow_get_sheets (flow, NULL)[0];
+    PnNode      *kept_a, *kept_b, *gone_a, *gone_b;
+    gchar       *json;
+
+    PN_CHECK (pn_flow_add_sheet (flow, "Extra"));
+    add_watched (flow, first,   PN_NODE (pn_auto_injector_new ()), &kept_a);
+    add_watched (flow, "Extra", PN_NODE (pn_auto_injector_new ()), &gone_a);
+    add_watched (flow, first,   PN_NODE (pn_delay_new ()), &kept_b);
+    add_watched (flow, "Extra", PN_NODE (pn_delay_new ()), &gone_b);
+
+    add_wire (flow, gone_a, gone_b);
+    add_wire (flow, kept_a, kept_b);
+    add_wire (flow, gone_a, kept_b);
+    add_wire (flow, kept_a, gone_b);
+    add_wire (flow, gone_b, gone_b);
+
+    PN_CHECK (pn_flow_remove_sheet (flow, "Extra"));
+
+    PN_CHECK (gone_a == NULL);
+    PN_CHECK (gone_b == NULL);
+    PN_CHECK (kept_a != NULL);
+    PN_CHECK (kept_b != NULL);
+    PN_CHECK_CMPINT (pn_node_store_get_length (pn_flow_get_nodes (flow)),
+                     ==, 2u);
+    PN_CHECK_CMPINT (pn_wire_store_get_length (wires), ==, 1u);
+    PN_CHECK (pn_wire_get_source (pn_wire_store_get_wire (wires, 0))
+              == kept_a);
+    PN_CHECK (pn_wire_get_target (pn_wire_store_get_wire (wires, 0))
+              == kept_b);
+
+    /* What is saved loads again without a complaint. */
+    json = pn_flow_to_string (flow);
+    g_object_unref (flow);
+    flow = pn_flow_new ();
+    PN_CHECK (pn_flow_load_from_data (flow, json, NULL));
+    PN_CHECK_CMPINT (n_problems (flow), ==, 0u);
+    PN_CHECK_CMPINT (pn_wire_store_get_length (pn_flow_get_wires (flow)),
+                     ==, 1u);
+    g_free (json);
+    g_object_unref (flow);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2205,5 +2277,6 @@ main (int argc, char **argv)
     pn_test_add ("save_keeps_mode",       test_save_keeps_mode);
     pn_test_add ("save_through_links",    test_save_through_links);
     pn_test_add ("save_link_loop",        test_save_link_loop);
+    pn_test_add ("remove_sheet_wires",    test_remove_sheet_drops_wires);
     return pn_test_run ();
 }

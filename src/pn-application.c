@@ -3046,8 +3046,7 @@ editor_replace_active_sheet (PnFlow      *flow,
         g_object_unref (parser);
     }
 
-    /* Drop the current sheet's nodes (incident wires cascade away via the
-     * node-store's "node-removed" signal). */
+    /* Drop the current sheet's nodes and the wires attached to them. */
     doomed = g_ptr_array_new ();
     n = pn_node_store_get_length (nodes);
     for (i = 0; i < n; i++)
@@ -3057,7 +3056,7 @@ editor_replace_active_sheet (PnFlow      *flow,
             g_ptr_array_add (doomed, node);
     }
     for (i = 0; i < doomed->len; i++)
-        pn_node_store_remove (nodes, doomed->pdata[i]);
+        pn_flow_remove_node (flow, doomed->pdata[i]);
     g_ptr_array_unref (doomed);
 
     {
