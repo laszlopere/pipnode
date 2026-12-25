@@ -1447,10 +1447,14 @@ speed_flag_piper (double speed)
     /* piper accepts --length-scale FLOAT.  The flag is the INVERSE
      * of speed: smaller length-scale → faster speech.  A 1.0 speed
      * (== default) skips the flag entirely so users without rate
-     * customisation see the unmodified piper command line. */
+     * customisation see the unmodified piper command line.  The number
+     * has a decimal point in every locale, which piper expects. */
     if (speed == 1.0)
         return g_strdup ("");
-    return g_strdup_printf ("--length-scale %.3f", 1.0 / speed);
+
+    gchar scale[G_ASCII_DTOSTR_BUF_SIZE];
+    g_ascii_formatd (scale, sizeof scale, "%.3f", 1.0 / speed);
+    return g_strdup_printf ("--length-scale %s", scale);
 }
 
 static gchar *
@@ -1474,7 +1478,10 @@ speed_flag_flite (double speed)
      * line stays minimal. */
     if (speed == 1.0)
         return g_strdup ("");
-    return g_strdup_printf ("--setf duration_stretch=%.3f", 1.0 / speed);
+
+    gchar stretch[G_ASCII_DTOSTR_BUF_SIZE];
+    g_ascii_formatd (stretch, sizeof stretch, "%.3f", 1.0 / speed);
+    return g_strdup_printf ("--setf duration_stretch=%s", stretch);
 }
 
 /** Run @cmdline, capture its stdout, and return it as a newly-

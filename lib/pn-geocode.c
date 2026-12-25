@@ -115,7 +115,8 @@ pn_geocode_parse (JsonObject      *root,
     }
 
     results = json_node_get_array (rn);
-    hit     = json_array_get_object_element (results, 0);
+    rn      = json_array_get_element (results, 0);
+    hit     = JSON_NODE_HOLDS_OBJECT (rn) ? json_node_get_object (rn) : NULL;
     lat     = obj_number (hit, "latitude",  (gdouble) NAN);
     lon     = obj_number (hit, "longitude", (gdouble) NAN);
 
