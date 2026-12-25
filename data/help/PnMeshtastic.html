@@ -44,7 +44,8 @@ node table, falling back to the hex id),
 <code>data.hop_limit</code>, <code>data.hop_start</code>,
 <code>data.broadcast</code>, and <code>data.success = true</code>.
 On a connection error a single message with
-<code>data.success = false</code> and <code>data.error = "&hellip;"</code>
+<code>data.success = false</code> and the reason in both
+<code>data.output</code> and <code>data.error</code>
 is emitted before the worker exits.
 </p>
 <p>

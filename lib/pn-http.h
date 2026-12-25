@@ -112,14 +112,15 @@ struct _PnHttpClass
      * @body:        (nullable): the response body (never %NULL when @ok,
      *               but may be the empty string)
      * @error:       (nullable): a one-line transport-error description
-     *               when !@ok (DNS / connect / timeout), else %NULL
+     *               when !@ok (invalid URL / DNS / connect / timeout),
+     *               else %NULL
      *
      * Build the outgoing #PnMessage from the response and pass it to
      * pn_auto_trigger_emit_on_main().  Called on the worker thread.
      *
      * The default implementation emits the standard HTTP fields:
      * "url", "success", "status" (when known), and "output" (the
-     * response body).
+     * response body, or the reason when no response arrived).
      */
     void (*emit_message) (PnHttp      *self,
                           gboolean     ok,

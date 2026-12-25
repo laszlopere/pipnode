@@ -1230,6 +1230,7 @@ emit_error_message (PnMeshtastic *self, const gchar *reason)
 {
     PnMessage *msg = pn_message_new (PN_NODE (self), NULL);
     pn_message_set_boolean (msg, "success", FALSE);
+    pn_message_set_string  (msg, "output",  reason);
     pn_message_set_string  (msg, "error",   reason);
     pn_message_set_string  (msg, "device",
                             self->device != NULL ? self->device : "");

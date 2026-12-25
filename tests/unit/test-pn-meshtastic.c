@@ -37,6 +37,8 @@
  *     broadcast), sender + channel names resolve from the live session
  *     and fall back to the hex id / absent member when unknown, and a
  *     non-text packet is dropped;
+ *   - the message of a connection failure: the reason in both `output`
+ *     and `error`;
  *   - malformed input: length prefixes that run past the frame, up to
  *     ones that would wrap the read position, end the parse of both the
  *     live and the handshake frame handler at every nesting level.
@@ -556,6 +558,38 @@ test_handshake_collects (void)
     mesh_session_clear (&session);
 }
 
+/* A connection failure is reported downstream with a readable `output`,
+ * like that of any other node, besides `error`. */
+static void
+test_failure_message_bag (void)
+{
+    PnMeshtastic *self = pn_meshtastic_new ();
+    JsonObject   *data;
+
+    /* Not disabled, for a disabled node emits nothing; without a device
+     * no worker starts either. */
+    g_signal_connect (self, "message", G_CALLBACK (on_message), NULL);
+    reset_capture ();
+
+    emit_error_message (self, "serial port hung up");
+    drain_main ();
+
+    PN_CHECK_CMPINT (g_emits, ==, 1u);
+    PN_CHECK (g_captured != NULL);
+    if (g_captured != NULL)
+    {
+        data = pn_message_get_data (g_captured);
+        PN_CHECK_FALSE (json_object_get_boolean_member (data, "success"));
+        PN_CHECK_CMPSTR (json_object_get_string_member (data, "output"), ==,
+                         "serial port hung up");
+        PN_CHECK_CMPSTR (json_object_get_string_member (data, "error"), ==,
+                         "serial port hung up");
+    }
+
+    reset_capture ();
+    g_object_unref (self);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -573,6 +607,9 @@ main (int argc, char **argv)
     pn_test_add ("rx_text_message_bag",    test_rx_text_message_bag);
     pn_test_add ("rx_fallback_no_session", test_rx_fallback_no_session);
     pn_test_add ("rx_non_text_dropped",    test_rx_non_text_dropped);
+
+    /* Connection failure -> PnMessage bag */
+    pn_test_add ("failure_message_bag",    test_failure_message_bag);
 
     /* Handshake frames + malformed length prefixes */
     pn_test_add ("handshake_collects",     test_handshake_collects);

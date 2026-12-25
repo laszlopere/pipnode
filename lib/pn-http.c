@@ -211,14 +211,24 @@ default_emit_message (
     gboolean       success = ok && http_status >= 200 && http_status < 300;
     PnMessage     *msg;
 
-    (void) error;
-
     msg = pn_message_new (node, NULL);
     pn_message_set_string  (msg, "url",     url ? url : "");
     pn_message_set_boolean (msg, "success", success);
     if (http_status > 0)
         pn_message_set_int (msg, "status", http_status);
-    pn_message_set_string (msg, "output", body ? body : "");
+    if (ok)
+    {
+        pn_message_set_string (msg, "output", body ? body : "");
+    }
+    else
+    {
+        /* No response, so no body to show: the reason takes its place. */
+        gchar *failure = g_strdup_printf ("Request failed: %s",
+                                          error ? error : "unknown error");
+
+        pn_message_set_string (msg, "output", failure);
+        g_free (failure);
+    }
 
     pn_auto_trigger_emit_on_main (trigger, msg);
 
