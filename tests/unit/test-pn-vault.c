@@ -445,6 +445,46 @@ test_broken_file_kept (void)
     }
 }
 
+/* A file that was cut off, as by a full disk, is broken wherever the cut is:
+ * none of it is taken for the whole, and the rest that is there is kept. */
+static void
+test_cut_off_file (void)
+{
+    gchar     *path = tmp_file ("cut.json");
+    gchar     *kept = tmp_file ("cut.json.broken");
+    PnVault   *v    = pn_vault_new_for_path (path);
+    PnProfile *p    = pn_vault_create_profile (v, "test-broker", "Home");
+    gchar     *text = NULL;
+    gsize      length = 0;
+    gsize      cut;
+
+    pn_profile_set_field (p, "password", "s3cr3t");
+    g_object_unref (v);
+    PN_CHECK (g_file_get_contents (path, &text, &length, NULL));
+    g_strchomp (text);
+    length = strlen (text);
+    PN_CHECK (length > 0);
+
+    for (cut = 1; cut < length; cut++)
+    {
+        gchar *part = g_strndup (text, cut);
+
+        g_file_set_contents (path, part, -1, NULL);
+        v = pn_vault_new_for_path (path);
+        PN_CHECK (pn_vault_get_profile (v, "home") == NULL);
+        check_problem (v, "not valid JSON");
+        pn_vault_create_profile (v, "test-broker", "New");
+        g_object_unref (v);
+        check_content (kept, part);
+        PN_CHECK_CMPINT (g_unlink (kept), ==, 0);
+        g_free (part);
+    }
+
+    g_free (text);
+    g_free (kept);
+    g_free (path);
+}
+
 /* A second broken file does not replace the one kept before. */
 static void
 test_broken_file_twice (void)
@@ -555,6 +595,7 @@ main (int argc, char **argv)
     pn_test_add ("roundtrip", test_roundtrip);
     pn_test_add ("default_profile", test_default_profile);
     pn_test_add ("broken_file_kept", test_broken_file_kept);
+    pn_test_add ("cut_off_file", test_cut_off_file);
     pn_test_add ("broken_file_twice", test_broken_file_twice);
     pn_test_add ("broken_file_stuck", test_broken_file_stuck);
     pn_test_add ("empty_file", test_empty_file);

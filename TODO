@@ -1371,7 +1371,7 @@
     [x] 102.11. Undo history: a redo while an edit is not yet committed drops
                that edit; a save during a drag and then an undo reports the
                document as unmodified though the file differs.
-    [ ] 102.12. Unit tests that would have caught these: sheet remove, rename
+    [x] 102.12. Unit tests that would have caught these: sheet remove, rename
                and reorder (wires gone, nodes freed); undo of globals, sheets
                and layouts through the main loop, without the explicit
                commit_now() that hides 102.4; a table of malformed documents

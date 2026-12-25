@@ -973,6 +973,18 @@ pn_message_serialize (
     return out;
 }
 
+/* The string member @name of @obj, or %NULL when there is none or it is
+ * something else.  The text comes from outside, and json-glib logs a critical
+ * when it is asked for the string of an object or a list. */
+static const gchar *
+string_member (JsonObject *obj, const gchar *name)
+{
+    JsonNode *node = json_object_get_member (obj, name);
+
+    return node != NULL && JSON_NODE_HOLDS_VALUE (node)
+           ? json_node_get_string (node) : NULL;
+}
+
 /* Pull the elements out of one "blobs" entry and register the decoded
  * #PnVector under @handle in @msg's registry.  Returns %FALSE (with
  * @error set) on a malformed or non-f64 blob. */
@@ -986,6 +998,7 @@ ingest_blob (PnMessage    *msg,
     const gchar      *dtype;
     gint64            len;
     const gchar      *b64;
+    JsonNode         *len_node;
     PnVector         *vec;
     gint64           *key;
 
@@ -999,17 +1012,28 @@ ingest_blob (PnMessage    *msg,
     }
 
     dtype = json_object_has_member (blob, "dtype")
-            ? json_object_get_string_member (blob, "dtype") : "f64";
+            ? string_member (blob, "dtype") : "f64";
     if (g_strcmp0 (dtype, "f64") != 0)
     {
         g_set_error (error, PN_MESSAGE_ERROR, PN_MESSAGE_ERROR_WRONG_TYPE,
                      "vector blob %" G_GUINT64_FORMAT
-                     " has unsupported dtype \"%s\"", handle, dtype);
+                     " has unsupported dtype \"%s\"", handle,
+                     dtype != NULL ? dtype : "?");
         return FALSE;
     }
 
-    len = json_object_get_int_member    (blob, "len");
-    b64 = json_object_get_string_member (blob, "b64");
+    len_node = json_object_get_member (blob, "len");
+    b64      = string_member (blob, "b64");
+    if (b64 == NULL || !JSON_NODE_HOLDS_VALUE (len_node) ||
+        json_node_get_value_type (len_node) != G_TYPE_INT64)
+    {
+        g_set_error (error, PN_MESSAGE_ERROR, PN_MESSAGE_ERROR_WRONG_TYPE,
+                     "vector blob %" G_GUINT64_FORMAT
+                     " has a len/b64 of the wrong type", handle);
+        return FALSE;
+    }
+
+    len = json_node_get_int (len_node);
     if (len < 0)
     {
         g_set_error (error, PN_MESSAGE_ERROR, PN_MESSAGE_ERROR_WRONG_TYPE,
@@ -1076,12 +1100,9 @@ pn_message_deserialize (
     {
         data = json_object_get_object_member (obj, "data");
 
-        if (json_object_has_member (obj, "topic"))
-            topic = json_object_get_string_member (obj, "topic");
-        if (json_object_has_member (obj, "id"))
-            id = json_object_get_string_member (obj, "id");
-        if (json_object_has_member (obj, "created"))
-            created = json_object_get_string_member (obj, "created");
+        topic   = string_member (obj, "topic");
+        id      = string_member (obj, "id");
+        created = string_member (obj, "created");
         if (json_object_has_member (obj, "blobs") &&
             JSON_NODE_HOLDS_OBJECT (json_object_get_member (obj, "blobs")))
             blobs = json_object_get_object_member (obj, "blobs");

@@ -2002,6 +2002,79 @@ test_nodes_not_a_list (void)
     g_object_unref (flow);
 }
 
+/* What is no worksheet at all is refused with an error, from a string, from a
+ * file and as a paste, and leaves the document that is open as it was. */
+static void
+test_malformed_documents (void)
+{
+    static const gchar *const cases[] = {
+        "",
+        " \n",
+        "null",
+        "7",
+        "\"nodes\"",
+        "[]",
+        "[{\"nodes\": []}]",
+        "nodes",
+        "{",
+        "{\"nodes\"}",
+        "{\"nodes\": [}",
+        "{\"nodes\": [{\"type\": \"PnInject\", \"name\": \"cut o",
+        "{\"nodes\": [{\"type\": \"PnInject\"}]",
+        "{\"nodes\": [{\"type\": \"PnInject\"}]} trailing",
+        "{\"nodes\": [{\"type\": \"PnInject\", \"name\": \"\xff\xfe\"}]}",
+        "{\"nodes\": \"PnInject\"}",
+        "{\"nodes\": 1}",
+        "{\"nodes\": true}",
+        "{\"nodes\": [{\"name\": \"no type\"}]}",
+        "{\"nodes\": [{\"type\": \"PnInject\"}, {\"type\": 5}]}",
+    };
+    PnFlow *flow = pn_flow_new ();
+    PnNode *node = PN_NODE (pn_inject_new ());
+    gchar  *dir  = g_dir_make_tmp ("pn-flow-XXXXXX", NULL);
+    gchar  *path = g_build_filename (dir, "malformed.json", NULL);
+    gchar  *before;
+    guint   i;
+
+    pn_flow_add_node (flow, node);
+    before = pn_flow_to_string (flow);
+    pn_history_mark_saved (pn_flow_get_history (flow));
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        GError *error = NULL;
+        gchar  *after;
+
+        PN_CHECK_FALSE (pn_flow_load_from_data (flow, cases[i], &error));
+        PN_CHECK (error != NULL);
+        g_clear_error (&error);
+
+        PN_CHECK (g_file_set_contents (path, cases[i], -1, NULL));
+        PN_CHECK_FALSE (pn_flow_load_from_file (flow, path, &error));
+        PN_CHECK (error != NULL);
+        g_clear_error (&error);
+
+        PN_CHECK (pn_flow_paste_from_string (flow, cases[i], 0.0, 0.0, &error)
+                  == NULL);
+        PN_CHECK (error != NULL);
+        g_clear_error (&error);
+
+        after = pn_flow_to_string (flow);
+        PN_CHECK_CMPSTR (after, ==, before);
+        PN_CHECK (pn_node_store_get_node (pn_flow_get_nodes (flow), 0)
+                  == node);
+        PN_CHECK_FALSE (pn_flow_is_modified (flow));
+        g_free (after);
+    }
+
+    g_free (before);
+    pn_test_remove_dir (dir);
+    g_free (path);
+    g_free (dir);
+    g_object_unref (node);
+    g_object_unref (flow);
+}
+
 /* A paste that fails on a later node adds none of those before it. */
 static void
 test_failed_paste_adds_nothing (void)
@@ -2548,6 +2621,177 @@ test_remove_sheet_drops_wires (void)
     g_object_unref (flow);
 }
 
+/* Which sheet takes over when the active one goes, and what is refused. */
+static void
+test_remove_sheet_active (void)
+{
+    PnFlow      *flow  = pn_flow_new ();
+    const gchar *first = pn_flow_get_sheets (flow, NULL)[0];
+    gchar       *name  = g_strdup (first);
+    PnNode      *node;
+    guint        n;
+
+    pn_flow_add_sheet (flow, "Two");
+    pn_flow_add_sheet (flow, "Three");
+    add_watched (flow, "Three", PN_NODE (pn_auto_injector_new ()), &node);
+
+    PN_CHECK_FALSE (pn_flow_remove_sheet (flow, "Four"));
+
+    /* The next one, or the one before when there is no next. */
+    pn_flow_set_active_sheet (flow, "Two");
+    PN_CHECK (pn_flow_remove_sheet (flow, "Two"));
+    PN_CHECK_CMPSTR (pn_flow_get_active_sheet (flow), ==, "Three");
+    PN_CHECK (node != NULL);
+    PN_CHECK (pn_flow_remove_sheet (flow, "Three"));
+    PN_CHECK_CMPSTR (pn_flow_get_active_sheet (flow), ==, name);
+    PN_CHECK (node == NULL);
+
+    /* The last sheet stays, with its nodes. */
+    add_watched (flow, name, PN_NODE (pn_auto_injector_new ()), &node);
+    PN_CHECK_FALSE (pn_flow_remove_sheet (flow, name));
+    PN_CHECK (node != NULL);
+    pn_flow_get_sheets (flow, &n);
+    PN_CHECK_CMPINT (n, ==, 1u);
+
+    g_object_unref (flow);
+    PN_CHECK (node == NULL);
+    g_free (name);
+}
+
+/* The sheets of @flow in order, separated by commas.  Free the result. */
+static gchar *
+sheet_names (PnFlow *flow)
+{
+    GString            *names = g_string_new (NULL);
+    const gchar *const *sheets;
+    guint               n, i;
+
+    sheets = (const gchar *const *) pn_flow_get_sheets (flow, &n);
+    for (i = 0; i < n; i++)
+        g_string_append_printf (names, "%s%s", i > 0 ? "," : "", sheets[i]);
+    return g_string_free (names, FALSE);
+}
+
+static void
+check_sheets (PnFlow *flow, const gchar *expected)
+{
+    gchar *names = sheet_names (flow);
+
+    PN_CHECK_CMPSTR (names, ==, expected);
+    g_free (names);
+}
+
+/* A renamed sheet keeps its nodes and their wires; a node that was left
+ * behind with the old name would be on no sheet, and never be freed. */
+static void
+test_rename_sheet_keeps_nodes (void)
+{
+    PnFlow      *flow  = pn_flow_new ();
+    PnWireStore *wires = pn_flow_get_wires (flow);
+    PnNode      *a, *b, *other;
+    PnWire      *wire;
+    gchar       *json;
+
+    PN_CHECK (pn_flow_rename_sheet (flow, pn_flow_get_sheets (flow, NULL)[0],
+                                    "One"));
+    pn_flow_add_sheet (flow, "Two");
+    pn_flow_add_sheet (flow, "Three");
+    pn_flow_set_active_sheet (flow, "Two");
+    add_watched (flow, "Two", PN_NODE (pn_auto_injector_new ()), &a);
+    add_watched (flow, "Two", PN_NODE (pn_delay_new ()), &b);
+    add_watched (flow, "One", PN_NODE (pn_delay_new ()), &other);
+    add_wire (flow, a, b);
+    wire = pn_wire_store_get_wire (wires, 0);
+
+    /* Refused: a name that is taken, none at all, and no such sheet. */
+    PN_CHECK_FALSE (pn_flow_rename_sheet (flow, "Two", "One"));
+    PN_CHECK_FALSE (pn_flow_rename_sheet (flow, "Two", ""));
+    PN_CHECK_FALSE (pn_flow_rename_sheet (flow, "Two", NULL));
+    PN_CHECK_FALSE (pn_flow_rename_sheet (flow, "Four", "Five"));
+    check_sheets (flow, "One,Two,Three");
+    PN_CHECK_CMPSTR (pn_node_get_worksheet (a), ==, "Two");
+
+    PN_CHECK (pn_flow_rename_sheet (flow, "Two", "Zwei"));
+    check_sheets (flow, "One,Zwei,Three");
+    PN_CHECK_CMPSTR (pn_flow_get_active_sheet (flow), ==, "Zwei");
+    PN_CHECK_CMPSTR (pn_node_get_worksheet (a), ==, "Zwei");
+    PN_CHECK_CMPSTR (pn_node_get_worksheet (b), ==, "Zwei");
+    PN_CHECK_CMPSTR (pn_node_get_worksheet (other), ==, "One");
+    PN_CHECK_CMPINT (pn_wire_store_get_length (wires), ==, 1u);
+    PN_CHECK (pn_wire_store_get_wire (wires, 0) == wire);
+    PN_CHECK (pn_wire_get_source (wire) == a);
+    PN_CHECK (pn_wire_get_target (wire) == b);
+
+    /* The file says the same. */
+    json = pn_flow_to_string (flow);
+    {
+        PnFlow *copy = pn_flow_new ();
+
+        PN_CHECK (pn_flow_load_from_data (copy, json, NULL));
+        PN_CHECK_CMPINT (n_problems (copy), ==, 0u);
+        check_sheets (copy, "One,Zwei,Three");
+        PN_CHECK_CMPINT (pn_wire_store_get_length (pn_flow_get_wires (copy)),
+                         ==, 1u);
+        g_object_unref (copy);
+    }
+    g_free (json);
+
+    /* It goes by the new name only, with all that is on it. */
+    PN_CHECK_FALSE (pn_flow_remove_sheet (flow, "Two"));
+    PN_CHECK (pn_flow_remove_sheet (flow, "Zwei"));
+    PN_CHECK (a == NULL);
+    PN_CHECK (b == NULL);
+    PN_CHECK (other != NULL);
+    PN_CHECK_CMPINT (pn_wire_store_get_length (wires), ==, 0u);
+
+    g_object_unref (flow);
+}
+
+/* Only the order of the sheets changes; an index beyond the end means the
+ * end. */
+static void
+test_reorder_sheet_keeps_nodes (void)
+{
+    PnFlow      *flow  = pn_flow_new ();
+    PnWireStore *wires = pn_flow_get_wires (flow);
+    PnNode      *a, *b;
+
+    pn_flow_rename_sheet (flow, pn_flow_get_sheets (flow, NULL)[0], "One");
+    pn_flow_add_sheet (flow, "Two");
+    pn_flow_add_sheet (flow, "Three");
+    pn_flow_set_active_sheet (flow, "Two");
+    add_watched (flow, "Two", PN_NODE (pn_auto_injector_new ()), &a);
+    add_watched (flow, "Two", PN_NODE (pn_delay_new ()), &b);
+    add_wire (flow, a, b);
+
+    pn_flow_reorder_sheet (flow, "Two", 0);
+    check_sheets (flow, "Two,One,Three");
+    pn_flow_reorder_sheet (flow, "Two", 99);
+    check_sheets (flow, "One,Three,Two");
+    pn_flow_reorder_sheet (flow, "Two", 1);
+    check_sheets (flow, "One,Two,Three");
+    pn_flow_reorder_sheet (flow, "Four", 0);
+    check_sheets (flow, "One,Two,Three");
+    pn_flow_reorder_sheet (flow, "Three", 0);
+    check_sheets (flow, "Three,One,Two");
+
+    PN_CHECK_CMPSTR (pn_flow_get_active_sheet (flow), ==, "Two");
+    PN_CHECK_CMPSTR (pn_node_get_worksheet (a), ==, "Two");
+    PN_CHECK_CMPSTR (pn_node_get_worksheet (b), ==, "Two");
+    PN_CHECK_CMPINT (pn_wire_store_get_length (wires), ==, 1u);
+
+    /* The sheet that goes is the one of that name, not of an old index. */
+    PN_CHECK (pn_flow_remove_sheet (flow, "One"));
+    PN_CHECK (a != NULL);
+    PN_CHECK (pn_flow_remove_sheet (flow, "Two"));
+    PN_CHECK (a == NULL);
+    PN_CHECK (b == NULL);
+    PN_CHECK_CMPINT (pn_wire_store_get_length (wires), ==, 0u);
+    check_sheets (flow, "Three");
+
+    g_object_unref (flow);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2597,6 +2841,7 @@ main (int argc, char **argv)
     pn_test_add ("problem_kinds",         test_problem_kinds);
     pn_test_add ("wrong_types",           test_wrong_types);
     pn_test_add ("nodes_not_a_list",      test_nodes_not_a_list);
+    pn_test_add ("malformed_documents",   test_malformed_documents);
     pn_test_add ("failed_paste",          test_failed_paste_adds_nothing);
     pn_test_add ("scalars_converted",     test_scalars_converted);
     pn_test_add ("problems_lifetime",     test_problems_lifetime);
@@ -2610,5 +2855,8 @@ main (int argc, char **argv)
     pn_test_add ("save_through_links",    test_save_through_links);
     pn_test_add ("save_link_loop",        test_save_link_loop);
     pn_test_add ("remove_sheet_wires",    test_remove_sheet_drops_wires);
+    pn_test_add ("remove_sheet_active",   test_remove_sheet_active);
+    pn_test_add ("rename_sheet_nodes",    test_rename_sheet_keeps_nodes);
+    pn_test_add ("reorder_sheet_nodes",   test_reorder_sheet_keeps_nodes);
     return pn_test_run ();
 }

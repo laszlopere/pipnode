@@ -884,6 +884,88 @@ test_document_edits_recorded (void)
     }
 }
 
+static void
+edit_remove_active_sheet (PnFlow *flow, const gchar *uuid)
+{
+    (void) uuid;
+    pn_flow_set_active_sheet (flow, "Two");
+    pn_flow_remove_sheet (flow, "Two");
+}
+
+/* The same edits on a sheet that holds nodes: undo brings back the nodes,
+ * the wires among them and to the other sheet, and their layouts. */
+static void
+test_sheet_with_nodes (void)
+{
+    static const struct { EditFunc edit; guint n_nodes, n_wires; } cases[] = {
+        { edit_remove_sheet,        1, 0 },
+        { edit_remove_active_sheet, 1, 0 },
+        { edit_rename_sheet,        3, 1 },
+        { edit_reorder_sheet,       3, 1 },
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        PnHistory   *h;
+        PnFlow      *flow  = make_history_flow (&h);
+        PnWireStore *wires = pn_flow_get_wires (flow);
+        PnNode      *a     = PN_NODE (pn_inject_new ());
+        PnNode      *b     = PN_NODE (pn_delay_new ());
+        PnWire      *wire;
+        gchar       *before, *after, *now;
+
+        pn_flow_add_sheet (flow, "Two");
+        pn_node_set_worksheet (a, "Two");
+        pn_node_set_worksheet (b, "Two");
+        pn_flow_add_node (flow, a);
+        pn_flow_add_node (flow, b);
+        wire = pn_wire_new (a, b);
+        pn_wire_store_add (wires, wire);
+        g_object_unref (wire);
+        pn_flow_set_panel_position   (flow, pn_node_get_uuid (a), 1.0, 2.0);
+        pn_flow_set_desktop_position (flow, pn_node_get_uuid (b), 3.0, 4.0);
+        g_object_unref (a);
+        g_object_unref (b);
+        run_loop ();
+        pn_history_clear (h);
+        before = pn_flow_to_string (flow);
+
+        cases[i].edit (flow, NULL);
+        run_loop ();
+        after = pn_flow_to_string (flow);
+        PN_CHECK (g_strcmp0 (before, after) != 0);
+        PN_CHECK (pn_history_can_undo (h));
+        PN_CHECK_CMPINT (flow_node_count (flow), ==, cases[i].n_nodes);
+        PN_CHECK_CMPINT (pn_wire_store_get_length (wires), ==,
+                         cases[i].n_wires);
+
+        pn_history_undo (h);
+        run_loop ();
+        now = pn_flow_to_string (flow);
+        PN_CHECK_CMPSTR (now, ==, before);
+        g_free (now);
+        PN_CHECK_FALSE (pn_history_can_undo (h));
+        PN_CHECK_FALSE (pn_flow_is_modified (flow));
+        PN_CHECK_CMPINT (pn_wire_store_get_length (wires), ==, 1u);
+
+        /* What the restore did is not taken for a new edit. */
+        PN_CHECK (pn_history_can_redo (h));
+        pn_history_redo (h);
+        run_loop ();
+        now = pn_flow_to_string (flow);
+        PN_CHECK_CMPSTR (now, ==, after);
+        PN_CHECK_CMPINT (flow_node_count (flow), ==, cases[i].n_nodes);
+        PN_CHECK_CMPINT (pn_wire_store_get_length (wires), ==,
+                         cases[i].n_wires);
+
+        g_free (now);
+        g_free (after);
+        g_free (before);
+        g_object_unref (flow);
+    }
+}
+
 /* The title and the size of the desktop window change with every keystroke:
  * a run is one step, also when an undo or another edit ends it. */
 static void
@@ -953,6 +1035,7 @@ main (int argc, char **argv)
     pn_test_add ("document_state",        test_document_state);
     pn_test_add ("layout_follows",        test_layout_follows);
     pn_test_add ("document_edits",        test_document_edits_recorded);
+    pn_test_add ("sheet_with_nodes",      test_sheet_with_nodes);
     pn_test_add ("typing_one_step",       test_typing_is_one_step);
     pn_test_add ("load_rebuilds",         test_load_rebuilds);
     return pn_test_run ();

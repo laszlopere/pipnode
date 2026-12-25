@@ -382,6 +382,118 @@ test_deserialize_huge_len_fails (void)
     }
 }
 
+/* Text from a pipe or from D-Bus that is no message is refused. */
+static void
+test_malformed_refused (void)
+{
+#define MARKED "{\"data\": {\"w\": {\"$pnvector\": 1, \"len\": 1," \
+               " \"dtype\": \"f64\"}}, \"blobs\": "
+    static const struct {
+        const gchar *json;
+        gint         code;
+    } cases[] = {
+        { "",               PN_MESSAGE_ERROR_WRONG_TYPE },
+        { " \n",            PN_MESSAGE_ERROR_WRONG_TYPE },
+        { "null",           PN_MESSAGE_ERROR_WRONG_TYPE },
+        { "7",              PN_MESSAGE_ERROR_WRONG_TYPE },
+        { "\"data\"",       PN_MESSAGE_ERROR_WRONG_TYPE },
+        { "[{\"data\": 1}]", PN_MESSAGE_ERROR_WRONG_TYPE },
+        { "{\"data\": {",   PN_MESSAGE_ERROR_WRONG_TYPE },
+        { "{\"data\": {}} trailing", PN_MESSAGE_ERROR_WRONG_TYPE },
+        { "{\"value\": \"\xff\"}",  PN_MESSAGE_ERROR_WRONG_TYPE },
+        { MARKED "{\"1\": 5}}", PN_MESSAGE_ERROR_WRONG_TYPE },
+        { MARKED "{\"1\": null}}", PN_MESSAGE_ERROR_WRONG_TYPE },
+        { MARKED "{\"0\": {\"len\": 0, \"b64\": \"\"}}}",
+          PN_MESSAGE_ERROR_WRONG_TYPE },
+        { MARKED "{\"one\": {\"len\": 0, \"b64\": \"\"}}}",
+          PN_MESSAGE_ERROR_WRONG_TYPE },
+        { MARKED "{\"1\": {}}}", PN_MESSAGE_ERROR_MISSING_FIELD },
+        { MARKED "{\"1\": {\"len\": 1}}}", PN_MESSAGE_ERROR_MISSING_FIELD },
+        { MARKED "{\"1\": {\"b64\": \"AAAAAAAA8D8=\"}}}",
+          PN_MESSAGE_ERROR_MISSING_FIELD },
+        { MARKED "{\"1\": {\"len\": -1, \"b64\": \"AAAAAAAA8D8=\"}}}",
+          PN_MESSAGE_ERROR_WRONG_TYPE },
+        { MARKED "{\"1\": {\"len\": 2, \"b64\": \"AAAAAAAA8D8=\"}}}",
+          PN_MESSAGE_ERROR_WRONG_TYPE },
+        { MARKED "{\"1\": {\"len\": 1, \"b64\": \"?!\"}}}",
+          PN_MESSAGE_ERROR_WRONG_TYPE },
+        { MARKED "{\"1\": {\"len\": 1, \"b64\": 5}}}",
+          PN_MESSAGE_ERROR_WRONG_TYPE },
+        { MARKED "{\"1\": {\"len\": 1, \"b64\": {}}}}",
+          PN_MESSAGE_ERROR_WRONG_TYPE },
+        { MARKED "{\"1\": {\"len\": [], \"b64\": \"AAAAAAAA8D8=\"}}}",
+          PN_MESSAGE_ERROR_WRONG_TYPE },
+        { MARKED "{\"1\": {\"len\": \"x\", \"b64\": \"AAAAAAAA8D8=\"}}}",
+          PN_MESSAGE_ERROR_WRONG_TYPE },
+        { MARKED "{\"1\": {\"len\": 1, \"b64\": \"AAAAAAAA8D8=\","
+          " \"dtype\": \"f32\"}}}", PN_MESSAGE_ERROR_WRONG_TYPE },
+        { MARKED "{\"1\": {\"len\": 1, \"b64\": \"AAAAAAAA8D8=\","
+          " \"dtype\": {}}}}", PN_MESSAGE_ERROR_WRONG_TYPE },
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        GError    *err  = NULL;
+        PnMessage *back = pn_message_deserialize (cases[i].json, &err);
+
+        PN_CHECK (back == NULL);
+        PN_CHECK (g_error_matches (err, PN_MESSAGE_ERROR, cases[i].code));
+        g_clear_object (&back);
+        g_clear_error (&err);
+    }
+#undef MARKED
+}
+
+/* An odd part of an envelope is left out, and the data still arrives. */
+static void
+test_malformed_parts (void)
+{
+    static const gchar *const cases[] = {
+        "{\"topic\": 5, \"data\": {\"value\": 1}}",
+        "{\"topic\": {}, \"data\": {\"value\": 1}}",
+        "{\"topic\": null, \"data\": {\"value\": 1}}",
+        "{\"id\": [], \"data\": {\"value\": 1}}",
+        "{\"created\": {\"a\": 1}, \"data\": {\"value\": 1}}",
+        "{\"blobs\": [], \"data\": {\"value\": 1}}",
+        "{\"blobs\": null, \"data\": {\"value\": 1}}",
+        "{\"data\": {\"value\": 1, \"w\": {\"$pnvector\": \"x\"}}}",
+        "{\"data\": {\"value\": 1, \"w\": {\"$pnvector\": {}}}}",
+        "{\"data\": {\"value\": 1, \"w\": {\"$pnvector\": -1}}}",
+        "{\"data\": {\"value\": 1, \"w\": {\"$pnvector\": 9}}}",
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        GError    *err  = NULL;
+        PnMessage *back = pn_message_deserialize (cases[i], &err);
+        PnVector  *vec  = make_ramp (3);
+
+        PN_CHECK (back != NULL);
+        PN_CHECK (err == NULL);
+        if (back != NULL)
+        {
+            gchar *json;
+
+            PN_CHECK (pn_test_num (back, "value") == 1.0);
+            PN_CHECK (pn_message_resolve_vector (
+                          back, pn_message_get_member (back, "w")) == NULL);
+
+            /* It can be used like any other. */
+            pn_message_set_vector (back, "new", vec);
+            PN_CHECK (pn_message_resolve_vector (
+                          back, pn_message_get_member (back, "new")) == vec);
+            json = pn_message_serialize (back, TRUE);
+            PN_CHECK (json != NULL);
+            g_free (json);
+        }
+        g_object_unref (vec);
+        g_clear_object (&back);
+        g_clear_error (&err);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -405,6 +517,8 @@ main (int argc, char **argv)
     pn_test_add ("vec_serialize_roundtrip",   test_serialize_full_roundtrip);
     pn_test_add ("vec_truncated_blob_fails",  test_deserialize_truncated_blob_fails);
     pn_test_add ("vec_huge_len_fails",        test_deserialize_huge_len_fails);
+    pn_test_add ("malformed_refused",         test_malformed_refused);
+    pn_test_add ("malformed_parts",           test_malformed_parts);
 
     return pn_test_run ();
 }
