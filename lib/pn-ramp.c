@@ -136,9 +136,10 @@ pn_ramp_receive (
         return;
 
     /* Round N to the nearest whole number of samples and clamp it.  A
-     * non-positive count has no ramp to produce, so emit nothing. */
+     * non-positive count has no ramp to produce, so emit nothing; nor has
+     * a NaN count, for which every comparison is false. */
     rounded = floor (self->n + 0.5);
-    if (rounded < 1.0)
+    if (isnan (rounded) || rounded < 1.0)
         return;
     if (rounded > (gdouble) PN_RAMP_MAX_N)
         rounded = (gdouble) PN_RAMP_MAX_N;

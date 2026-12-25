@@ -171,6 +171,30 @@ test_n_edge_cases (void)
     g_object_unref (node);
 }
 
+/* A NaN count, as sqrt(-1) gives, produces nothing, like a count below 1;
+ * the next real count emits again. */
+static void
+test_nan_count (void)
+{
+    Recorder rec;
+    PnNode  *node = make_node (&rec);
+
+    feed (node, 0, 0.0);
+    feed (node, 1, 10.0);
+    feed (node, 2, NAN);
+    PN_CHECK_CMPINT (rec.count, ==, 0);
+
+    feed (node, 1, 20.0);    /* a new "to" with the NaN count */
+    PN_CHECK_CMPINT (rec.count, ==, 0);
+
+    feed (node, 2, 3.0);
+    PN_CHECK_CMPINT (rec.count, ==, 1);
+    PN_CHECK_CMPINT ((gint) rec.len, ==, 3);
+    PN_CHECK_NEAR   (rec.last, 20.0, 1e-9);
+
+    g_object_unref (node);
+}
+
 /* A non-numeric message on an input neither latches nor emits, so the
  * trio stays incomplete until a real number arrives on that input. */
 static void
@@ -219,6 +243,7 @@ main (int argc, char **argv)
     pn_test_add ("linspace_values",       test_linspace_values);
     pn_test_add ("recompute_on_any",      test_recompute_on_any_input);
     pn_test_add ("n_edge_cases",          test_n_edge_cases);
+    pn_test_add ("nan_count",             test_nan_count);
     pn_test_add ("non_numeric_ignored",   test_non_numeric_ignored);
     pn_test_add ("three_named_inputs",    test_three_named_inputs);
     return pn_test_run ();

@@ -33,7 +33,8 @@ change the resolution, drive <strong>to</strong> alone to stretch the
 span. Nothing is emitted until all three inputs have carried a number.
 <em>N</em> is rounded to the nearest whole number of samples and clamped
 to a sane maximum so a stray huge value cannot exhaust memory; an
-<em>N</em> below&nbsp;1 produces nothing. A message without a numeric
+<em>N</em> below&nbsp;1, or one that is not a number (NaN), produces
+nothing. A message without a numeric
 <code>value</code> is ignored and leaves the remembered inputs untouched.
 </p>
 <p>
@@ -52,7 +53,7 @@ example <code>ramp(0, 2&pi;, 256) &rarr; sin &rarr; reduce&nbsp;max</code>.
           <code>N</code>&nbsp;&ge;&nbsp;2).</td></tr>
   <tr><td><code>N</code></td>
       <td>Number of evenly-spaced samples; rounded to the nearest integer
-          and clamped. Below&nbsp;1 emits nothing.</td></tr>
+          and clamped. Below&nbsp;1 or NaN emits nothing.</td></tr>
 </table>
 
 </body>

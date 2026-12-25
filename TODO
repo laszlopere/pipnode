@@ -1384,7 +1384,7 @@
 
 [ ] 103. Computing nodes: crashes and wrong results on odd input. From the unit
          test review of 2026-12-24.
-    [ ] 103.1.  Ramp aborts the process when N is NaN, e.g. from sqrt(-1).
+    [x] 103.1.  Ramp aborts the process when N is NaN, e.g. from sqrt(-1).
     [ ] 103.2.  Query with the expression "data" or "@" and the default result
                field puts the data bag into itself, and serialising the
                message crashes. With the result field empty or "data" the bag
