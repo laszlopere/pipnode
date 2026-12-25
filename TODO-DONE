@@ -4903,3 +4903,25 @@
                worksheet. Find out whether the test only looks before the
                scrolling is done, or the scrolling can really fail to happen,
                and fix the one that is wrong.
+
+[x] 107. Editor: two faults, and no tests of saving, undo, wires and sheet tabs.
+         From the unit test review of 2026-12-24.
+    [x] 107.1.  ${data/ratio} gives "1,5" in a locale with a decimal comma, and
+               only 6 digits in any (%g in pn-subst.c). This goes out over
+               MQTT too, and pipnode-run may differ from the editor.
+    [x] 107.2.  The expression parser leaks a little memory for every expression
+               it parses (the array of statements).
+    [x] 107.3.  Tests of saving and of the save, discard or cancel question when
+               closing; the question needs a replaceable callback. Also a
+               failed save, which must keep the document modified.
+    [x] 107.4.  Tests of wire dragging: forward, backward, and refusal of
+               duplicates, self-loops and wires between sheets. Extend
+               test-pn-worksheet-select.c.
+    [x] 107.5.  Tests of undo from the menu, and that a drag, a resize or a
+               dialog edit is one step.
+    [x] 107.6.  Tests of the Devices D-Bus interface (none of its 9 methods is
+               tested), with a made-up provider from a test plugin.
+    [x] 107.7.  Tests of the sheet tabs: rename, move, delete, and refusing to
+               delete the last sheet.
+    [x] 107.8.  After 107.4: move the hit tests and the search for a free spot
+               out of pn-worksheet.c, so that unit tests can reach them.

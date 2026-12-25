@@ -184,12 +184,17 @@ render_node_text (JsonNode *node, GString *out)
         }
         if (vtype == G_TYPE_DOUBLE)
         {
-            gchar buf[G_ASCII_DTOSTR_BUF_SIZE];
+            gchar   buf[G_ASCII_DTOSTR_BUF_SIZE];
+            gdouble d = json_node_get_double (node);
 
             /* The text may go to another program, over MQTT for one: a
-             * decimal point, whatever the locale of the user. */
-            g_string_append (out, g_ascii_formatd (buf, sizeof buf, "%g",
-                                      json_node_get_double (node)));
+             * decimal point, whatever the locale of the user, and all the
+             * digits of the number.  15 of them write 21.3 as "21.3"; a
+             * number that needs more to be read back the same gets them. */
+            g_ascii_formatd (buf, sizeof buf, "%.15g", d);
+            if (g_ascii_strtod (buf, NULL) != d)
+                g_ascii_dtostr (buf, sizeof buf, d);
+            g_string_append (out, buf);
             return;
         }
         if (vtype == G_TYPE_BOOLEAN)

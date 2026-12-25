@@ -119,6 +119,49 @@ test_text_scalars (void)
     json_object_unref (root);
 }
 
+/* A number keeps all its digits, with a decimal point in every locale, and
+ * has no more of them than it needs. */
+static void
+test_text_numbers (void)
+{
+    static const struct { gdouble value; const gchar *text; } cases[] = {
+        { 21.3,             "21.3" },
+        { -0.1,             "-0.1" },
+        { 3.0,              "3" },
+        { 1234567.0,        "1234567" },
+        { 1234567.25,       "1234567.25" },
+        { 1766620800.125,   "1766620800.125" },
+        { 47.4979123,       "47.4979123" },
+        { 1e300,            "1e+300" },
+    };
+    static const gdouble long_ones[] = { 1.0 / 3.0, 0.1 + 0.2, 1e15 / 7.0 };
+
+    for (guint i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        JsonObject *root = json_object_new ();
+        gchar      *out;
+
+        json_object_set_double_member (root, "n", cases[i].value);
+        out = expand_json ("${n}", root, PN_SUBST_TEXT, PN_SUBST_MISS_EMPTY);
+        PN_CHECK_CMPSTR (out, ==, cases[i].text);
+        g_free (out);
+        json_object_unref (root);
+    }
+
+    /* One that 15 digits do not hold reads back as the same number. */
+    for (guint i = 0; i < G_N_ELEMENTS (long_ones); i++)
+    {
+        JsonObject *root = json_object_new ();
+        gchar      *out;
+
+        json_object_set_double_member (root, "n", long_ones[i]);
+        out = expand_json ("${n}", root, PN_SUBST_TEXT, PN_SUBST_MISS_EMPTY);
+        PN_CHECK (g_ascii_strtod (out, NULL) == long_ones[i]);
+        g_free (out);
+        json_object_unref (root);
+    }
+}
+
 static void
 test_text_object_compact_json (void)
 {
@@ -350,6 +393,7 @@ main (int argc, char **argv)
 {
     pn_test_init (&argc, &argv, "pn-subst");
     pn_test_add ("text_scalars",         test_text_scalars);
+    pn_test_add ("text_numbers",         test_text_numbers);
     pn_test_add ("text_object_json",     test_text_object_compact_json);
     pn_test_add ("text_miss_empty",      test_text_miss_empty);
     pn_test_add ("json_value_slot",      test_json_value_slot);
