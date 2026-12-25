@@ -1,4 +1,4 @@
-SUBDIRS = plugins unit
+SUBDIRS = plugins unit loopback
 
 PYTHON_TESTS = \
 	test_auto_injector_filter_debug.py \

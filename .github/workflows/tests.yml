@@ -19,6 +19,7 @@ env:
     libplplot-dev plplot-driver-cairo libmgl-dev libmosquitto-dev
     libwebkit2gtk-4.1-dev libqrencode-dev libsndfile1-dev libpulse-dev
     libxfce4panel-2.0-dev libxfce4util-dev
+    mosquitto
 
 jobs:
   tests:
@@ -46,18 +47,21 @@ jobs:
           sudo locale-gen de_DE.UTF-8
           PIPNODE_TEST_LC_NUMERIC=de_DE.UTF-8 \
             make -C tests/unit -j"$(nproc)" check
+      - name: Loopback tests
+        run: make -C tests/loopback -j"$(nproc)" check
       # One at a time: the tests share the display and its keyboard focus.
-      # SUBDIRS= leaves out the unit tests, which have run already.
+      # SUBDIRS= leaves out the unit and loopback tests, which have run
+      # already.
       - name: GUI tests
         run: >-
           xvfb-run -a -s '-screen 0 1920x1080x24'
           dbus-run-session -- make -C tests SUBDIRS= check
       - name: Logs of the failed tests
         if: failure()
-        run: cat tests/unit/test-suite.log tests/test-suite.log || true
+        run: cat tests/unit/test-suite.log tests/loopback/test-suite.log tests/test-suite.log || true
 
   sanitizers:
-    name: unit tests with sanitizers
+    name: unit and loopback tests with sanitizers
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -66,7 +70,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y $BUILD_PACKAGES
-      # The unit tests need the core library only.
+      # These tests need the core library only.
       - name: Build
         run: |
           autoreconf -i
@@ -78,6 +82,10 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=1
         run: make -C tests/unit -j"$(nproc)" check
+      - name: Loopback tests
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+        run: make -C tests/loopback -j"$(nproc)" check
       - name: Logs of the failed tests
         if: failure()
-        run: cat tests/unit/test-suite.log || true
+        run: cat tests/unit/test-suite.log tests/loopback/test-suite.log || true

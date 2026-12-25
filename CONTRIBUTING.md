@@ -52,6 +52,19 @@ way, name the locale: `PIPNODE_TEST_LC_NUMERIC=de_DE.UTF-8 ./test-pn-knob`. Text
 that is saved or sent has a decimal point in every locale; text shown to the
 user follows the locale, and a test compares it with `pn_test_localized ()`.
 
+The tests in `tests/loopback/` run the network nodes against real servers: what
+happens when a connection is refused, breaks, comes back, or ends in the middle
+of a handshake. They need no display, and nothing leaves your machine, because
+each test starts its own server on a free port of 127.0.0.1:
+
+```sh
+make -C tests/loopback -j2 check      # after make
+```
+
+The MQTT test uses the `mosquitto` broker with its dynamic security plugin (both
+in the `mosquitto` package on Debian and Ubuntu), and is skipped without it. A
+test belongs here only when canned replies in a unit test cannot show the same.
+
 The GUI tests in `tests/` start the editor and talk to it over D-Bus. They need
 a display; to keep their windows off your own, run them under Xvfb, after a
 full `make`:
@@ -81,8 +94,8 @@ that your normal build stays as it is:
   result and `genhtml coverage.info --output-directory coverage` makes web
   pages of it.
 
-GitHub runs the unit tests, the GUI tests, and the unit tests with the
-sanitizers for every pull request (`.github/workflows/tests.yml`).
+GitHub runs the unit tests, the loopback tests and the GUI tests, and the first
+two with the sanitizers as well, for every pull request (`.github/workflows/tests.yml`).
 
 ## Writing plugins vs. changing the core
 

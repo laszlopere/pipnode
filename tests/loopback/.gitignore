@@ -1,0 +1,3 @@
+# Compiled test programs.
+test-pn-*
+!test-pn-*.c

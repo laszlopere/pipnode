@@ -270,6 +270,7 @@ AC_CONFIG_FILES([
     viewers/Makefile
     viewers/pipnode-desktop/Makefile
     tests/Makefile
+    tests/loopback/Makefile
     tests/unit/Makefile
     tests/plugins/Makefile
     tests/plugins/echo/Makefile
