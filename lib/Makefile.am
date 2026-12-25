@@ -234,6 +234,8 @@ libpipnode_core_la_SOURCES = \
 	pn-segment16.h \
 	pn-set.c \
 	pn-set.h \
+	pn-sheet-geometry.c \
+	pn-sheet-geometry.h \
 	pn-shift-register.c \
 	pn-shift-register.h \
 	pn-settings-schema.c \

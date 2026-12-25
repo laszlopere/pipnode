@@ -45,6 +45,7 @@
 #include "pn-filedrop.h"
 #include "pn-palette.h"
 #include "pn-preferences.h"
+#include "pn-sheet-geometry.h"
 
 #include <math.h>
 #include <pango/pangocairo.h>
@@ -429,37 +430,11 @@ static guint signals[N_SIGNALS];
 static inline gboolean
 node_on_sheet (PnWorksheet *self, PnNode *node)
 {
-    if (self->sheet_name == NULL)
-        return TRUE;
-    return g_strcmp0 (pn_node_get_worksheet (node), self->sheet_name) == 0;
-}
-
-static inline gboolean
-wire_on_sheet (PnWorksheet *self, PnWire *wire)
-{
-    PnNode *src = pn_wire_get_source (wire);
-    PnNode *dst = pn_wire_get_target (wire);
-    if (src == NULL || dst == NULL)
-        return FALSE;
-    return node_on_sheet (self, src) && node_on_sheet (self, dst);
-}
-
-/* Axis-aligned rectangle overlap test (inclusive).  Used by the painter
- * to skip wires and nodes that fall outside the current cairo clip, so a
- * small partial redraw (e.g. just around a moving message-flow light)
- * does not pay to lay out and paint the whole sheet. */
-static inline gboolean
-rects_overlap (double ax0, double ay0, double ax1, double ay1,
-               double bx0, double by0, double bx1, double by1)
-{
-    return ax0 <= bx1 && ax1 >= bx0 && ay0 <= by1 && ay1 >= by0;
+    return pn_sheet_has_node (self->sheet_name, node);
 }
 
 /* Forward declarations for helpers used by the painter. */
 static void marquee_normalise (PnWorksheet *self,
-                               double *out_x, double *out_y,
-                               double *out_w, double *out_h);
-static void node_plot_rect    (PnNode *node,
                                double *out_x, double *out_y,
                                double *out_w, double *out_h);
 static void zoom_target_rect  (PnWorksheet *self,
@@ -472,11 +447,6 @@ static void zoom_current_rect (PnWorksheet *self,
 /* ------------------------------------------------------------------ */
 /*  Drawing                                                            */
 /* ------------------------------------------------------------------ */
-
-/* Worksheet grid step (in worksheet coordinates).  The reference
- * grid is drawn at this pitch, and node geometry is laid out in
- * whole multiples so rectangles align with grid lines. */
-#define PN_GRID_STEP        20.0
 
 /* View-zoom limits and per-tick multiplier.  Ctrl+wheel multiplies
  * #self->zoom by PN_ZOOM_STEP per scroll unit (or divides on the
@@ -594,95 +564,9 @@ apply_zoom_anchor (gpointer data)
  * Pango's `set_width` budget shrinks by twice this value so the
  * ellipsization decision sees the same area the painter does. */
 #define PN_NODE_LABEL_PADDING 4.0
-#define PN_PORT_WIDTH        7.0
-#define PN_PORT_HEIGHT      10.0
 #define PN_PORT_RADIUS       2.0
 
-/* World-space y of the centre of input port @index (0-based) of @node.
- *
- * Single-input nodes (N == 1) keep the historical position — the centre
- * of the header edge (header_h/2) — bit-for-bit, so existing nodes
- * (including tall ones like graphs that anchor on the header centreline)
- * do not shift.
- *
- * Multi-input nodes (N >= 2) move their ports off the header into the
- * stacked lower section: port i sits at the centre of row i, header_h +
- * (i + 0.5)·row.  Used by the body painter, the port hit-test, and the
- * wire renderer so all three agree on where a tab is. */
-static inline double
-input_port_y (PnNode *node, gint index)
-{
-    const gint    n  = pn_node_get_n_inputs       (node);
-    const double  hh = pn_node_get_header_height   (node);
-    const PnPoint *p = pn_node_get_position        (node);
-
-    if (n <= 1)
-        return p->y + hh * (double) (index + 1) / (double) (n + 1);
-
-    return p->y + hh
-         + ((double) index + 0.5) * PN_NODE_INPUT_ROW_HEIGHT;
-}
-
-/* World-space y of the centre of output port @index of @node — the
- * mirror image of input_port_y(): a lone output sits on the header
- * centreline, 2+ outputs one per row down the stacked port section. */
-static inline double
-output_port_y (PnNode *node, gint index)
-{
-    const gint    n  = pn_node_get_n_outputs      (node);
-    const double  hh = pn_node_get_header_height   (node);
-    const PnPoint *p = pn_node_get_position        (node);
-
-    if (n <= 1)
-        return p->y + hh / 2.0;
-
-    return p->y + hh
-         + ((double) index + 0.5) * PN_NODE_INPUT_ROW_HEIGHT;
-}
-
-/* Height of a node's solid body — its header plus, for a multi-input
- * or multi-output node, the stacked port-row section fenced off below it.  This is the
- * filled/outlined rectangle and the node's selection target; it
- * deliberately excludes any paint_plot extension (a passive readout that
- * is not a hit target).  Single-input and input-less nodes report just
- * the header, so their footprint is unchanged. */
-static inline double
-node_body_height (PnNode *node)
-{
-    return pn_node_get_header_height (node)
-         + pn_node_get_port_section_height (node);
-}
-
-/* The "fire" button drawn on the left edge of #PnInject nodes.  Sits
- * outside the node body, the body's left edge being free because
- * inject nodes have no input port.  When the node has no configured
- * button icon the tab keeps the historical compact width with a small
- * cairo-drawn play triangle; once an icon is picked the tab widens to
- * match the header height (i.e. a square) so the chosen icon has room
- * to read and the click target grows with it.
- *
- * PN_INJECT_BUTTON_GAP is the empty space we leave between the tab's
- * right edge and the node body's left edge.  Wide enough to keep the
- * button's own drop shadow (paint_drop_shadow's deepest offset is
- * ~5 px) — and the press-time 2 px down-right translation — clear of
- * the node's outline, so the tab never visually crowds or covers the
- * body. */
-#define PN_INJECT_BUTTON_WIDTH         16.0
 #define PN_INJECT_BUTTON_ICON_PIXELS   22
-#define PN_INJECT_BUTTON_GAP            3.0
-
-/** Width of the fire-button tab for @inject — narrow when no icon is
- *  configured (legacy play-triangle look) and as wide as the header is
- *  tall when an icon name is set, giving a square hit area with room
- *  for the rendered theme icon. */
-static double
-inject_button_width (PnInject *inject)
-{
-    const gchar *icon = pn_inject_get_button_icon (inject);
-    if (icon == NULL || *icon == '\0')
-        return PN_INJECT_BUTTON_WIDTH;
-    return pn_node_get_header_height (PN_NODE (inject));
-}
 
 /** Trace a rounded-rectangle subpath.  Leaves the path open for the
  *  caller to fill, stroke, or clip as needed. */
@@ -769,59 +653,9 @@ paint_drop_shadow (
 /*  Comment box (PnComment) — chromeless free-text annotation.         */
 /* ------------------------------------------------------------------ */
 
-/* Resize-edge bitmask: which box edges a grabbed handle moves. */
-enum
-{
-    PN_RESIZE_NONE   = 0,
-    PN_RESIZE_LEFT   = 1 << 0,
-    PN_RESIZE_RIGHT  = 1 << 1,
-    PN_RESIZE_TOP    = 1 << 2,
-    PN_RESIZE_BOTTOM = 1 << 3,
-};
-
 static void     selection_clear    (PnWorksheet *self);
 static void     selection_add      (PnWorksheet *self, PnNode *node);
 static gboolean selection_contains (PnWorksheet *self, PnNode *node);
-
-/* Fill @cx/@cy (length 8) with the world-space centres of a comment
- * box's resize handles and @mask with the edge bitmask each handle
- * drives, for a box at top-left (@x,@y) with size @w×@h.  Order:
- * NW, N, NE, E, SE, S, SW, W. */
-static void
-comment_handle_geometry (double x, double y, double w, double h,
-                         double cx[8], double cy[8], int mask[8])
-{
-    const double mx = x + w * 0.5, my = y + h * 0.5;
-    const double rx = x + w,       by = y + h;
-
-    cx[0] = x;  cy[0] = y;  mask[0] = PN_RESIZE_TOP    | PN_RESIZE_LEFT;
-    cx[1] = mx; cy[1] = y;  mask[1] = PN_RESIZE_TOP;
-    cx[2] = rx; cy[2] = y;  mask[2] = PN_RESIZE_TOP    | PN_RESIZE_RIGHT;
-    cx[3] = rx; cy[3] = my; mask[3] = PN_RESIZE_RIGHT;
-    cx[4] = rx; cy[4] = by; mask[4] = PN_RESIZE_BOTTOM | PN_RESIZE_RIGHT;
-    cx[5] = mx; cy[5] = by; mask[5] = PN_RESIZE_BOTTOM;
-    cx[6] = x;  cy[6] = by; mask[6] = PN_RESIZE_BOTTOM | PN_RESIZE_LEFT;
-    cx[7] = x;  cy[7] = my; mask[7] = PN_RESIZE_LEFT;
-}
-
-/* Return the resize-edge bitmask of the comment handle at (@wx,@wy), or
- * %PN_RESIZE_NONE.  Only meaningful while @comment is selected. */
-static int
-hit_test_comment_handle (PnComment *comment, double wx, double wy)
-{
-    const PnPoint        *p = pn_node_get_position (PN_NODE (comment));
-    PnCommentPaintState   st;
-    double                cx[8], cy[8];
-    int                   mask[8], i;
-    const double          hs = PN_COMMENT_HANDLE_SIZE;
-
-    pn_comment_get_paint_state (comment, &st);
-    comment_handle_geometry (p->x, p->y, st.width, st.height, cx, cy, mask);
-    for (i = 0; i < 8; i++)
-        if (fabs (wx - cx[i]) <= hs * 0.5 && fabs (wy - cy[i]) <= hs * 0.5)
-            return mask[i];
-    return PN_RESIZE_NONE;
-}
 
 /** Paint a comment box: a filled, framed rounded rectangle with wrapped
  *  multi-line text clipped inside, plus eight resize handles when it is
@@ -896,7 +730,7 @@ draw_comment_box (cairo_t *cr, PnNode *node, PnWorksheet *self)
         int          mask[8], i;
         const double hs = PN_COMMENT_HANDLE_SIZE;
 
-        comment_handle_geometry (x, y, st.width, st.height, cx, cy, mask);
+        pn_sheet_comment_handles (x, y, st.width, st.height, cx, cy, mask);
         for (i = 0; i < 8; i++)
         {
             cairo_rectangle (cr, cx[i] - hs * 0.5, cy[i] - hs * 0.5, hs, hs);
@@ -1184,7 +1018,7 @@ draw_node (
     const gboolean multi_in  = n_inputs >= 2;
     const gint     n_outputs = has_output ? pn_node_get_n_outputs (node) : 0;
     const gboolean multi_out = n_outputs >= 2;
-    const double   body_h    = node_body_height (node);
+    const double   body_h    = pn_sheet_body_height (node);
     /* Override the node's body colour: neutral grey while disabled (so
      * the inert state reads at a glance), red while in an error state
      * (so a broken node stands out).  Disabled wins — a node the user
@@ -1276,7 +1110,7 @@ draw_node (
     {
         const double    PN_INJECT_BUTTON_PRESS_OFFSET = 2.0;
         PnInject       *inject  = PN_INJECT (node);
-        const double    bw      = inject_button_width (inject);
+        const double    bw      = pn_sheet_inject_button_width (inject);
         const double    bh      = header_h;
         const gboolean  pressed =
                 self != NULL && self->pressed_inject == inject;
@@ -1493,7 +1327,7 @@ draw_node (
 
         for (i = 0; i < n_inputs; i++)
         {
-            const double cy = input_port_y (node, i);
+            const double cy = pn_sheet_input_port_y (node, i);
             const double px = x - PN_PORT_WIDTH / 2.0;
             const double py = cy - PN_PORT_HEIGHT / 2.0;
             rounded_rect_path (cr, px, py,
@@ -1602,7 +1436,7 @@ draw_node (
 
         for (o = 0; o < n_outputs; o++)
         {
-            const double cy = output_port_y (node, o);
+            const double cy = pn_sheet_output_port_y (node, o);
             const double px = x + full_w - PN_PORT_WIDTH / 2.0;
             const double py = cy - PN_PORT_HEIGHT / 2.0;
 
@@ -1725,7 +1559,7 @@ draw_node (
             /* Below the solid body — the header plus, on a multi-port
              * node, its stacked port rows — so the client area never
              * paints over the input names. */
-            const double body_h = node_body_height (node);
+            const double body_h = pn_sheet_body_height (node);
             const double plot_y = y + body_h + 4.0;
             const double plot_h = full_h - body_h - 4.0;
 
@@ -1791,7 +1625,8 @@ draw_node_wireframe (
     /* Body outline — header for ordinary nodes, header + stacked input
      * section for multi-input ones (any paint_plot client-area body is
      * traced separately below). */
-    rounded_rect_path (cr, x, y, dw, node_body_height (node), PN_NODE_RADIUS);
+    rounded_rect_path (cr, x, y, dw, pn_sheet_body_height (node),
+                       PN_NODE_RADIUS);
     cairo_stroke (cr);
 
     /* Icon-panel separator, so the sketch reads as a node at a glance. */
@@ -1886,33 +1721,6 @@ draw_wire (
     cairo_stroke (cr);
 }
 
-/** Compute the on-canvas plot rectangle for a node that exposes a
- *  #PnNodeClass.paint_plot vfunc — the region under the header where
- *  the painter would normally draw.  Centralised so the zoom
- *  hit-test, the "from" rect of the zoom animation, and the painter
- *  all agree on the same geometry — which is the node's client area
- *  (pn_node_get_client_area, reported in node-local coordinates)
- *  translated by the node's position.  Only ever called for nodes that
- *  do have a client area, so the reported rect is always valid here. */
-static void
-node_plot_rect (
-        PnNode *node,
-        double *out_x,
-        double *out_y,
-        double *out_w,
-        double *out_h)
-{
-    const PnPoint *p = pn_node_get_position (node);
-    double         cx = 0.0, cy = 0.0, cw = 0.0, ch = 0.0;
-
-    pn_node_get_client_area (node, &cx, &cy, &cw, &ch);
-
-    if (out_x) *out_x = p->x + cx;
-    if (out_y) *out_y = p->y + cy;
-    if (out_w) *out_w = cw;
-    if (out_h) *out_h = ch;
-}
-
 /** The rectangle the zoomed plot lands in once the animation has
  *  finished: a 40 px inset from every edge of the *visible viewport*
  *  rather than the drawing area, so a lifted graph fills the part
@@ -1985,7 +1793,7 @@ zoom_target_rect (
         {
             double sw, sh;
 
-            node_plot_rect (self->zoomed_node, NULL, NULL, &sw, &sh);
+            pn_sheet_plot_rect (self->zoomed_node, NULL, NULL, &sw, &sh);
 
             if (sw > 0.0 && sh > 0.0)
             {
@@ -2035,7 +1843,7 @@ zoom_current_rect (
     double tx, ty, tw, th;
     const double a = zoom_ease (self->zoom_t);
 
-    node_plot_rect (self->zoomed_node, &fx, &fy, &fw, &fh);
+    pn_sheet_plot_rect (self->zoomed_node, &fx, &fy, &fw, &fh);
     zoom_target_rect (self,              &tx, &ty, &tw, &th);
 
     if (out_x) *out_x = fx + (tx - fx) * a;
@@ -2244,46 +2052,8 @@ wire_pulse_clear (gpointer data)
     g_clear_object (&p->wire);
 }
 
-/* Resolve a wire's on-canvas endpoints, matching the static wire
- * painter exactly so a light tracks the curve pixel-for-pixel.
- * Returns %FALSE for wires that are off this sheet or have a missing
- * endpoint (a wire removed mid-flight nulls its endpoints), which the
- * callers treat as "skip / expire". */
-static gboolean
-wire_endpoints (
-        PnWorksheet *self,
-        PnWire      *wire,
-        double      *x1,
-        double      *y1,
-        double      *x2,
-        double      *y2)
-{
-    PnNode        *src;
-    PnNode        *dst;
-    const PnPoint *ps;
-    const PnPoint *pt;
-    double         sw, sh;
-
-    if (!wire_on_sheet (self, wire))
-        return FALSE;
-
-    src = pn_wire_get_source (wire);
-    dst = pn_wire_get_target (wire);   /* both non-NULL per wire_on_sheet */
-
-    ps  = pn_node_get_position (src);
-    pt  = pn_node_get_position (dst);
-    pn_node_get_size (src, &sw, &sh);
-    (void) sh;
-
-    *x1 = ps->x + sw;
-    *y1 = output_port_y (src, pn_wire_get_source_output (wire));
-    *x2 = pt->x;
-    *y2 = input_port_y (dst, pn_wire_get_target_input (wire));
-    return TRUE;
-}
-
-/* Like wire_endpoints(), but the target is the centre of the destination
- * node's header rather than its input tab, so the message-flow light
+/* Like pn_sheet_wire_endpoints(), but the target is the centre of the
+ * destination node's header rather than its input tab, so the message-flow light
  * flies past the edge and lands in the middle of the node (it is painted
  * on top of the nodes). */
 
@@ -2317,7 +2087,8 @@ wire_pulse_path (
     double         sw, sh, shh, dw, dh, dhh, dx;
     double         c1x, c2x;
 
-    if (!wire_endpoints (self, wire, &pp->x1, &pp->y1, &pp->x2, &pp->y2))
+    if (!pn_sheet_wire_endpoints (self->sheet_name, wire,
+                                  &pp->x1, &pp->y1, &pp->x2, &pp->y2))
         return FALSE;
 
     src = pn_wire_get_source (wire);
@@ -3181,84 +2952,6 @@ pn_worksheet_get_focus_pulse_uuid (PnWorksheet *self)
     return pn_node_get_uuid (self->pulse_node);
 }
 
-/** Return the topmost node whose plot extension contains (@x, @y),
- *  or %NULL.  Iterates front-to-back so a node stacked on top of
- *  another wins, mirroring #hit_test_node's order.  A node is
- *  considered to have a plot extension exactly when its class
- *  exposes a #PnNodeClass.paint_plot vfunc. */
-static PnNode *
-hit_test_node_plot (
-        PnWorksheet *self,
-        double       x,
-        double       y)
-{
-    const guint count = pn_node_store_get_length (self->nodes);
-    gint        i;
-
-    for (i = (gint) count - 1; i >= 0; i--)
-    {
-        PnNode      *node  = pn_node_store_get_node (self->nodes, (guint) i);
-        PnNodeClass *klass = PN_NODE_GET_CLASS (node);
-        double       px, py, pw, ph;
-
-        if (klass->paint_plot == NULL)
-            continue;
-        /* Opt-out: meter-style nodes whose at-rest footprint is
-         * already the user-facing reading surface (#PnAnalogMeter
-         * and its subclasses) pin this so a press selects / drags
-         * the node like any other header-only entry instead of
-         * lifting it into the centred zoom overlay. */
-        if (klass->paint_plot_skip_zoom)
-            continue;
-        if (!node_on_sheet (self, node))
-            continue;
-
-        node_plot_rect (node, &px, &py, &pw, &ph);
-
-        if (x >= px && x < px + pw &&
-            y >= py && y < py + ph)
-            return node;
-    }
-
-    return NULL;
-}
-
-/** Front-to-back search for the #PnFileDrop whose full footprint
- *  (header + drop area) contains (@x, @y), or %NULL when the point
- *  lands on no file-drop node.  Unlike hit_test_node (header only)
- *  this tests the whole rectangle so a file can be dropped anywhere on
- *  the node, including its drop area. */
-static PnNode *
-hit_test_filedrop (
-        PnWorksheet *self,
-        double       x,
-        double       y)
-{
-    const guint count = pn_node_store_get_length (self->nodes);
-    gint        i;
-
-    for (i = (gint) count - 1; i >= 0; i--)
-    {
-        PnNode        *node = pn_node_store_get_node (self->nodes, (guint) i);
-        const PnPoint *p;
-        double         w, h;
-
-        if (!PN_IS_FILEDROP (node))
-            continue;
-        if (!node_on_sheet (self, node))
-            continue;
-
-        p = pn_node_get_position (node);
-        pn_node_get_size (node, &w, &h);
-
-        if (x >= p->x && x < p->x + w &&
-            y >= p->y && y < p->y + h)
-            return node;
-    }
-
-    return NULL;
-}
-
 /** %TRUE when (@x, @y) lands inside the currently-displayed zoom
  *  rectangle.  The hit-test runs against the live (animated) rect so
  *  clicks register correctly even mid-flight. */
@@ -3527,12 +3220,13 @@ pn_worksheet_draw (
             PnWire *wire = pn_wire_store_get_wire (self->wires, i);
             double  x1, y1, x2, y2, dx, wx0, wy0, wx1, wy1;
 
-            /* wire_endpoints() skips wires off this sheet or with a
+            /* pn_sheet_wire_endpoints() skips wires off this sheet or with a
              * missing endpoint and lands the wire on the exact input
              * tab it feeds (so a wire to a multi-input node's second
              * port draws to that port).  The pulse renderer uses the
              * same helper, so lights track the painted curve exactly. */
-            if (!wire_endpoints (self, wire, &x1, &y1, &x2, &y2))
+            if (!pn_sheet_wire_endpoints (self->sheet_name, wire,
+                                          &x1, &y1, &x2, &y2))
                 continue;
 
             /* Cull against the clip using the bezier's control hull. */
@@ -3542,8 +3236,8 @@ pn_worksheet_draw (
             wx1 = MAX (MAX (x1, x2), MAX (x1 + dx, x2 - dx)) + 2.0;
             wy0 = MIN (y1, y2) - 2.0;
             wy1 = MAX (y1, y2) + 2.0;
-            if (!rects_overlap (wx0, wy0, wx1, wy1,
-                                clip_x0, clip_y0, clip_x1, clip_y1))
+            if (!pn_sheet_rects_overlap (wx0, wy0, wx1, wy1,
+                                         clip_x0, clip_y0, clip_x1, clip_y1))
                 continue;
 
             draw_wire (cr, x1, y1, x2, y2, FALSE);
@@ -3555,8 +3249,8 @@ pn_worksheet_draw (
         {
             double x1, y1, x2, y2;
 
-            if (wire_endpoints (self, self->selected_wire,
-                                &x1, &y1, &x2, &y2))
+            if (pn_sheet_wire_endpoints (self->sheet_name, self->selected_wire,
+                                         &x1, &y1, &x2, &y2))
                 draw_wire (cr, x1, y1, x2, y2, TRUE);
         }
 
@@ -3572,8 +3266,8 @@ pn_worksheet_draw (
 
             draw_wire (cr,
                        ps->x + sw,
-                       output_port_y (self->wire_source,
-                                      self->wire_source_output),
+                       pn_sheet_output_port_y (self->wire_source,
+                                               self->wire_source_output),
                        self->wire_cursor_x,   self->wire_cursor_y,
                        FALSE);
         }
@@ -3588,8 +3282,9 @@ pn_worksheet_draw (
 
             draw_wire (cr,
                        self->wire_cursor_x, self->wire_cursor_y,
-                       pt->x, input_port_y (self->wire_dest,
-                                            self->wire_dest_input),
+                       pt->x,
+                       pn_sheet_input_port_y (self->wire_dest,
+                                              self->wire_dest_input),
                        FALSE);
         }
 
@@ -3609,9 +3304,9 @@ pn_worksheet_draw (
 
             p = pn_node_get_position (node);
             pn_node_get_size (node, &nw, &nh);
-            if (!rects_overlap (p->x - 6.0, p->y - 6.0,
-                                p->x + nw + 6.0, p->y + nh + 6.0,
-                                clip_x0, clip_y0, clip_x1, clip_y1))
+            if (!pn_sheet_rects_overlap (p->x - 6.0, p->y - 6.0,
+                                         p->x + nw + 6.0, p->y + nh + 6.0,
+                                         clip_x0, clip_y0, clip_x1, clip_y1))
                 continue;
 
             draw_node (cr, node, self);
@@ -3641,7 +3336,7 @@ pn_worksheet_draw (
                     /* Halo the solid body — header plus any multi-input
                      * lower section — but not a graph node's passive plot
                      * extension, which is not framed by the selection. */
-                    nh = node_body_height (node);
+                    nh = pn_sheet_body_height (node);
                     p = pn_node_get_position (node);
                     rounded_rect_path (cr,
                                        p->x - 2.0, p->y - 2.0,
@@ -3692,7 +3387,7 @@ pn_worksheet_draw (
              * section — matching the selection halo's convention, so a
              * graph node's plot extension does not inflate the pulse
              * rectangle. */
-            nh = node_body_height (self->pulse_node);
+            nh = pn_sheet_body_height (self->pulse_node);
 
             /* A bright cyan that contrasts with the red selection
              * halo (so a pulsing node stays distinguishable from a
@@ -4087,7 +3782,7 @@ on_node_removed_from_store (
 
 /** A message just crossed @wire: animate a light along it, unless the
  *  feature is off (cheap pref read) or the wire is off this sheet
- *  (wire_pulse_spawn skips it via wire_endpoints). */
+ *  (wire_pulse_spawn skips it via pn_sheet_wire_endpoints). */
 static void
 on_message_passed (
         PnWire    *wire,
@@ -4165,337 +3860,6 @@ on_wire_removed (
 /*  Drag-to-move                                                       */
 /* ------------------------------------------------------------------ */
 
-/** Return the topmost node whose body contains (@x, @y), or %NULL. */
-static PnNode *
-hit_test_node (
-        PnWorksheet *self,
-        double       x,
-        double       y)
-{
-    const guint count = pn_node_store_get_length (self->nodes);
-    gint i;
-
-    /* Iterate front-to-back so the visually-topmost node wins.  Hit
-     * testing intentionally targets only the header rectangle: the
-     * graph plot extension below it is a passive readout, not a
-     * selection target, so clicking inside the plot misses the node. */
-    for (i = (gint) count - 1; i >= 0; i--)
-    {
-        PnNode        *node = pn_node_store_get_node (self->nodes, (guint) i);
-        const PnPoint *p    = pn_node_get_position   (node);
-        double         w, h;
-
-        if (!node_on_sheet (self, node))
-            continue;
-
-        pn_node_get_size (node, &w, &h);
-        /* Select on the solid body — the header plus any multi-input
-         * lower section — but not the passive paint_plot extension. */
-        h = node_body_height (node);
-
-        if (x >= p->x && x < p->x + w &&
-            y >= p->y && y < p->y + h)
-            return node;
-    }
-
-    return NULL;
-}
-
-typedef enum {
-    PN_PORT_NONE,
-    PN_PORT_INPUT,
-    PN_PORT_OUTPUT,
-} PnPortKind;
-
-/** Return the topmost #PnInject whose left-edge fire button contains
- *  (@x, @y), or %NULL when no inject node's button was hit. */
-static PnInject *
-hit_test_inject_button (
-        PnWorksheet *self,
-        double       x,
-        double       y)
-{
-    const guint count = pn_node_store_get_length (self->nodes);
-    gint i;
-
-    for (i = (gint) count - 1; i >= 0; i--)
-    {
-        PnNode        *node = pn_node_store_get_node (self->nodes, (guint) i);
-        const PnPoint *p;
-        double         bw;
-
-        if (!PN_IS_INJECT (node))
-            continue;
-        if (!node_on_sheet (self, node))
-            continue;
-
-        p  = pn_node_get_position (node);
-        bw = inject_button_width (PN_INJECT (node));
-        if (x >= p->x - bw - PN_INJECT_BUTTON_GAP &&
-            x <  p->x - PN_INJECT_BUTTON_GAP &&
-            y >= p->y && y < p->y + pn_node_get_header_height (node))
-            return PN_INJECT (node);
-    }
-
-    return NULL;
-}
-
-/** Topmost #PnKeypad with a key under (@x, @y), or %NULL when the
- *  point hits no key.  @out_key receives the index into the keypad's
- *  key table.  The keypad's client area is a grid of buttons rather
- *  than a readout, so — like the inject fire button and the switch
- *  slider — a press on it is routed to the control instead of to the
- *  generic plot / marquee handling. */
-static PnKeypad *
-hit_test_keypad_key (
-        PnWorksheet *self,
-        double       x,
-        double       y,
-        gint        *out_key)
-{
-    const guint count = pn_node_store_get_length (self->nodes);
-    gint i;
-
-    if (out_key != NULL)
-        *out_key = -1;
-
-    for (i = (gint) count - 1; i >= 0; i--)
-    {
-        PnNode *node = pn_node_store_get_node (self->nodes, (guint) i);
-        gint    key;
-
-        if (!PN_IS_KEYPAD (node))
-            continue;
-        if (!node_on_sheet (self, node))
-            continue;
-
-        key = pn_keypad_hit_key (PN_KEYPAD (node), x, y);
-        if (key >= 0)
-        {
-            if (out_key != NULL)
-                *out_key = key;
-            return PN_KEYPAD (node);
-        }
-    }
-
-    return NULL;
-}
-
-/** Topmost #PnChat whose entry strip or inline Send button contains
- *  (@x, @y).  @out_hit reports which of the two regions was hit.
- *  Returns %NULL (with @*out_hit == #PN_CHAT_HIT_NONE) when no chat's
- *  bottom-row controls were hit.  Routed before the generic plot
- *  hit-test in on_button_press so the entry / Send rectangles win
- *  over the surrounding bubbles area. */
-static PnChat *
-hit_test_chat_input (
-        PnWorksheet *self,
-        double       x,
-        double       y,
-        PnChatHit   *out_hit)
-{
-    const guint count = pn_node_store_get_length (self->nodes);
-    gint i;
-
-    if (out_hit != NULL)
-        *out_hit = PN_CHAT_HIT_NONE;
-
-    for (i = (gint) count - 1; i >= 0; i--)
-    {
-        PnNode *node = pn_node_store_get_node (self->nodes, (guint) i);
-        PnChatHit hit;
-
-        if (!PN_IS_CHAT (node))
-            continue;
-        if (!node_on_sheet (self, node))
-            continue;
-
-        hit = pn_chat_hit_input (PN_CHAT (node), x, y);
-        if (hit != PN_CHAT_HIT_NONE)
-        {
-            if (out_hit != NULL)
-                *out_hit = hit;
-            return PN_CHAT (node);
-        }
-    }
-
-    return NULL;
-}
-
-/** Return the topmost node whose input or output port contains
- *  (@x, @y), or %NULL.  The hit area is enlarged by a small slop so
- *  the user does not have to land exactly on the 7×10 px tab.  When
- *  @out_input is non-%NULL it receives the 0-based index of the port
- *  hit on its side — which input, or which output (relevant only for
- *  multi-input / multi-output nodes; 0 for ordinary ones). */
-static PnNode *
-hit_test_port (
-        PnWorksheet *self,
-        double       x,
-        double       y,
-        PnPortKind  *out_kind,
-        gint        *out_input)
-{
-    const guint  count = pn_node_store_get_length (self->nodes);
-    const double slop  = 4.0;
-    gint i;
-
-    if (out_input) *out_input = 0;
-
-    for (i = (gint) count - 1; i >= 0; i--)
-    {
-        PnNode        *node = pn_node_store_get_node (self->nodes, (guint) i);
-        const PnPoint *p    = pn_node_get_position   (node);
-        double         nw, nh;
-
-        if (!node_on_sheet (self, node))
-            continue;
-
-        pn_node_get_size (node, &nw, &nh);
-        (void) nh;
-
-        if (pn_node_get_has_output (node))
-        {
-            const gint   n_outputs = pn_node_get_n_outputs (node);
-            const double ox        = p->x + nw - PN_PORT_WIDTH / 2.0;
-            gint         k;
-
-            for (k = 0; k < n_outputs; k++)
-            {
-                const double oy = output_port_y (node, k) - PN_PORT_HEIGHT / 2.0;
-                if (x >= ox - slop && x < ox + PN_PORT_WIDTH  + slop &&
-                    y >= oy - slop && y < oy + PN_PORT_HEIGHT + slop)
-                {
-                    if (out_kind)  *out_kind  = PN_PORT_OUTPUT;
-                    if (out_input) *out_input = k;
-                    return node;
-                }
-            }
-        }
-
-        if (pn_node_get_has_input (node))
-        {
-            const gint   n_inputs = pn_node_get_n_inputs (node);
-            const double ix       = p->x - PN_PORT_WIDTH / 2.0;
-            gint         k;
-
-            for (k = 0; k < n_inputs; k++)
-            {
-                const double iy = input_port_y (node, k) - PN_PORT_HEIGHT / 2.0;
-                if (x >= ix - slop && x < ix + PN_PORT_WIDTH  + slop &&
-                    y >= iy - slop && y < iy + PN_PORT_HEIGHT + slop)
-                {
-                    if (out_kind)  *out_kind  = PN_PORT_INPUT;
-                    if (out_input) *out_input = k;
-                    return node;
-                }
-            }
-        }
-    }
-
-    if (out_kind) *out_kind = PN_PORT_NONE;
-    return NULL;
-}
-
-/** Evaluate a cubic Bézier coordinate at parameter @t. */
-static inline double
-bezier_eval (double a, double b, double c, double d, double t)
-{
-    const double u  = 1.0 - t;
-    return u * u * u * a
-         + 3 * u * u * t * b
-         + 3 * u * t * t * c
-         + t * t * t * d;
-}
-
-/** The square of the distance from (@x, @y) to the line segment
- *  (@x1, @y1) – (@x2, @y2). */
-static double
-segment_distance2 (double x, double y,
-                   double x1, double y1, double x2, double y2)
-{
-    const double dx   = x2 - x1;
-    const double dy   = y2 - y1;
-    const double len2 = dx * dx + dy * dy;
-    double       t    = 0.0;
-
-    if (len2 > 0.0)
-        t = CLAMP (((x - x1) * dx + (y - y1) * dy) / len2, 0.0, 1.0);
-
-    x -= x1 + t * dx;
-    y -= y1 + t * dy;
-    return x * x + y * y;
-}
-
-/** Return the topmost wire whose curve passes within a few pixels of
- *  (@x, @y), or %NULL.  The curve is taken as a chain of short straight
- *  segments, so a long wire is hit between its sample points too. */
-static PnWire *
-hit_test_wire (
-        PnWorksheet *self,
-        double       x,
-        double       y)
-{
-    const guint  count = pn_wire_store_get_length (self->wires);
-    const double slop  = 5.0;
-    const double slop2 = slop * slop;
-    gint         i;
-
-    for (i = (gint) count - 1; i >= 0; i--)
-    {
-        PnWire        *wire = pn_wire_store_get_wire (self->wires, (guint) i);
-        PnNode        *src  = pn_wire_get_source (wire);
-        PnNode        *dst  = pn_wire_get_target (wire);
-        const PnPoint *ps;
-        const PnPoint *pt;
-        double         x1, y1, x2, y2, cx1, cx2, dx;
-        double         last_x, last_y;
-        guint          step;
-
-        if (src == NULL || dst == NULL)
-            continue;
-        if (!wire_on_sheet (self, wire))
-            continue;
-
-        {
-            double sw, sh;
-            ps = pn_node_get_position (src);
-            pt = pn_node_get_position (dst);
-            pn_node_get_size (src, &sw, &sh);
-            (void) sh;
-
-            x1 = ps->x + sw;
-            y1 = output_port_y (src, pn_wire_get_source_output (wire));
-            x2 = pt->x;
-            /* Match the painted wire: land on the addressed input row
-             * (lower section for multi-input targets), not the header. */
-            y2 = input_port_y (dst, pn_wire_get_target_input (wire));
-        }
-
-        dx = fabs (x2 - x1) * 0.5;
-        if (dx < 30.0)
-            dx = 30.0;
-        cx1 = x1 + dx;
-        cx2 = x2 - dx;
-
-        last_x = x1;
-        last_y = y1;
-        for (step = 1; step <= 64; step++)
-        {
-            const double t  = step / 64.0;
-            const double bx = bezier_eval (x1, cx1, cx2, x2, t);
-            const double by = bezier_eval (y1, y1,  y2,  y2, t);
-
-            if (segment_distance2 (x, y, last_x, last_y, bx, by) <= slop2)
-                return wire;
-            last_x = bx;
-            last_y = by;
-        }
-    }
-
-    return NULL;
-}
-
 /** Round @v to the nearest grid intersection -- but only when the
  *  user has the "snap to grid" preference enabled.  Disabling the
  *  preference makes this a pass-through so drags, drops, and paste
@@ -4506,7 +3870,7 @@ snap_to_grid (double v)
 {
     if (!pn_preferences_get_snap_to_grid (pn_preferences_get_default ()))
         return v;
-    return round (v / PN_GRID_STEP) * PN_GRID_STEP;
+    return pn_sheet_round_to_grid (v);
 }
 
 /** Return %TRUE when the store already contains a wire from @source's
@@ -5265,108 +4629,6 @@ visible_rect (PnWorksheet *self,
     *h /= self->zoom;
 }
 
-/** How far @node is painted to the left of its position: the fire button
- *  of an Inject, else nothing. */
-static double
-node_left_extent (PnNode *node)
-{
-    return PN_IS_INJECT (node)
-           ? inject_button_width (PN_INJECT (node)) + PN_INJECT_BUTTON_GAP
-           : 0.0;
-}
-
-/** Whether @node, put at (@x, @y), would stay clear of every node on the
- *  sheet by about a grid step, plots and fire buttons included. */
-static gboolean
-spot_is_free (PnWorksheet *self, PnNode *node, double x, double y)
-{
-    /* rects_overlap() takes touching for overlap, hence the 1. */
-    const double gap   = PN_GRID_STEP - 1.0;
-    const guint  count = pn_node_store_get_length (self->nodes);
-    double       w, h;
-    guint        i;
-
-    pn_node_get_size (node, &w, &h);
-
-    for (i = 0; i < count; i++)
-    {
-        PnNode        *other = pn_node_store_get_node (self->nodes, i);
-        const PnPoint *p     = pn_node_get_position (other);
-        double         ow, oh;
-
-        if (!node_on_sheet (self, other))
-            continue;
-
-        pn_node_get_size (other, &ow, &oh);
-        if (rects_overlap (x - node_left_extent (node) - gap, y - gap,
-                           x + w + gap, y + h + gap,
-                           p->x - node_left_extent (other), p->y,
-                           p->x + ow, p->y + oh))
-            return FALSE;
-    }
-    return TRUE;
-}
-
-/** Find a free spot for @node, as near the middle of the visible part of
- *  the sheet as there is one.  Spots where the whole node is in view come
- *  first; when those are all taken, any other spot on the sheet will do. */
-static void
-find_free_spot (PnWorksheet *self, PnNode *node, PnPoint *out)
-{
-    const double left = node_left_extent (node);
-    double       vx, vy, vw, vh, w, h, x0, y0;
-    int          in_view;
-
-    visible_rect (self, &vx, &vy, &vw, &vh);
-    pn_node_get_size (node, &w, &h);
-    x0 = MAX (snap_to_grid (vx + (vw - w) / 2.0), PN_GRID_STEP);
-    y0 = MAX (snap_to_grid (vy + (vh - h) / 2.0), PN_GRID_STEP);
-
-    for (in_view = 1; in_view >= 0; in_view--)
-    {
-        /* Square rings around the middle, one grid step apart.  The
-         * second pass has no limit: past the last node all is free. */
-        const int n_rings = in_view
-                ? (int) (MAX (vw, vh) / PN_GRID_STEP) + 1 : G_MAXINT;
-        int       r;
-
-        for (r = 0; r < n_rings; r++)
-        {
-            gint64 best = G_MAXINT64;
-            int    i, j;
-
-            /* From the bottom up, so that of two spots equally near the
-             * one below is taken and new nodes line up downwards. */
-            for (j = r; j >= -r; j--)
-            {
-                /* Whole rows at the top and bottom, else the two ends. */
-                const int step = (ABS (j) == r || r == 0) ? 1 : 2 * r;
-
-                for (i = -r; i <= r; i += step)
-                {
-                    const double x  = x0 + i * PN_GRID_STEP;
-                    const double y  = y0 + j * PN_GRID_STEP;
-                    const gint64 d2 = (gint64) i * i + (gint64) j * j;
-
-                    if (d2 >= best || x - left < 0.0 || y < 0.0)
-                        continue;
-                    if (in_view && (x - left < vx || x + w > vx + vw ||
-                                    y < vy || y + h > vy + vh))
-                        continue;
-                    if (!spot_is_free (self, node, x, y))
-                        continue;
-
-                    best   = d2;
-                    out->x = x;
-                    out->y = y;
-                }
-            }
-            if (best != G_MAXINT64)
-                return;
-        }
-    }
-}
-
 /** Idle callback that scrolls to #reveal_node.  Set by
  *  pn_worksheet_size_allocate(): the canvas grows for a node beyond its
  *  edge only in the next layout, which GTK runs from the frame clock, and
@@ -5391,7 +4653,7 @@ reveal_node_idle (gpointer data)
         pn_node_get_size (node, &w, &h);
         gtk_adjustment_clamp_page (
                 gtk_scrolled_window_get_hadjustment (sw),
-                (p->x - node_left_extent (node)) * self->zoom,
+                (p->x - pn_sheet_left_extent (node)) * self->zoom,
                 (p->x + w) * self->zoom);
         gtk_adjustment_clamp_page (
                 gtk_scrolled_window_get_vadjustment (sw),
@@ -5421,6 +4683,7 @@ pn_worksheet_add_node_at_free_spot (PnWorksheet *self,
     GType          type;
     PnNode        *node;
     PnPoint        pos;
+    double         vx, vy, vw, vh;
 
     g_return_val_if_fail (PN_IS_WORKSHEET (self), NULL);
     g_return_val_if_fail (type_name != NULL, NULL);
@@ -5433,7 +4696,11 @@ pn_worksheet_add_node_at_free_spot (PnWorksheet *self,
     if (node == NULL)
         return NULL;
 
-    find_free_spot (self, node, &pos);
+    visible_rect (self, &vx, &vy, &vw, &vh);
+    pn_sheet_find_free_spot (
+            self->nodes, self->sheet_name, node, vx, vy, vw, vh,
+            pn_preferences_get_snap_to_grid (pn_preferences_get_default ()),
+            &pos);
     pn_node_set_position (node, &pos);
     if (self->sheet_name != NULL)
         pn_node_set_worksheet (node, self->sheet_name);
@@ -5538,54 +4805,15 @@ marquee_normalise (
     *out_h = y1 - y0;
 }
 
-/** %TRUE when the marquee rectangle overlaps @node's body rect. */
-static gboolean
-marquee_overlaps_node (
-        PnWorksheet *self,
-        PnNode      *node)
-{
-    const PnPoint *p = pn_node_get_position (node);
-    double rx, ry, rw, rh;
-    double nw, nh;
-
-    pn_node_get_size (node, &nw, &nh);
-    /* Marquee selects on header overlap only — graph plot extensions
-     * are not part of the selectable surface. */
-    nh = pn_node_get_header_height (node);
-    marquee_normalise (self, &rx, &ry, &rw, &rh);
-
-    return rx <= p->x + nw && rx + rw >= p->x &&
-           ry <= p->y + nh && ry + rh >= p->y;
-}
-
-/* The top-most knob of the sheet whose dial is at (@x, @y) in widget
- * coordinates, or NULL. */
-static PnKnob *
-hit_test_knob (PnWorksheet *self, double x, double y)
-{
-    const double wx = widget_to_world_x (self, x);
-    const double wy = widget_to_world_y (self, y);
-    gint         i;
-
-    for (i = (gint) pn_node_store_get_length (self->nodes) - 1; i >= 0; i--)
-    {
-        PnNode *node = pn_node_store_get_node (self->nodes, (guint) i);
-
-        if (PN_IS_KNOB (node) && node_on_sheet (self, node)
-            && pn_knob_hit_knob (PN_KNOB (node), wx, wy))
-            return PN_KNOB (node);
-    }
-    return NULL;
-}
-
 /* Fill @tooltip with what is wrong with the node at (@x, @y) in widget
  * coordinates.  FALSE when nothing is, or the node gave no reason.  A
  * disabled node is not painted as broken, so it does not say so either. */
 static gboolean
 error_tooltip (PnWorksheet *self, gint x, gint y, GtkTooltip *tooltip)
 {
-    PnNode      *node = hit_test_node (self, widget_to_world_x (self, x),
-                                       widget_to_world_y (self, y));
+    PnNode      *node = pn_sheet_hit_node (self->nodes, self->sheet_name,
+                                           widget_to_world_x (self, x),
+                                           widget_to_world_y (self, y));
     const gchar *text;
 
     if (node == NULL || pn_node_get_disabled (node))
@@ -5623,7 +4851,9 @@ on_query_tooltip (
     if (error_tooltip (self, x, y, tooltip))
         return TRUE;
 
-    knob = hit_test_knob (self, x, y);
+    knob = pn_sheet_hit_knob (self->nodes, self->sheet_name,
+                              widget_to_world_x (self, x),
+                              widget_to_world_y (self, y));
     if (knob == NULL)
         return FALSE;
 
@@ -5742,7 +4972,9 @@ on_scroll (
      * consulted when nothing is zoomed so a lifted plot keeps the wheel. */
     if (self->zoomed_node == NULL && dy != 0.0)
     {
-        PnKnob *knob = hit_test_knob (self, event->x, event->y);
+        PnKnob *knob = pn_sheet_hit_knob (self->nodes, self->sheet_name,
+                                          widget_to_world_x (self, event->x),
+                                          widget_to_world_y (self, event->y));
 
         if (knob != NULL)
         {
@@ -5836,7 +5068,8 @@ on_button_press (
     if (event->button == GDK_BUTTON_SECONDARY &&
         event->type   == GDK_BUTTON_PRESS)
     {
-        PnNode *hit_node = hit_test_node (self, wx, wy);
+        PnNode *hit_node = pn_sheet_hit_node (self->nodes, self->sheet_name,
+                                              wx, wy);
         if (hit_node != NULL)
         {
             /* The popup's Cut/Copy operate on the current selection,
@@ -5855,7 +5088,8 @@ on_button_press (
         }
 
         {
-            PnWire *hit_wire = hit_test_wire (self, wx, wy);
+            PnWire *hit_wire = pn_sheet_hit_wire (self->wires, self->sheet_name,
+                                                  wx, wy);
             if (hit_wire != NULL)
             {
                 show_wire_popup (self, hit_wire, event);
@@ -6078,12 +5312,13 @@ on_button_press (
      * input (the worksheet's key-press handler then routes Enter /
      * Backspace / printable characters into the chat).  A press on
      * the inline Send button submits the current draft immediately.
-     * Routed before #hit_test_node_plot so the entry / Send wins
+     * Routed before #pn_sheet_hit_plot so the entry / Send wins
      * over the surrounding bubbles area. */
     if (event->type == GDK_BUTTON_PRESS)
     {
         PnChatHit hit  = PN_CHAT_HIT_NONE;
-        PnChat   *chat = hit_test_chat_input (self, wx, wy, &hit);
+        PnChat   *chat = pn_sheet_hit_chat_input (self->nodes, self->sheet_name,
+                                                  wx, wy, &hit);
         if (chat != NULL)
         {
             /* Defocus any previously-focused chat unless this press
@@ -6130,7 +5365,8 @@ on_button_press (
      * marquee branch below. */
     if (event->type == GDK_BUTTON_PRESS)
     {
-        PnNode *node = hit_test_node_plot (self, wx, wy);
+        PnNode *node = pn_sheet_hit_plot (self->nodes, self->sheet_name,
+                                          wx, wy);
         if (node != NULL)
         {
             self->zoomed_node = node;
@@ -6148,10 +5384,12 @@ on_button_press (
      * and the 2BUTTON_PRESS after it is absorbed, so it opens no dialog. */
     if ((event->state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK)) != 0)
     {
-        PnNode *hit = hit_test_node (self, wx, wy);
+        PnNode *hit = pn_sheet_hit_node (self->nodes, self->sheet_name,
+                                         wx, wy);
 
         if (hit != NULL
-            && hit_test_port (self, wx, wy, &port_kind, NULL) == NULL)
+            && pn_sheet_hit_port (self->nodes, self->sheet_name,
+                                  wx, wy, &port_kind, NULL) == NULL)
         {
             if (event->type == GDK_BUTTON_PRESS)
             {
@@ -6178,7 +5416,9 @@ on_button_press (
      * the inset feedback; subsequent press events from the same
      * click sequence are absorbed. */
     {
-        PnInject *inject = hit_test_inject_button (self, wx, wy);
+        PnInject *inject = pn_sheet_hit_inject_button (
+                self->nodes, self->sheet_name, wx, wy);
+
         if (inject != NULL)
         {
             if (event->type == GDK_BUTTON_PRESS)
@@ -6200,7 +5440,8 @@ on_button_press (
      * reason the inject button and the switch slider are. */
     {
         gint      key    = -1;
-        PnKeypad *keypad = hit_test_keypad_key (self, wx, wy, &key);
+        PnKeypad *keypad = pn_sheet_hit_keypad_key (
+                self->nodes, self->sheet_name, wx, wy, &key);
 
         if (keypad != NULL)
         {
@@ -6218,49 +5459,19 @@ on_button_press (
      * message; the synthetic 2BUTTON_PRESS that follows a double-
      * click is absorbed so a fast double-click flips the switch only
      * once (mirroring how PnInject treats its fire button). */
-    if (event->type == GDK_BUTTON_PRESS)
+    if (event->type == GDK_BUTTON_PRESS || event->type == GDK_2BUTTON_PRESS)
     {
-        PnSwitch *toggled = NULL;
-        const guint count = pn_node_store_get_length (self->nodes);
-        gint i;
+        PnSwitch *sw = pn_sheet_hit_switch (self->nodes, self->sheet_name,
+                                            wx, wy);
 
-        for (i = (gint) count - 1; i >= 0; i--)
+        if (sw != NULL)
         {
-            PnNode *node = pn_node_store_get_node (self->nodes, (guint) i);
-
-            if (!PN_IS_SWITCH (node))
-                continue;
-            if (!node_on_sheet (self, node))
-                continue;
-            if (pn_switch_hit_slider (PN_SWITCH (node), wx, wy))
+            if (event->type == GDK_BUTTON_PRESS)
             {
-                toggled = PN_SWITCH (node);
-                break;
+                pn_switch_toggle (sw);
+                gtk_widget_queue_draw (widget);
             }
-        }
-
-        if (toggled != NULL)
-        {
-            pn_switch_toggle (toggled);
-            gtk_widget_queue_draw (widget);
             return GDK_EVENT_STOP;
-        }
-    }
-    else if (event->type == GDK_2BUTTON_PRESS)
-    {
-        const guint count = pn_node_store_get_length (self->nodes);
-        gint i;
-
-        for (i = (gint) count - 1; i >= 0; i--)
-        {
-            PnNode *node = pn_node_store_get_node (self->nodes, (guint) i);
-
-            if (!PN_IS_SWITCH (node))
-                continue;
-            if (!node_on_sheet (self, node))
-                continue;
-            if (pn_switch_hit_slider (PN_SWITCH (node), wx, wy))
-                return GDK_EVENT_STOP;
         }
     }
 
@@ -6269,25 +5480,15 @@ on_button_press (
      * 2BUTTON_PRESS of a double-click is absorbed, as for PnSwitch. */
     if (event->type == GDK_BUTTON_PRESS || event->type == GDK_2BUTTON_PRESS)
     {
-        const guint count = pn_node_store_get_length (self->nodes);
-        gint i;
+        gint          mode = -1;
+        PnAutoSwitch *sw   = pn_sheet_hit_auto_switch (
+                self->nodes, self->sheet_name, wx, wy, &mode);
 
-        for (i = (gint) count - 1; i >= 0; i--)
+        if (sw != NULL)
         {
-            PnNode *node = pn_node_store_get_node (self->nodes, (guint) i);
-            gint    mode;
-
-            if (!PN_IS_AUTO_SWITCH (node) || !node_on_sheet (self, node))
-                continue;
-
-            mode = pn_auto_switch_hit_mode (PN_AUTO_SWITCH (node), wx, wy);
-            if (mode < 0)
-                continue;
-
             if (event->type == GDK_BUTTON_PRESS)
             {
-                pn_auto_switch_turn_to (PN_AUTO_SWITCH (node),
-                                        (PnAutoSwitchMode) mode);
+                pn_auto_switch_turn_to (sw, (PnAutoSwitchMode) mode);
                 gtk_widget_queue_draw (widget);
             }
             return GDK_EVENT_STOP;
@@ -6299,7 +5500,8 @@ on_button_press (
      * port still cancels into the wire-drag flow. */
     if (event->type == GDK_2BUTTON_PRESS)
     {
-        PnNode *hit = hit_test_node (self, wx, wy);
+        PnNode *hit = pn_sheet_hit_node (self->nodes, self->sheet_name,
+                                         wx, wy);
         if (hit != NULL)
         {
             GtkWidget *toplevel = gtk_widget_get_toplevel (widget);
@@ -6333,7 +5535,8 @@ on_button_press (
      * wire on release. */
     {
         gint port_input = 0;
-        port_node = hit_test_port (self, wx, wy, &port_kind, &port_input);
+        port_node = pn_sheet_hit_port (self->nodes, self->sheet_name,
+                                       wx, wy, &port_kind, &port_input);
         if (port_node != NULL && port_kind == PN_PORT_OUTPUT)
         {
             self->wire_source        = g_object_ref (port_node);
@@ -6371,7 +5574,7 @@ on_button_press (
                 || !selection_contains (self, n))
                 continue;
 
-            edge = hit_test_comment_handle (PN_COMMENT (n), wx, wy);
+            edge = pn_sheet_hit_comment_handle (PN_COMMENT (n), wx, wy);
             if (edge == PN_RESIZE_NONE)
                 continue;
 
@@ -6396,10 +5599,11 @@ on_button_press (
         }
     }
 
-    body_hit = hit_test_node (self, wx, wy);
+    body_hit = pn_sheet_hit_node (self->nodes, self->sheet_name, wx, wy);
     if (body_hit == NULL)
     {
-        PnWire *wire = hit_test_wire (self, wx, wy);
+        PnWire *wire = pn_sheet_hit_wire (self->wires, self->sheet_name,
+                                          wx, wy);
 
         /* A wire: select it.  Empty space: clear any existing selection.
          * Either way start a rubber-band marquee at the press position,
@@ -6775,7 +5979,8 @@ on_button_release (
         gint         target_input = 0;
         const double wx     = widget_to_world_x (self, event->x);
         const double wy     = widget_to_world_y (self, event->y);
-        PnNode      *target = hit_test_port (self, wx, wy, &kind, &target_input);
+        PnNode      *target = pn_sheet_hit_port (self->nodes, self->sheet_name,
+                                                 wx, wy, &kind, &target_input);
 
         /* Only commit when the release lands on a different node's
          * input port — self-loops, stray drops, and duplicates of an
@@ -6784,7 +5989,7 @@ on_button_release (
          * runtime is sheet-agnostic, but a wire whose endpoints live
          * on different sheets would be invisible to both per-sheet
          * widgets and surprise the user); defensively reject them
-         * here even though hit_test_port already filters non-active
+         * here even though pn_sheet_hit_port already filters non-active
          * sheets out, so pasting or future plumbing cannot sneak one
          * in.  The duplicate check keys on the target *port*, so the
          * same source may feed two different inputs of a multi-input
@@ -6819,8 +6024,9 @@ on_button_release (
         gint         source_output = 0;
         const double wx     = widget_to_world_x (self, event->x);
         const double wy     = widget_to_world_y (self, event->y);
-        PnNode      *source = hit_test_port (self, wx, wy, &kind,
-                                             &source_output);
+        PnNode      *source = pn_sheet_hit_port (self->nodes, self->sheet_name,
+                                                 wx, wy, &kind,
+                                                 &source_output);
 
         if (source != NULL && kind == PN_PORT_OUTPUT &&
             source != self->wire_dest &&
@@ -6843,15 +6049,17 @@ on_button_release (
 
     if (self->marquee_active)
     {
-        guint count = pn_node_store_get_length (self->nodes);
-        guint i;
+        guint  count = pn_node_store_get_length (self->nodes);
+        double rx, ry, rw, rh;
+        guint  i;
 
+        marquee_normalise (self, &rx, &ry, &rw, &rh);
         for (i = 0; i < count; i++)
         {
             PnNode *node = pn_node_store_get_node (self->nodes, i);
             if (!node_on_sheet (self, node))
                 continue;
-            if (marquee_overlaps_node (self, node))
+            if (pn_sheet_node_in_rect (node, rx, ry, rw, rh))
                 selection_add (self, node);
         }
 
@@ -6977,9 +6185,9 @@ handle_file_uri_drop (
 
     /* Drop coordinates arrive in widget space; convert to worksheet
      * space so the hit test honours the current zoom / pan. */
-    target = hit_test_filedrop (self,
-                                widget_to_world_x (self, (double) x),
-                                widget_to_world_y (self, (double) y));
+    target = pn_sheet_hit_filedrop (self->nodes, self->sheet_name,
+                                    widget_to_world_x (self, (double) x),
+                                    widget_to_world_y (self, (double) y));
     if (target == NULL)
     {
         g_strfreev (uris);
