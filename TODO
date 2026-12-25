@@ -1514,3 +1514,14 @@
                values: they may be secret.
     [ ] 116.2.  Test it in test-pn-vault: one malformed part of each kind next
                to a good profile.
+
+[ ] 117. A GUI companion module of a plugin that returns NULL or has the wrong
+         ABI version is closed after its entry point has run. By then it may
+         have put its drawing and dialog functions on the node class, so the
+         editor would crash when it draws such a node or opens its dialog.
+         Seen in the code only, not yet in a run.
+    [ ] 117.1.  Keep the refused companion in memory, as the loader of the
+               plugins does, and take its functions off the node classes
+               again, so that the nodes get the default look and dialog.
+    [ ] 117.2.  Test it with small companion modules that are refused, one for
+               each reason.
