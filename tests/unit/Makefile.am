@@ -474,13 +474,16 @@ test_pn_connections_SOURCES   = test-pn-connections.c   pntest.c pntest.h \
 # helper (pn-network-profiles.c); the receiver additionally references
 # gnutls symbols, so it gets a per-test CPPFLAGS/LDADD override.
 # test-pn-ping.c and test-pn-dns.c #include their node's .c to reach its
-# static command builder and reply parser.
+# static command builder and reply parser, and test-pn-https-tunnel-sender.c
+# to reach its request builder, whose body the receiver's parser reads back.
 test_pn_ping_SOURCES          = test-pn-ping.c          pntest.c pntest.h
 test_pn_dns_SOURCES           = test-pn-dns.c           pntest.c pntest.h
 test_pn_https_tunnel_sender_SOURCES = test-pn-https-tunnel-sender.c \
 	pntest.c pntest.h \
-	$(top_srcdir)/plugins/network/pn-https-tunnel-sender.c \
+	$(top_srcdir)/plugins/network/pn-https-tunnel-receiver.c \
 	$(top_srcdir)/plugins/network/pn-network-profiles.c
+test_pn_https_tunnel_sender_CPPFLAGS = $(AM_CPPFLAGS) $(GNUTLS_CFLAGS)
+test_pn_https_tunnel_sender_LDADD    = $(LDADD) $(GNUTLS_LIBS)
 test_pn_https_tunnel_receiver_SOURCES = test-pn-https-tunnel-receiver.c \
 	pntest.c pntest.h \
 	$(top_srcdir)/plugins/network/pn-https-tunnel-receiver.c \

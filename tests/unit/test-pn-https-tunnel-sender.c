@@ -23,16 +23,21 @@
  * the URL-governs has-error gating; and that an empty URL silently
  * drops an incoming message with no emission and no network call.
  *
- * The JSON body builder (build_request_body) and the Basic-auth header
- * builder (build_basic_auth_header) are static with no public seam, so
- * they cannot be asserted on directly here -- see the test report. */
+ * Also covered are the request body, read back by the parser of the
+ * receiver, and the login header, which is there only when both the user
+ * name and the password are set.  Their builders are static, so the node's
+ * .c is included.  The two nodes connected for real are tested in
+ * tests/loopback. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
 
 #include "pntest.h"
-#include "pn-https-tunnel-sender.h"
+#include "pn-https-tunnel-receiver.h"
+
+/* The node's translation unit, static helpers and all. */
+#include "pn-https-tunnel-sender.c"
 
 #define DEFAULT_URL "https://127.0.0.1:8443/"
 
@@ -164,6 +169,118 @@ test_empty_url_drops_message (void)
     g_object_unref (s);
 }
 
+/* What the receiver makes of @sent. */
+static PnMessage *
+through_the_body (PnMessage *sent)
+{
+    gsize      len  = 0;
+    gchar     *body = build_request_body (sent, &len);
+    GError    *error = NULL;
+    PnMessage *got;
+
+    PN_CHECK_CMPINT (len, ==, strlen (body));
+    got = pn_https_tunnel_receiver_parse_body (NULL, body, &error);
+    PN_CHECK (got != NULL && error == NULL);
+
+    g_clear_error (&error);
+    g_free (body);
+    return got;
+}
+
+static void
+test_body_round_trip (void)
+{
+    PnMessage  *sent = pn_message_new (NULL, "home/\"kitchen\"\\1");
+    JsonObject *deep = json_object_new ();
+    JsonArray  *list = json_array_new ();
+    JsonNode   *node = json_node_new (JSON_NODE_OBJECT);
+    PnMessage  *got;
+
+    json_array_add_double_element (list, 0.1);
+    json_array_add_null_element (list);
+    json_array_add_string_element (list, "x");
+    json_object_set_array_member (deep, "list", list);
+    json_node_take_object (node, deep);
+
+    pn_message_set_id      (sent, "id-7");
+    pn_message_set_created (sent, "2026-01-02T03:04:05Z");
+    pn_message_set_double  (sent, "value", 1234.5678);
+    pn_message_set_int64   (sent, "big", G_GINT64_CONSTANT (9007199254740993));
+    pn_message_set_boolean (sent, "success", TRUE);
+    pn_message_set_string  (sent, "output", "\"21,5 °C\"\n\ttab \\ árvíz 🙂");
+    pn_message_set_member  (sent, "deep", node);
+
+    got = through_the_body (sent);
+
+    PN_CHECK_CMPSTR (pn_message_get_topic (got), ==, "home/\"kitchen\"\\1");
+    PN_CHECK_CMPSTR (pn_message_get_id (got), ==, "id-7");
+    PN_CHECK_CMPSTR (pn_message_get_created (got), ==, "2026-01-02T03:04:05Z");
+    PN_CHECK (got != NULL &&
+              json_object_equal (pn_message_get_data (sent),
+                                 pn_message_get_data (got)));
+
+    g_clear_object (&got);
+    g_object_unref (sent);
+}
+
+static void
+test_body_empty_data (void)
+{
+    PnMessage *sent = pn_message_new (NULL, "t");
+    PnMessage *got  = through_the_body (sent);
+
+    /* An empty data bag stays one: nothing of the envelope gets into it. */
+    PN_CHECK (got != NULL &&
+              json_object_get_size (pn_message_get_data (got)) == 0);
+    g_clear_object (&got);
+
+    /* Members named like the envelope are data. */
+    pn_message_set_string (sent, "topic", "inner");
+    pn_message_set_double (sent, "data", 3.0);
+    got = through_the_body (sent);
+    PN_CHECK_CMPSTR (pn_message_get_topic (got), ==, "t");
+    PN_CHECK_CMPSTR (pn_test_str (got, "topic"), ==, "inner");
+    PN_CHECK_NEAR (pn_test_num (got, "data"), 3.0, 1e-9);
+
+    g_clear_object (&got);
+    g_object_unref (sent);
+}
+
+static void
+test_login_header (void)
+{
+    static const struct
+    {
+        const gchar *username;
+        const gchar *password;
+        const gchar *header;
+    } cases[] = {
+        { "joe",  "pw",    "Basic am9lOnB3" },
+        { "joe",  "p:w",   "Basic am9lOnA6dw==" },
+        { "joe",  "",      NULL },
+        { "joe",  NULL,    NULL },
+        { "",     "pw",    NULL },
+        { NULL,   "pw",    NULL },
+        { "",     "",      NULL },
+        { NULL,   NULL,    NULL },
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        PnHttpsTunnelSender *s = pn_https_tunnel_sender_new ();
+        gchar               *header;
+
+        g_object_set (s, "username", cases[i].username,
+                         "password", cases[i].password, NULL);
+        header = build_basic_auth_header (s);
+        PN_CHECK_CMPSTR (header, ==, cases[i].header);
+
+        g_free (header);
+        g_object_unref (s);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -174,5 +291,8 @@ main (int argc, char **argv)
     pn_test_add ("is_sink",               test_is_sink);
     pn_test_add ("url_gates_error",       test_url_gates_error);
     pn_test_add ("empty_url_drops_msg",   test_empty_url_drops_message);
+    pn_test_add ("body_round_trip",       test_body_round_trip);
+    pn_test_add ("body_empty_data",       test_body_empty_data);
+    pn_test_add ("login_header",          test_login_header);
     return pn_test_run ();
 }
