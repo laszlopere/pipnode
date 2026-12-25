@@ -59,6 +59,7 @@ typedef enum
     PN_JMESPATH_ERROR_TYPE,
     PN_JMESPATH_ERROR_ARITY,
     PN_JMESPATH_ERROR_UNKNOWN_FUNCTION,
+    PN_JMESPATH_ERROR_VALUE,        /* a slice with the step 0 */
 } PnJmespathError;
 
 /**

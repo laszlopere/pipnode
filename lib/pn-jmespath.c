@@ -536,7 +536,9 @@ static Ast *parse_and         (Lexer *l, GError **error);
 static Ast *parse_not         (Lexer *l, GError **error);
 static Ast *parse_compare     (Lexer *l, GError **error);
 static Ast *parse_chain       (Lexer *l, GError **error);
-static Ast *parse_postfix     (Lexer *l, Ast *base, GError **error);
+static Ast *parse_postfix     (Lexer *l, Ast *base, gboolean in_projection,
+                               GError **error);
+static Ast *parse_projection_tail (Lexer *l, GError **error);
 static Ast *parse_primary     (Lexer *l, GError **error);
 static Ast *parse_dot_rhs     (Lexer *l, Ast *base, GError **error);
 static Ast *parse_multi_list  (Lexer *l, GError **error);
@@ -586,14 +588,14 @@ parse_or (Lexer *l, GError **error)
 static Ast *
 parse_and (Lexer *l, GError **error)
 {
-    Ast *left = parse_not (l, error);
+    Ast *left = parse_compare (l, error);
     if (left == NULL)
         return NULL;
     while (peek (l)->kind == TOK_AND)
     {
         Ast *node;
         advance (l);
-        Ast *right = parse_not (l, error);
+        Ast *right = parse_compare (l, error);
         if (right == NULL) { ast_free (left); return NULL; }
         node = ast_new (AST_AND);
         node->left = left;
@@ -603,6 +605,8 @@ parse_and (Lexer *l, GError **error)
     return left;
 }
 
+/** `!` binds tighter than a comparison: `!a == b` is `(!a) == b`.  The
+ *  postfixes bind tighter still: `!a.b` is `!(a.b)`. */
 static Ast *
 parse_not (Lexer *l, GError **error)
 {
@@ -616,13 +620,13 @@ parse_not (Lexer *l, GError **error)
         n->expr = e;
         return n;
     }
-    return parse_compare (l, error);
+    return parse_chain (l, error);
 }
 
 static Ast *
 parse_compare (Lexer *l, GError **error)
 {
-    Ast *left = parse_chain (l, error);
+    Ast *left = parse_not (l, error);
     TokKind k;
     Ast *cmp, *right;
 
@@ -635,7 +639,7 @@ parse_compare (Lexer *l, GError **error)
         return left;
 
     advance (l);
-    right = parse_chain (l, error);
+    right = parse_not (l, error);
     if (right == NULL) { ast_free (left); return NULL; }
 
     cmp = ast_new (AST_COMPARE);
@@ -651,7 +655,7 @@ parse_chain (Lexer *l, GError **error)
     Ast *base = parse_primary (l, error);
     if (base == NULL)
         return NULL;
-    return parse_postfix (l, base, error);
+    return parse_postfix (l, base, FALSE, error);
 }
 
 /** Consume the bracket body that starts after `[`.  The caller has
@@ -669,7 +673,7 @@ parse_lbracket_postfix (Lexer *l, Ast *base, GError **error)
         Ast *proj;
         advance (l);                /* * */
         advance (l);                /* ] */
-        child = parse_postfix (l, ast_new (AST_IDENTITY), error);
+        child = parse_projection_tail (l, error);
         if (child == NULL) { ast_free (base); return NULL; }
         proj = ast_new (AST_ARRAY_PROJ);
         proj->left  = base;
@@ -741,7 +745,16 @@ parse_lbracket_postfix (Lexer *l, Ast *base, GError **error)
             }
             if (!expect (l, TOK_RBRACKET, error)) { ast_free (base); return NULL; }
 
-            child = parse_postfix (l, ast_new (AST_IDENTITY), error);
+            if (has[2] && parts[2] == 0)
+            {
+                g_set_error (error, PN_JMESPATH_ERROR,
+                             PN_JMESPATH_ERROR_VALUE,
+                             "the step of a slice cannot be 0");
+                ast_free (base);
+                return NULL;
+            }
+
+            child = parse_projection_tail (l, error);
             if (child == NULL) { ast_free (base); return NULL; }
 
             proj = ast_new (AST_SLICE_PROJ);
@@ -776,8 +789,21 @@ parse_lbracket_postfix (Lexer *l, Ast *base, GError **error)
     return NULL;
 }
 
+/** The expression that a projection applies to each of its elements: all
+ *  the postfixes that follow it, up to a `[]`. */
 static Ast *
-parse_postfix (Lexer *l, Ast *base, GError **error)
+parse_projection_tail (Lexer *l, GError **error)
+{
+    return parse_postfix (l, ast_new (AST_IDENTITY), TRUE, error);
+}
+
+/** Parse the `.x`, `[...]`, `[?...]` and `[]` that follow @base.
+ *
+ *  A `[]` ends every projection to the left of it and flattens the whole
+ *  result: `r[*].i[]` is `(r[*].i)[]`, not `i[]` for each element of r.
+ *  So with @in_projection the `[]` is left for the outermost caller. */
+static Ast *
+parse_postfix (Lexer *l, Ast *base, gboolean in_projection, GError **error)
 {
     for (;;)
     {
@@ -797,12 +823,12 @@ parse_postfix (Lexer *l, Ast *base, GError **error)
             if (base == NULL) return NULL;
             continue;
         }
-        if (t->kind == TOK_FLATTEN)
+        if (t->kind == TOK_FLATTEN && !in_projection)
         {
             Ast *proj;
             Ast *child;
             advance (l);
-            child = parse_postfix (l, ast_new (AST_IDENTITY), error);
+            child = parse_projection_tail (l, error);
             if (child == NULL) { ast_free (base); return NULL; }
             proj = ast_new (AST_FLATTEN_PROJ);
             proj->left  = base;
@@ -820,7 +846,7 @@ parse_postfix (Lexer *l, Ast *base, GError **error)
             if (pred == NULL) { ast_free (base); return NULL; }
             if (!expect (l, TOK_RBRACKET, error))
             { ast_free (pred); ast_free (base); return NULL; }
-            child = parse_postfix (l, ast_new (AST_IDENTITY), error);
+            child = parse_projection_tail (l, error);
             if (child == NULL) { ast_free (pred); ast_free (base); return NULL; }
             proj = ast_new (AST_FILTER_PROJ);
             proj->left      = base;
@@ -844,7 +870,7 @@ parse_dot_rhs (Lexer *l, Ast *base, GError **error)
         Ast *proj;
         Ast *child;
         advance (l);
-        child = parse_postfix (l, ast_new (AST_IDENTITY), error);
+        child = parse_projection_tail (l, error);
         if (child == NULL) { ast_free (base); return NULL; }
         proj = ast_new (AST_OBJECT_PROJ);
         proj->left  = base;
@@ -1031,7 +1057,7 @@ parse_primary (Lexer *l, GError **error)
         Ast *proj;
         Ast *child;
         advance (l);
-        child = parse_postfix (l, ast_new (AST_IDENTITY), error);
+        child = parse_projection_tail (l, error);
         if (child == NULL) return NULL;
         proj = ast_new (AST_OBJECT_PROJ);
         proj->left  = ast_new (AST_CURRENT);
@@ -1116,7 +1142,7 @@ parse_primary (Lexer *l, GError **error)
         Ast *proj;
         Ast *child;
         advance (l);
-        child = parse_postfix (l, ast_new (AST_IDENTITY), error);
+        child = parse_projection_tail (l, error);
         if (child == NULL) return NULL;
         proj = ast_new (AST_FLATTEN_PROJ);
         proj->left  = ast_new (AST_CURRENT);
@@ -1133,7 +1159,7 @@ parse_primary (Lexer *l, GError **error)
         pred = parse_expression (l, error);
         if (pred == NULL) return NULL;
         if (!expect (l, TOK_RBRACKET, error)) { ast_free (pred); return NULL; }
-        child = parse_postfix (l, ast_new (AST_IDENTITY), error);
+        child = parse_projection_tail (l, error);
         if (child == NULL) { ast_free (pred); return NULL; }
         proj = ast_new (AST_FILTER_PROJ);
         proj->left      = ast_new (AST_CURRENT);
@@ -1318,7 +1344,7 @@ project_array (JsonArray *arr, Ast *child, GError **error)
 }
 
 /** Slice an array per JMESPath rules.  Negative indices count from
- *  the end; @step != 0 is required (caller checks).                 */
+ *  the end; @step is never 0, the parser rejects that.              */
 static JsonArray *
 slice_array (JsonArray *arr,
              gint64    start, gint64 stop, gint64 step,
@@ -1329,9 +1355,6 @@ slice_array (JsonArray *arr,
     gint64    s, e, i;
 
     (void) has_step;
-
-    if (step == 0)
-        step = 1;
 
     if (step > 0)
     {
@@ -1352,8 +1375,12 @@ slice_array (JsonArray *arr,
         if (s < 0) s = 0;
         if (e > n) e = n;
         for (i = s; i < e; i += step)
+        {
             json_array_add_element (out,
                     json_node_copy (json_array_get_element (arr, (guint) i)));
+            if (step >= e - i)      /* i + step could overflow */
+                break;
+        }
     }
     else
     {
@@ -1364,6 +1391,8 @@ slice_array (JsonArray *arr,
             if (i < 0 || i >= n) break;
             json_array_add_element (out,
                     json_node_copy (json_array_get_element (arr, (guint) i)));
+            if (step <= e - i)      /* i + step could overflow */
+                break;
         }
     }
     return out;
@@ -1733,13 +1762,18 @@ fnargs_free (FnArg *args, guint n)
     g_free (args);
 }
 
-static FnArg *
+/** Evaluate the arguments @args of a call into the array @out_args, freed
+ *  with fnargs_free().  The array is %NULL for a call without arguments,
+ *  so only the return value tells a failure, with @error set. */
+static gboolean
 eval_fn_args (GPtrArray *args, JsonNode *input,
-              guint *out_n, GError **error)
+              FnArg **out_args, guint *out_n, GError **error)
 {
     guint  i, n = args ? args->len : 0;
     FnArg *out  = g_new0 (FnArg, n);
-    *out_n = n;
+
+    *out_args = NULL;
+    *out_n    = n;
     for (i = 0; i < n; i++)
     {
         Ast *a = g_ptr_array_index (args, i);
@@ -1753,11 +1787,12 @@ eval_fn_args (GPtrArray *args, JsonNode *input,
             if (out[i].value == NULL)
             {
                 fnargs_free (out, i);
-                return NULL;
+                return FALSE;
             }
         }
     }
-    return out;
+    *out_args = out;
+    return TRUE;
 }
 
 static gboolean
@@ -1824,7 +1859,18 @@ node_to_text (JsonNode *n)
             return g_strdup_printf ("%" G_GINT64_FORMAT,
                                     json_node_get_int (n));
         if (vt == G_TYPE_DOUBLE)
-            return g_strdup_printf ("%g", json_node_get_double (n));
+        {
+            gchar   buf[G_ASCII_DTOSTR_BUF_SIZE];
+            gdouble d = json_node_get_double (n);
+
+            /* All the digits, with a decimal point in every locale: 15 of
+             * them write 21.3 as "21.3"; a number that needs more to be
+             * read back the same gets them. */
+            g_ascii_formatd (buf, sizeof buf, "%.15g", d);
+            if (g_ascii_strtod (buf, NULL) != d)
+                g_ascii_dtostr (buf, sizeof buf, d);
+            return g_strdup (buf);
+        }
         if (vt == G_TYPE_BOOLEAN)
             return g_strdup (json_node_get_boolean (n) ? "true" : "false");
     }
@@ -2594,8 +2640,8 @@ call_function (const gchar *name, GPtrArray *args, JsonNode *input,
     guint    n;
     JsonNode *r = NULL;
 
-    fa = eval_fn_args (args, input, &n, error);
-    if (fa == NULL) return NULL;
+    if (!eval_fn_args (args, input, &fa, &n, error))
+        return NULL;
 
 #define ARITY(min, max)                                                   \
     do { if (!fn_arity (name, n, (min), (max), error))                    \
@@ -2729,7 +2775,5 @@ pn_jmespath_search (const gchar *expression,
     ast_free (ast);
     lex_clear (&l);
 
-    if (result == NULL && error != NULL && *error == NULL)
-        result = json_null_node ();
     return result;
 }

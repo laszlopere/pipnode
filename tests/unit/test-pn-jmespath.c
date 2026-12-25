@@ -46,7 +46,11 @@ node_to_json (JsonNode *n)
         if (vt == G_TYPE_INT64)
             return g_strdup_printf ("%" G_GINT64_FORMAT, json_node_get_int (n));
         if (vt == G_TYPE_DOUBLE)
-            return g_strdup_printf ("%g", json_node_get_double (n));
+        {
+            gchar buf[G_ASCII_DTOSTR_BUF_SIZE];
+            return g_strdup (g_ascii_formatd (buf, sizeof buf, "%g",
+                                              json_node_get_double (n)));
+        }
         if (vt == G_TYPE_BOOLEAN)
             return g_strdup (json_node_get_boolean (n) ? "true" : "false");
     }
@@ -102,6 +106,25 @@ check_eq (const gchar *expr, const gchar *input_json, const gchar *want)
     gchar *got = search_json (expr, input_json);
     PN_CHECK_CMPSTR (got, ==, want);
     g_free (got);
+}
+
+/* Assert @expr is a hard error with the given @code: NULL result with the
+ * GError set. */
+static void
+check_error_code (const gchar *expr, const gchar *input_json, gint code)
+{
+    JsonNode *input = parse_input (input_json);
+    GError   *err   = NULL;
+    JsonNode *res   = pn_jmespath_search (expr, input, &err);
+
+    PN_CHECK (res == NULL);
+    PN_CHECK (g_error_matches (err, PN_JMESPATH_ERROR, code));
+
+    if (res != NULL)
+        json_node_unref (res);
+    g_clear_error (&err);
+    if (input != NULL)
+        json_node_unref (input);
 }
 
 /* Assert @expr is a hard error: NULL result with the GError set. */
@@ -186,6 +209,103 @@ test_errors (void)
     check_error ("bogus(a)",     "{\"a\":1}");   /* unknown function       */
 }
 
+/* A `[]` ends the projections to the left of it and flattens the whole
+ * result.  Expected values from the specification and from the reference
+ * implementation. */
+static void
+test_flatten_ends_projection (void)
+{
+    static const gchar *r =
+        "{\"r\":[{\"i\":[1,2]},{\"i\":[3,[4]]},{\"x\":0}],"
+        "\"o\":{\"p\":{\"i\":[1]},\"q\":{\"i\":[2]}}}";
+
+    check_eq ("r[].i[]",           r, "[1,2,3,[4]]");
+    check_eq ("r[*].i[]",          r, "[1,2,3,[4]]");
+    check_eq ("r[*].i[][]",        r, "[1,2,3,4]");
+    check_eq ("r[0:2].i[]",        r, "[1,2,3,[4]]");
+    check_eq ("r[?i].i[]",         r, "[1,2,3,[4]]");
+    check_eq ("o.*.i[]",           r, "[1,2]");
+    /* Without the flatten the lists stay apart, and an index is taken
+     * from each of them. */
+    check_eq ("r[*].i",            r, "[[1,2],[3,[4]]]");
+    check_eq ("r[*].i[0]",         r, "[1,3]");
+    check_eq ("r[*].i[*]",         r, "[[1,2],[3,[4]]]");
+    /* The projection at the start of an expression. */
+    check_eq ("[*].i[]",  "[{\"i\":[1]},{\"i\":[2]}]", "[1,2]");
+    check_eq ("[].i[]",   "[{\"i\":[1]},{\"i\":[2]}]", "[1,2]");
+    check_eq ("*.i[]",    "{\"a\":{\"i\":[1]},\"b\":{\"i\":[2]}}", "[1,2]");
+    /* What follows the flatten applies to each element of it. */
+    check_eq ("[].i[].n", "[{\"i\":[{\"n\":1}]},{\"i\":[{\"n\":2}]}]",
+              "[1,2]");
+}
+
+/* `!` binds tighter than a comparison, looser than a path. */
+static void
+test_not_precedence (void)
+{
+    check_eq ("!a == b",      "{\"a\":true,\"b\":false}",  "true");
+    check_eq ("!a == b",      "{\"a\":1,\"b\":2}",         "false");
+    check_eq ("!(a == b)",    "{\"a\":1,\"b\":2}",         "true");
+    check_eq ("a == !b",      "{\"a\":true,\"b\":false}",  "true");
+    check_eq ("!!a == a",     "{\"a\":true}",              "true");
+    check_eq ("!a.b",         "{\"a\":{\"b\":true}}",      "false");
+    check_eq ("!a[0]",        "{\"a\":[false]}",           "true");
+    check_eq ("!a && b",      "{\"a\":false,\"b\":5}",     "5");
+}
+
+/* to_string() keeps every digit of a number, in every locale. */
+static void
+test_to_string_numbers (void)
+{
+    check_eq ("to_string(a)", "{\"a\":1234567.891}",   "\"1234567.891\"");
+    check_eq ("to_string(a)", "{\"a\":21.3}",          "\"21.3\"");
+    check_eq ("to_string(a)", "{\"a\":0.30000000000000004}",
+              "\"0.30000000000000004\"");
+    check_eq ("to_string(a)", "{\"a\":123456789012}",  "\"123456789012\"");
+    check_eq ("to_number(to_string(a)) == a", "{\"a\":0.1234567890123}",
+              "true");
+}
+
+/* A wrong number of arguments, none included, and an unknown function are
+ * errors. */
+static void
+test_function_call_errors (void)
+{
+    check_error_code ("length()",     "[1]", PN_JMESPATH_ERROR_ARITY);
+    check_error_code ("length(@, @)", "[1]", PN_JMESPATH_ERROR_ARITY);
+    check_error_code ("not_null()",   "[1]", PN_JMESPATH_ERROR_ARITY);
+    check_error_code ("merge()",      "[1]", PN_JMESPATH_ERROR_ARITY);
+    check_error_code ("a.length()",   "{}",  PN_JMESPATH_ERROR_ARITY);
+    check_error_code ("bogus()",      "[1]",
+                      PN_JMESPATH_ERROR_UNKNOWN_FUNCTION);
+    check_error_code ("bogus(@)",     "[1]",
+                      PN_JMESPATH_ERROR_UNKNOWN_FUNCTION);
+    /* The error of an argument is the error of the call. */
+    check_error_code ("length(bogus())", "[1]",
+                      PN_JMESPATH_ERROR_UNKNOWN_FUNCTION);
+}
+
+/* The slices of Python: a step of any size but 0. */
+static void
+test_slice_steps (void)
+{
+    static const gchar *a = "[0,1,2,3,4]";
+
+    check_eq ("[::2]",                     a, "[0,2,4]");
+    check_eq ("[::-2]",                    a, "[4,2,0]");
+    check_eq ("[1:4:3]",                   a, "[1]");
+    check_eq ("[3:0:-3]",                  a, "[3]");
+    check_eq ("[::9223372036854775807]",   a, "[0]");
+    check_eq ("[2::9223372036854775807]",  a, "[2]");
+    check_eq ("[::-9223372036854775807]",  a, "[4]");
+    check_eq ("[2::-9223372036854775808]", a, "[2]");
+    check_eq ("[-9223372036854775808:9223372036854775807]", a, a);
+    check_eq ("[5::9223372036854775807]",  a, "[]");
+
+    check_error_code ("[::0]",      a,    PN_JMESPATH_ERROR_VALUE);
+    check_error_code ("a[8:2:0].b", "{}", PN_JMESPATH_ERROR_VALUE);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -196,5 +316,10 @@ main (int argc, char **argv)
     pn_test_add ("functions",        test_functions);
     pn_test_add ("no_match_is_null", test_no_match_is_null);
     pn_test_add ("errors",           test_errors);
+    pn_test_add ("flatten_ends_projection", test_flatten_ends_projection);
+    pn_test_add ("not_precedence",   test_not_precedence);
+    pn_test_add ("to_string_numbers", test_to_string_numbers);
+    pn_test_add ("function_call_errors", test_function_call_errors);
+    pn_test_add ("slice_steps",      test_slice_steps);
     return pn_test_run ();
 }

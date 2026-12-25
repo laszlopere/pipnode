@@ -1389,7 +1389,7 @@
                field puts the data bag into itself, and serialising the
                message crashes. With the result field empty or "data" the bag
                is emptied instead. The input shares the live bag.
-    [ ] 103.3.  JMESPath: r[].i[] and r[*].i[] do not flatten; !a == b is read as
+    [x] 103.3.  JMESPath: r[].i[] and r[*].i[] do not flatten; !a == b is read as
                !(a == b); to_string() cuts numbers to 6 digits; length()
                without argument and unknown functions give null without an
                error; a huge slice step overflows; [::0] is accepted. Check
