@@ -1482,3 +1482,12 @@
     [ ] 111.1.  Use pn_node_invoke_on_main in all six places, as the automatic
                nodes do, and test that the worker leaves the work to the main
                thread, without a real device.
+
+[ ] 114. AddNode and AddNodeReturningUuid over D-Bus put the new node on the
+         default sheet "Worksheet", also when another sheet is active, or when
+         the document has no sheet of that name. Put it on the active sheet,
+         as the palette does.
+    [ ] 114.1.  Set the sheet of the node before it is added to the document,
+               and say in DBUS-API.md which sheet it goes to.
+    [ ] 114.2.  Test it in test_dbus_document.py: add a node with a second
+               sheet active, and with the default sheet renamed.
