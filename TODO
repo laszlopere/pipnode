@@ -1345,7 +1345,7 @@
                nodes alive, so an Auto Injector on a deleted sheet goes on
                sending, and the dangling wires are saved to the file. Check
                the sheet replacement over D-Bus as well.
-    [ ] 102.2.  A document global of NaN or infinity is saved as something the
+    [x] 102.2.  A document global of NaN or infinity is saved as something the
                loader cannot parse, so the file does not open again. Undo
                snapshots and recovery copies use the same serialiser.
     [ ] 102.3.  A credentials file that does not parse loads as empty, and the

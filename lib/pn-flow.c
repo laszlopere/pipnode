@@ -1440,6 +1440,19 @@ should_serialize_property (GParamSpec *pspec)
         && pspec->owner_type != G_TYPE_OBJECT;
 }
 
+/** Put @number into @node.  JSON has no NaN and no infinity, and the
+ *  generator would write them as words that no parser takes, so that the
+ *  whole document could not be read again: they become strings. */
+static void
+set_json_double (JsonNode *node, gdouble number)
+{
+    if (isfinite (number))
+        json_node_set_double (node, number);
+    else
+        json_node_set_string (node, isnan (number) ? "nan"
+                                    : number > 0   ? "inf" : "-inf");
+}
+
 /** Convert a #GValue carrying one of the supported scalar types into a
  *  fresh #JsonNode.  Returns %NULL for unsupported types. */
 static JsonNode *
@@ -1508,11 +1521,11 @@ gvalue_to_json (const GValue *value)
         break;
     case G_TYPE_FLOAT:
         out = json_node_new (JSON_NODE_VALUE);
-        json_node_set_double (out, g_value_get_float (value));
+        set_json_double (out, g_value_get_float (value));
         break;
     case G_TYPE_DOUBLE:
         out = json_node_new (JSON_NODE_VALUE);
-        json_node_set_double (out, g_value_get_double (value));
+        set_json_double (out, g_value_get_double (value));
         break;
     default:
         break;
@@ -1546,6 +1559,29 @@ json_to_int64 (JsonNode *json, gint64 *out)
     else if (type == G_TYPE_STRING)
         return g_ascii_string_to_signed (json_node_get_string (json), 10,
                                          G_MININT64, G_MAXINT64, out, NULL);
+    else
+        return FALSE;
+
+    return TRUE;
+}
+
+/** Read back what set_json_double() writes for a number that is not
+ *  finite.  %FALSE when @json is anything else. */
+static gboolean
+json_to_nonfinite (JsonNode *json, gdouble *out)
+{
+    const gchar *s;
+
+    if (json_node_get_value_type (json) != G_TYPE_STRING)
+        return FALSE;
+
+    s = json_node_get_string (json);
+    if (strcmp (s, "nan") == 0)
+        *out = NAN;
+    else if (strcmp (s, "inf") == 0)
+        *out = INFINITY;
+    else if (strcmp (s, "-inf") == 0)
+        *out = -INFINITY;
     else
         return FALSE;
 
@@ -3458,7 +3494,13 @@ flow_load_from_object (
                 g_value_set_int64 (val, json_node_get_int (vnode));
                 break;
             case G_TYPE_DOUBLE:
-                g_value_set_double (val, json_node_get_double (vnode));
+                {
+                    gdouble number;
+
+                    if (!json_to_nonfinite (vnode, &number))
+                        number = json_node_get_double (vnode);
+                    g_value_set_double (val, number);
+                }
                 break;
             case G_TYPE_STRING:
                 g_value_set_string (val, json_node_get_string (vnode));

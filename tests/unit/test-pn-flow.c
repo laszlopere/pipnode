@@ -27,6 +27,7 @@
 
 #include "pntest.h"
 #include "pn-flow.h"
+#include "pn-history.h"
 #include "pn-node.h"
 #include "pn-inject.h"
 #include "pn-auto-injector.h"
@@ -44,6 +45,7 @@
 
 #include <json-glib/json-glib.h>
 #include <glib/gstdio.h>
+#include <math.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -237,6 +239,83 @@ test_global_set_marks_dirty (void)
     PN_CHECK (pn_flow_is_modified (flow));
 
     g_object_unref (flow);
+}
+
+/* The double global @name of @flow; the test fails when there is none. */
+static gdouble
+get_double_global (PnFlow *flow, const gchar *name)
+{
+    GValue  v      = G_VALUE_INIT;
+    gdouble number = 0.0;
+
+    if (!pn_flow_get_global (flow, name, &v))
+    {
+        PN_CHECK (FALSE && "no such global");
+        return number;
+    }
+    PN_CHECK (G_VALUE_HOLDS_DOUBLE (&v));
+    if (G_VALUE_HOLDS_DOUBLE (&v))
+        number = g_value_get_double (&v);
+    g_value_unset (&v);
+    return number;
+}
+
+/* JSON has no NaN and no infinity.  A document with such a global can be
+ * read again all the same, from a file and from an undo snapshot, and the
+ * global has its value back. */
+static void
+test_global_not_finite (void)
+{
+    PnFlow    *flow = pn_flow_new ();
+    PnHistory *history;
+    GError    *error = NULL;
+    gchar     *dir;
+    gchar     *path;
+
+    SET_GLOBAL (flow, "nan",   G_TYPE_DOUBLE, g_value_set_double, NAN);
+    SET_GLOBAL (flow, "plus",  G_TYPE_DOUBLE, g_value_set_double, INFINITY);
+    SET_GLOBAL (flow, "minus", G_TYPE_DOUBLE, g_value_set_double, -INFINITY);
+    SET_GLOBAL (flow, "one",   G_TYPE_DOUBLE, g_value_set_double, 1.5);
+    /* A text of the same letters stays a text. */
+    SET_GLOBAL (flow, "text",  G_TYPE_STRING, g_value_set_string, "nan");
+
+    dir  = g_dir_make_tmp ("pn-flow-XXXXXX", NULL);
+    path = g_build_filename (dir, "sheet.json", NULL);
+    PN_CHECK (pn_flow_save_to_file (flow, path, NULL));
+    g_object_unref (flow);
+
+    flow = pn_flow_new ();
+    PN_CHECK (pn_flow_load_from_file (flow, path, &error));
+    PN_CHECK (error == NULL);
+    g_clear_error (&error);
+    PN_CHECK (pn_flow_get_load_problems (flow)[0] == NULL);
+    PN_CHECK (isnan (get_double_global (flow, "nan")));
+    PN_CHECK (get_double_global (flow, "plus")  == INFINITY);
+    PN_CHECK (get_double_global (flow, "minus") == -INFINITY);
+    PN_CHECK (get_double_global (flow, "one")   == 1.5);
+    {
+        GValue v = G_VALUE_INIT;
+
+        PN_CHECK (pn_flow_get_global (flow, "text", &v));
+        PN_CHECK (G_VALUE_HOLDS_STRING (&v));
+        PN_CHECK_CMPSTR (g_value_get_string (&v), ==, "nan");
+        g_value_unset (&v);
+    }
+
+    history = pn_flow_get_history (flow);
+    SET_GLOBAL (flow, "plus", G_TYPE_DOUBLE, g_value_set_double, 2.0);
+    pn_history_commit_now (history);
+    PN_CHECK (pn_history_can_undo (history));
+    pn_history_undo (history);
+    PN_CHECK (get_double_global (flow, "plus") == INFINITY);
+    PN_CHECK (isnan (get_double_global (flow, "nan")));
+    pn_history_redo (history);
+    PN_CHECK (get_double_global (flow, "plus") == 2.0);
+
+    g_object_unref (flow);
+    pn_test_remove_dir (dir);
+    g_free (path);
+    g_free (dir);
 }
 
 /* The globals resolver feeds ${name} placeholders directly: a defined
@@ -2235,6 +2314,7 @@ main (int argc, char **argv)
     pn_test_add ("global_miss_remove",    test_global_missing_and_remove);
     pn_test_add ("global_list_sorted",    test_global_list_sorted);
     pn_test_add ("global_marks_dirty",    test_global_set_marks_dirty);
+    pn_test_add ("global_not_finite",     test_global_not_finite);
     pn_test_add ("globals_subst_source",  test_globals_as_subst_source);
     pn_test_add ("globals_null_flow",     test_globals_null_flow_misses);
     pn_test_add ("topic_node_globals",    test_topic_template_node_and_globals);
