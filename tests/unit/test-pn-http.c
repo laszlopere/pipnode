@@ -14,15 +14,15 @@
  */
 
 /* Unit tests of the message that PnHttp emits, without the network: the
- * whole tick is driven only with a URL that is refused before anything is
- * sent, and a response or a failed connection is handed straight to the
- * default emit_message vfunc.  What matters is that a failure always leaves a
+ * node runs whole ticks, but the replies are canned (pncannedsoup.h).  What
+ * matters is that a failure always leaves a
  * readable `output`, and that a response body is passed on untouched. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
 
+#include "pncannedsoup.h"
 #include "pntest.h"
 
 /* The node's translation unit, for its static helpers. */
@@ -62,7 +62,7 @@ free_http (PnHttp *self)
     g_object_unref (self);
 }
 
-/* Hand one result to the default emit_message and deliver the message. */
+/* For what a tick does not produce: hand one result to the default emit_message and deliver the message. */
 static void
 emit (PnHttp      *self,
       gboolean     ok,
@@ -110,14 +110,57 @@ test_invalid_url (void)
     free_http (self);
 }
 
+/* Whole ticks, each with one canned reply. */
 static void
-test_refused_connection (void)
+test_canned_replies (void)
 {
-    PnHttp *self = make_http ("http://host.invalid/");
+    static const struct
+    {
+        guint        status;     /* 0: no reply, @body is the reason */
+        const gchar *body;
+        gssize       len;
+        gboolean     success;
+        const gchar *output;
+    } cases[] = {
+        { 200, "{\"a\":1}", -1, TRUE, "{\"a\":1}" },
+        { 0, "Could not connect: Connection refused", -1, FALSE,
+          "Request failed: Could not connect: Connection refused" },
+        /* The body of an error page is passed on too. */
+        { 404, "no such page",      -1, FALSE, "no such page" },
+        { 429, "Too Many Requests", -1, FALSE, "Too Many Requests" },
+        /* Empty, and text that is not JSON, are fine: this node takes any
+         * text. */
+        { 200, "",       0, TRUE, "" },
+        { 200, "<html>", -1, TRUE, "<html>" },
+        /* Not UTF-8: Latin-1, and a zero byte. */
+        { 200, "caf\xe9", 4, TRUE,
+          "The response is not valid UTF-8 text (4 bytes)." },
+        { 404, "a\0b", 3, FALSE,
+          "The response is not valid UTF-8 text (3 bytes)." },
+    };
+    PnHttp *self = make_http ("http://host.invalid/page");
+    guint   i;
 
-    emit (self, FALSE, 0, "", "Could not connect: Connection refused");
-    check_message (FALSE,
-                   "Request failed: Could not connect: Connection refused", 0);
+    pn_canned_reset ();
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        if (cases[i].status == 0)
+            pn_canned_failure (cases[i].body);
+        else
+            pn_canned_reply (cases[i].status, cases[i].body, cases[i].len);
+
+        g_emits = 0;
+        pn_auto_trigger_run_once_sync (PN_AUTO_TRIGGER (self));
+        check_message (cases[i].success, cases[i].output,
+                       (gint) cases[i].status);
+        PN_CHECK_CMPINT (pn_canned_requests (), ==, i + 1);
+    }
+    PN_CHECK_CMPSTR (pn_canned_last_url (), ==, "http://host.invalid/page");
+    PN_CHECK_CMPSTR (json_object_get_string_member (
+                         pn_message_get_data (g_captured), "url"), ==,
+                     "http://host.invalid/page");
+
+    pn_canned_reset ();
     free_http (self);
 }
 
@@ -128,21 +171,6 @@ test_unknown_reason (void)
 
     emit (self, FALSE, 0, "", NULL);
     check_message (FALSE, "Request failed: unknown error", 0);
-    free_http (self);
-}
-
-static void
-test_response_body (void)
-{
-    PnHttp *self = make_http ("http://host.invalid/");
-
-    emit (self, TRUE, 200, "{\"a\":1}", NULL);
-    check_message (TRUE, "{\"a\":1}", 200);
-
-    /* The body of an error page is passed on too. */
-    g_emits = 0;
-    emit (self, TRUE, 404, "no such page", NULL);
-    check_message (FALSE, "no such page", 404);
     free_http (self);
 }
 
@@ -184,9 +212,8 @@ main (int argc, char **argv)
 {
     pn_test_init (&argc, &argv, "pn-http");
     pn_test_add ("invalid_url",        test_invalid_url);
-    pn_test_add ("refused_connection", test_refused_connection);
+    pn_test_add ("canned_replies",     test_canned_replies);
     pn_test_add ("unknown_reason",     test_unknown_reason);
-    pn_test_add ("response_body",      test_response_body);
     pn_test_add ("response_text",      test_response_text);
     return pn_test_run ();
 }

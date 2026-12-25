@@ -18,7 +18,9 @@
  * so the testable contract is pn_weather_parse_current() — extracting
  * the current temperature/humidity/wind/code (and any provider error
  * "reason") from an already-parsed response object — plus the WMO code
- * label map.  Canned JSON bodies stand in for the fetch.  These pin the
+ * label map.  Canned JSON bodies stand in for the fetch.  Whole ticks run
+ * too, geocoder and all, on canned HTTP replies (pncannedsoup.h): what the
+ * node says when the provider refuses, fails or talks nonsense.  These pin the
  * logic half the headless/core split (TODO #23) keeps loadable without
  * GTK. */
 
@@ -26,10 +28,12 @@
 #include "config.h"
 #endif
 
+#include "pncannedsoup.h"
 #include "pntest.h"
 #include "pn-weather.h"
 
 #include <json-glib/json-glib.h>
+#include <string.h>
 
 /* Parse @text and return its root object, keeping the owning parser in
  * *@keep (the caller unrefs it once done reading the object). */
@@ -492,6 +496,185 @@ test_met_no_trim_raw_short (void)
     g_object_unref (parser);
 }
 
+/* ------------------------------------------------------------------ */
+/*  Whole ticks on canned replies                                      */
+/* ------------------------------------------------------------------ */
+
+#define GEOCODER_REPLY \
+    "{\"results\":[{\"name\":\"Testville\",\"country\":\"Testland\"," \
+    "\"latitude\":46.5,\"longitude\":18.25}]}"
+
+static PnMessage *g_captured;   /* last message emitted (owned) */
+static guint      g_emits;
+
+static void
+on_message (PnNode *node, PnMessage *message, gpointer ud)
+{
+    (void) node;
+    (void) ud;
+    g_emits++;
+    g_clear_object (&g_captured);
+    g_captured = g_object_ref (message);
+}
+
+/* A node without a worker thread that has its city looked up already, by a
+ * tick whose forecast request failed. */
+static PnNode *
+make_weather (PnWeatherProvider provider)
+{
+    PnNode *node = g_object_new (PN_TYPE_WEATHER,
+                                 "autostart", FALSE,
+                                 "provider",  provider,
+                                 "city",      "Testville",
+                                 NULL);
+
+    pn_canned_reset ();
+    pn_canned_reply (200, GEOCODER_REPLY, -1);
+    pn_canned_failure ("ignored");
+    pn_auto_trigger_run_once_sync (PN_AUTO_TRIGGER (node));
+    PN_CHECK_CMPINT (pn_canned_requests (), ==, 2u);
+    pn_canned_reset ();
+
+    g_signal_connect (node, "message", G_CALLBACK (on_message), NULL);
+    return node;
+}
+
+static void
+free_weather (PnNode *node)
+{
+    pn_canned_reset ();
+    g_clear_object (&g_captured);
+    g_object_unref (node);
+}
+
+/* Tick once and return the data of the one message. */
+static JsonObject *
+tick (PnNode *node)
+{
+    g_emits = 0;
+    g_clear_object (&g_captured);
+    pn_auto_trigger_run_once_sync (PN_AUTO_TRIGGER (node));
+    PN_CHECK_CMPINT (g_emits, ==, 1u);
+    PN_CHECK (g_captured != NULL);
+    return g_captured != NULL ? pn_message_get_data (g_captured) : NULL;
+}
+
+static void
+test_tick_reading (void)
+{
+    PnNode     *node = make_weather (PN_WEATHER_PROVIDER_OPEN_METEO);
+    JsonObject *data;
+
+    pn_canned_reply (200, "{\"current\":{\"temperature_2m\":21.5,"
+                          "\"weather_code\":3}}", -1);
+    data = tick (node);
+
+    /* The place is known, so this is the forecast request, and with a
+     * decimal point in every locale. */
+    PN_CHECK_CMPINT (pn_canned_requests (), ==, 1u);
+    PN_CHECK (strstr (pn_canned_last_url (),
+                      "latitude=46.5&longitude=18.25&") != NULL);
+    if (data != NULL)
+    {
+        PN_CHECK (json_object_get_boolean_member (data, "success"));
+        PN_CHECK_NEAR (json_object_get_double_member (data, "value"),
+                       21.5, 1e-9);
+        PN_CHECK_CMPSTR (json_object_get_string_member (data, "city"), ==,
+                         "Testville");
+        PN_CHECK_CMPSTR (json_object_get_string_member (data, "description"),
+                         ==, "Overcast");
+        PN_CHECK_CMPINT (json_object_get_int_member (data, "status"), ==, 200);
+        PN_CHECK (json_object_has_member (data, "raw"));
+    }
+    free_weather (node);
+}
+
+/* Every failure is one message with success false, a reason that can be
+ * read, and no value that could be taken for a temperature. */
+static void
+test_tick_failures (void)
+{
+    static const struct
+    {
+        guint        status;     /* 0: no reply, @body is the reason */
+        const gchar *body;
+        gssize       len;
+        const gchar *output;
+    } cases[] = {
+        { 0, "Could not connect: Connection refused", -1,
+          "Weather fetch failed: Could not connect: Connection refused" },
+        { 404, "<html>not here</html>", -1,
+          "Weather fetch failed (HTTP 404)." },
+        { 404, "", 0,
+          "Weather fetch failed (HTTP 404)." },
+        { 429, "Too Many Requests", -1,
+          "Weather fetch rate-limited by the weather provider (HTTP 429). "
+          "Increase the period and try again later." },
+        { 429, "{\"error\":true,\"reason\":\"Hourly limit exceeded.\"}", -1,
+          "Weather fetch failed (HTTP 429): Hourly limit exceeded." },
+        { 200, "", 0,
+          "Weather fetch returned an empty response." },
+        { 200, "<html>maintenance</html>", -1,
+          "Weather fetch returned a non-JSON response." },
+        /* JSON cut short, and JSON that is no reading. */
+        { 200, "{\"current\":{\"temperature_2m\":21.5", -1,
+          "Weather fetch returned a non-JSON response." },
+        { 200, "[1,2]", -1,
+          "Weather fetch returned no current reading for Testville." },
+        { 200, "{\"error\":true,\"reason\":\"caf\xe9\"}", -1,
+          "Weather fetch returned a non-JSON response." },
+        { 429, "{\"error\":true,\"reason\":\"caf\xe9\"}", -1,
+          "Weather fetch rate-limited by the weather provider (HTTP 429). "
+          "Increase the period and try again later." },
+    };
+    PnNode *node = make_weather (PN_WEATHER_PROVIDER_OPEN_METEO);
+    guint   i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        JsonObject *data;
+
+        if (cases[i].status == 0)
+            pn_canned_failure (cases[i].body);
+        else
+            pn_canned_reply (cases[i].status, cases[i].body, cases[i].len);
+
+        data = tick (node);
+        if (data == NULL)
+            continue;
+        PN_CHECK_FALSE (json_object_get_boolean_member (data, "success"));
+        PN_CHECK_CMPSTR (json_object_get_string_member (data, "output"), ==,
+                         cases[i].output);
+        PN_CHECK_FALSE (json_object_has_member (data, "value"));
+        if (cases[i].status > 0)
+            PN_CHECK_CMPINT (json_object_get_int_member (data, "status"), ==,
+                             cases[i].status);
+        else
+            PN_CHECK_FALSE (json_object_has_member (data, "status"));
+    }
+    free_weather (node);
+}
+
+/* A 404 of Bright Sky means that it has no station there. */
+static void
+test_tick_bright_sky_404 (void)
+{
+    PnNode     *node = make_weather (PN_WEATHER_PROVIDER_BRIGHT_SKY);
+    JsonObject *data;
+
+    pn_canned_reply (404, "{\"detail\":\"No sources match\"}", -1);
+    data = tick (node);
+    if (data != NULL)
+    {
+        PN_CHECK_FALSE (json_object_get_boolean_member (data, "success"));
+        PN_CHECK (g_str_has_prefix (
+                json_object_get_string_member (data, "output"),
+                "Weather fetch: Bright Sky has no weather station near "
+                "this location."));
+    }
+    free_weather (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -514,5 +697,8 @@ main (int argc, char **argv)
     pn_test_add ("met_no_description",       test_met_no_description);
     pn_test_add ("met_no_trim_raw",          test_met_no_trim_raw);
     pn_test_add ("met_no_trim_raw_short",    test_met_no_trim_raw_short);
+    pn_test_add ("tick_reading",             test_tick_reading);
+    pn_test_add ("tick_failures",            test_tick_failures);
+    pn_test_add ("tick_bright_sky_404",      test_tick_bright_sky_404);
     return pn_test_run ();
 }

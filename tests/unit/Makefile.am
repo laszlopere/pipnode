@@ -222,7 +222,8 @@ test_pn_ssh_profile_SOURCES  = test-pn-ssh-profile.c  pntest.c pntest.h
 test_pn_ssh_build_argv_SOURCES = test-pn-ssh-build-argv.c pntest.c pntest.h
 test_pn_vault_SOURCES        = test-pn-vault.c        pntest.c pntest.h
 test_pn_secret_scrub_SOURCES = test-pn-secret-scrub.c pntest.c pntest.h
-test_pn_http_SOURCES         = test-pn-http.c         pntest.c pntest.h
+test_pn_http_SOURCES         = test-pn-http.c         pntest.c pntest.h \
+	pncannedsoup.c pncannedsoup.h
 test_pn_ws_SOURCES           = test-pn-ws.c           pntest.c pntest.h
 test_pn_mesh_pb_SOURCES      = test-pn-mesh-pb.c      pntest.c pntest.h
 test_pn_mesh_frame_SOURCES   = test-pn-mesh-frame.c   pntest.c pntest.h
@@ -330,7 +331,8 @@ test_pn_cpu_SOURCES           = test-pn-cpu.c           pntest.c pntest.h \
 	$(top_srcdir)/plugins/host-monitoring/pn-cpu.c
 test_pn_temp_SOURCES          = test-pn-temp.c          pntest.c pntest.h \
 	$(top_srcdir)/plugins/host-monitoring/pn-temp.c
-test_pn_weather_SOURCES       = test-pn-weather.c       pntest.c pntest.h
+test_pn_weather_SOURCES       = test-pn-weather.c       pntest.c pntest.h \
+	pncannedsoup.c pncannedsoup.h
 test_pn_tts_SOURCES           = test-pn-tts.c           pntest.c pntest.h
 test_pn_net_io_SOURCES        = test-pn-net-io.c        pntest.c pntest.h \
 	$(top_srcdir)/plugins/host-monitoring/pn-net-io.c

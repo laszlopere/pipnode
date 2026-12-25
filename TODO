@@ -1473,7 +1473,7 @@
                The Meshtastic node sets only "error", never "output".
     [x] 105.3.  Check HTTP bodies and pipe lines for invalid UTF-8, as MQTT
                does.
-    [ ] 105.4.  Unit tests of pn-http and Weather with canned replies: refused
+    [x] 105.4.  Unit tests of pn-http and Weather with canned replies: refused
                connection, 404, 429, empty, not JSON, invalid UTF-8.
     [ ] 105.5.  Unit tests of the MQTT callbacks: stale connection, full queue,
                dispose with messages pending, sink re-queue.
