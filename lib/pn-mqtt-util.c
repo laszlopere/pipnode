@@ -227,6 +227,20 @@ pn_mqtt_keepalive_seconds (gint configured)
     return configured;
 }
 
+gboolean
+pn_mqtt_subscription_granted (int        qos_count,
+                              const int *granted_qos)
+{
+    int i;
+
+    if (qos_count <= 0 || granted_qos == NULL)
+        return FALSE;
+    for (i = 0; i < qos_count; i++)
+        if (granted_qos[i] < 0 || granted_qos[i] > 2)
+            return FALSE;
+    return TRUE;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Inbound message construction                                       */
 /* ------------------------------------------------------------------ */

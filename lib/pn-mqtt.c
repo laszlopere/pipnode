@@ -112,15 +112,15 @@ typedef struct
     guint             generation;
 
     /* Subscribe topic/qos snapshot taken on the main thread when the client
-     * is (re)started, read by on_mqtt_connect on the network thread.  Reading
+     * is (re)started, read by the callbacks on the network thread.  Reading
      * the snapshot rather than priv->topic/priv->qos avoids a torn read / UAF
      * when a setter frees priv->topic while libmosquitto's auto-reconnect
      * re-fires on_mqtt_connect (review H1).  Owned here. */
     gchar            *sub_topic;
     int               sub_qos;
 
-    /* Sticky "are we currently connected" flag, flipped by the
-     * on_connect / on_disconnect callbacks (marshalled to the main
+    /* Sticky "are we connected and subscribed" flag, flipped by the
+     * connect / subscribe / disconnect callbacks (marshalled to the main
      * thread).  Used to drive the visual state. */
     gboolean          connected;
 
@@ -544,18 +544,52 @@ on_mqtt_connect (
                                        priv->sub_qos);
         if (err != MOSQ_ERR_SUCCESS)
         {
-            /* We have a broker session but the subscription was refused
-             * (typically an ACL denial) — the node would sit there
-             * receiving nothing.  Flip it to the error state rather than
-             * a misleading healthy green so the canvas shows it is not
-             * actually working. */
+            /* We have a broker session but the request could not be sent
+             * (typically a malformed topic filter) — the node would sit
+             * there receiving nothing.  Flip it to the error state rather
+             * than a misleading healthy green so the canvas shows it is
+             * not actually working. */
             post_conn_state_on_main_full (self, ctx->generation, FALSE,
                                           PN_LOG_LEVEL_ERROR,
                                           "subscribe('%s') failed: %s",
                                           priv->sub_topic,
                                           mosquitto_strerror (err));
-            return;
         }
+        /* The request is only sent: whether we are subscribed is up to the
+         * broker, whose answer arrives in on_mqtt_subscribe. */
+        return;
+    }
+
+    post_conn_state_on_main_full (self, ctx->generation, TRUE,
+                                  PN_LOG_LEVEL_INFO, "connected to broker");
+}
+
+/** The broker's answer (SUBACK) to the subscription on_mqtt_connect asked
+ *  for.  Only now is the node known to work: a refusal (typically an ACL
+ *  denial) leaves the session up, but no message would ever arrive on it. */
+static void
+on_mqtt_subscribe (
+        struct mosquitto *mosq,
+        void             *obj,
+        int               mid,
+        int               qos_count,
+        const int        *granted_qos)
+{
+    PnMqttNetCtx  *ctx  = obj;
+    PnMqtt        *self = ctx->self;
+    PnMqttPrivate *priv = PRIV (self);
+
+    (void) mosq;
+    (void) mid;
+
+    if (!pn_mqtt_subscription_granted (qos_count, granted_qos))
+    {
+        post_conn_state_on_main_full (self, ctx->generation, FALSE,
+                                      PN_LOG_LEVEL_ERROR,
+                                      "the broker refused the subscription "
+                                      "to '%s'",
+                                      priv->sub_topic);
+        return;
     }
 
     post_conn_state_on_main_full (self, ctx->generation, TRUE,
@@ -778,6 +812,7 @@ restart_client (PnMqtt *self)
 
     mosquitto_connect_callback_set    (priv->client, on_mqtt_connect);
     mosquitto_disconnect_callback_set (priv->client, on_mqtt_disconnect);
+    mosquitto_subscribe_callback_set  (priv->client, on_mqtt_subscribe);
     mosquitto_message_callback_set    (priv->client, on_mqtt_message);
 
     mosquitto_reconnect_delay_set (priv->client,
@@ -878,8 +913,8 @@ out:
     g_free (host);
     g_free (url); g_free (user); g_free (pass); g_free (cid);
     pn_mqtt_conn_opts_clear (&opts);
-    /* Visual state stays red until on_mqtt_connect lands a successful
-     * CONNACK on the main thread — which is when we actually have a
+    /* Visual state stays red until on_mqtt_subscribe lands the broker's
+     * consent on the main thread — which is when we actually have a
      * working subscription, not just a TCP socket pending. */
     apply_visual_state (self);
 }

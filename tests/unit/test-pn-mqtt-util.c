@@ -553,6 +553,33 @@ test_keepalive_seconds (void)
     PN_CHECK_CMPINT (pn_mqtt_keepalive_seconds (70000), ==, 65535);
 }
 
+/* The broker's answer to a SUBSCRIBE: a QoS, also a lower one than asked for,
+ * is a consent; 128 and up is a refusal, also of one filter among several. */
+static void
+test_subscription_granted (void)
+{
+    static const int qos[]     = { 0, 1, 2 };
+    static const int refused[] = { 128 };
+    static const int v5[]      = { 135 };
+    static const int mixed[]   = { 1, 128 };
+    static const int bogus[]   = { 3 };
+    static const int negative[] = { -1 };
+
+    PN_CHECK (pn_mqtt_subscription_granted (1, &qos[0]) == TRUE);
+    PN_CHECK (pn_mqtt_subscription_granted (1, &qos[1]) == TRUE);
+    PN_CHECK (pn_mqtt_subscription_granted (1, &qos[2]) == TRUE);
+    PN_CHECK (pn_mqtt_subscription_granted (3, qos)     == TRUE);
+
+    PN_CHECK (pn_mqtt_subscription_granted (1, refused)  == FALSE);
+    PN_CHECK (pn_mqtt_subscription_granted (1, v5)       == FALSE);
+    PN_CHECK (pn_mqtt_subscription_granted (2, mixed)    == FALSE);
+    PN_CHECK (pn_mqtt_subscription_granted (1, bogus)    == FALSE);
+    PN_CHECK (pn_mqtt_subscription_granted (1, negative) == FALSE);
+
+    PN_CHECK (pn_mqtt_subscription_granted (0, qos)  == FALSE);
+    PN_CHECK (pn_mqtt_subscription_granted (1, NULL) == FALSE);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -581,5 +608,6 @@ main (int argc, char **argv)
     pn_test_add ("queue_retarget",       test_queue_retarget);
     pn_test_add ("payload_within_limit", test_payload_within_limit);
     pn_test_add ("keepalive_seconds",    test_keepalive_seconds);
+    pn_test_add ("subscription_granted", test_subscription_granted);
     return pn_test_run ();
 }

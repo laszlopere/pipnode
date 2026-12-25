@@ -1466,7 +1466,7 @@
 
 [ ] 105. Network nodes: failures that are not reported, and tests of replies and
          reconnects. From the unit test review of 2026-12-24.
-    [ ] 105.1.  A subscription that the MQTT broker refuses looks healthy; there
+    [x] 105.1.  A subscription that the MQTT broker refuses looks healthy; there
                is no callback for the broker's answer.
     [ ] 105.2.  A refused connection or an invalid URL gives a failure message
                with an empty "output" (default_emit_message in pn-http.c).

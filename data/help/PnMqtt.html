@@ -88,6 +88,12 @@ the node produces output as soon as it connects. The
 (<code>0</code>, <code>1</code> or <code>2</code>); the broker may
 downgrade.
 </p>
+<p>
+A broker may also refuse the subscription, typically because its access
+rules do not allow the topic to this user. The node then shows its error
+state, and the reason is in its log: it is connected, but no message
+would arrive.
+</p>
 
 <h5>Authentication</h5>
 <p>

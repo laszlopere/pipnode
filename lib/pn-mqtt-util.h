@@ -78,6 +78,23 @@ gboolean pn_mqtt_parse_url (const gchar *url,
 int pn_mqtt_keepalive_seconds (gint configured);
 
 /**
+ * pn_mqtt_subscription_granted:
+ * @qos_count:   number of entries in @granted_qos
+ * @granted_qos: (nullable) (array length=qos_count): the broker's answer, one
+ *               code per topic filter, as libmosquitto's subscribe callback
+ *               gets it
+ *
+ * Reads the broker's answer to a SUBSCRIBE.  A code of 0..2 is the QoS that was
+ * granted, which may be lower than the one asked for; anything else (128 in
+ * MQTT 3.1.1, 128 and up in MQTT 5) is a refusal.
+ *
+ * Returns: %TRUE when every topic filter was granted, %FALSE when one was
+ *   refused or the answer is empty.
+ */
+gboolean pn_mqtt_subscription_granted (int        qos_count,
+                                       const int *granted_qos);
+
+/**
  * PnMqttConnOpts:
  * @ca_file:      (transfer full): trusted CA bundle for TLS; "" → the system
  *                trust store (lets a private / self-signed CA broker verify).
