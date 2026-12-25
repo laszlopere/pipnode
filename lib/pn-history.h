@@ -115,7 +115,9 @@ gboolean   pn_history_can_redo     (PnHistory *self);
  * @self: the history
  *
  * Restores the previous snapshot into the document, pushing the current
- * state onto the redo stack.  No-op when there is nothing to undo.
+ * state onto the redo stack.  No-op when there is nothing to undo.  An edit
+ * not yet committed, also one within a freeze, is a step of its own first,
+ * and so the one that is undone.
  */
 void       pn_history_undo         (PnHistory *self);
 
@@ -123,7 +125,9 @@ void       pn_history_undo         (PnHistory *self);
  * pn_history_redo:
  * @self: the history
  *
- * Re-applies the next snapshot, the inverse of pn_history_undo().
+ * Re-applies the next snapshot, the inverse of pn_history_undo().  An edit
+ * not yet committed, also one within a freeze, is committed first; as after
+ * any new edit, there is then nothing to redo.
  */
 void       pn_history_redo         (PnHistory *self);
 
@@ -141,7 +145,8 @@ void       pn_history_clear        (PnHistory *self);
  * @self: the history
  *
  * Records the current document as the on-disk state, so undoing or
- * redoing back to it reports the document unmodified.
+ * redoing back to it reports the document unmodified.  Within a freeze that
+ * is the document as it is now, not as it was at the last step.
  */
 void       pn_history_mark_saved   (PnHistory *self);
 

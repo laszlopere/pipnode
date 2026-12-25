@@ -227,15 +227,11 @@ pn_history_record_typing (PnHistory *self)
     self->idle_id = g_timeout_add (PN_HISTORY_TYPING_MS, commit_idle, self);
 }
 
-void
-pn_history_commit_now (PnHistory *self)
+/* Make what changed since the last commit a step, also when frozen. */
+static void
+commit_step (PnHistory *self)
 {
     gchar *current;
-
-    g_return_if_fail (PN_IS_HISTORY (self));
-
-    if (self->restoring || self->freeze_depth > 0)
-        return;
 
     current = pn_flow_to_string (self->flow);
     if (current == NULL || g_strcmp0 (current, self->baseline) == 0)
@@ -259,6 +255,35 @@ pn_history_commit_now (PnHistory *self)
 
     sync_modified (self);
     g_signal_emit (self, signals[SIG_CHANGED], 0);
+}
+
+void
+pn_history_commit_now (PnHistory *self)
+{
+    g_return_if_fail (PN_IS_HISTORY (self));
+
+    if (self->restoring || self->freeze_depth > 0)
+        return;
+
+    commit_step (self);
+}
+
+/* Commit the edit that waits for the idle callback, or for the end of a
+ * drag or dialog, so that undo and redo step from the true current state
+ * and do not load a snapshot over it.  What a drag changes afterwards is a
+ * step of its own. */
+static void
+flush_pending (PnHistory *self)
+{
+    gboolean pending = self->idle_id != 0 || self->freeze_depth > 0;
+
+    if (self->idle_id != 0)
+    {
+        g_source_remove (self->idle_id);
+        self->idle_id = 0;
+    }
+    if (pending && !self->restoring)
+        commit_step (self);
 }
 
 /* ------------------------------------------------------------------ */
@@ -334,14 +359,7 @@ pn_history_undo (PnHistory *self)
 
     g_return_if_fail (PN_IS_HISTORY (self));
 
-    /* Flush any pending coalesced edit so undo steps from the true
-     * current state. */
-    if (self->idle_id != 0)
-    {
-        g_source_remove (self->idle_id);
-        self->idle_id = 0;
-        pn_history_commit_now (self);
-    }
+    flush_pending (self);
 
     target = stack_pop (self->undo);
     if (target == NULL)
@@ -360,6 +378,9 @@ pn_history_redo (PnHistory *self)
     gchar *target;
 
     g_return_if_fail (PN_IS_HISTORY (self));
+
+    /* An edit not yet committed ends the redo stack, like any other. */
+    flush_pending (self);
 
     target = stack_pop (self->redo);
     if (target == NULL)
@@ -413,9 +434,18 @@ pn_history_mark_saved (PnHistory *self)
     }
 
     g_free (self->saved);
-    self->saved = g_strdup (self->baseline);
-
-    sync_modified (self);
+    if (self->freeze_depth > 0)
+    {
+        /* In the middle of a drag or dialog the file has more than the
+         * baseline, which stays where it is to keep the drag one step. */
+        self->saved = pn_flow_to_string (self->flow);
+        pn_flow_set_modified (self->flow, FALSE);
+    }
+    else
+    {
+        self->saved = g_strdup (self->baseline);
+        sync_modified (self);
+    }
     g_signal_emit (self, signals[SIG_CHANGED], 0);
 }
 

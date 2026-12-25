@@ -225,6 +225,105 @@ test_idle_coalesces_one_step (void)
     g_object_unref (flow);
 }
 
+/* A redo that comes before the last edit is committed leaves that edit
+ * alone: like any edit it has ended what there was to redo. */
+static void
+test_redo_keeps_pending_edit (void)
+{
+    guint frozen;
+
+    for (frozen = 0; frozen < 2; frozen++)
+    {
+        PnHistory *h;
+        PnFlow    *flow = make_history_flow (&h);
+        PnNode    *node = pn_node_store_get_node (pn_flow_get_nodes (flow), 0);
+
+        g_object_set (node, "text", "undone", NULL);
+        pn_history_commit_now (h);
+        pn_history_undo (h);
+        PN_CHECK (pn_history_can_redo (h));
+
+        /* Waiting for the main loop, or for the end of a drag. */
+        node = pn_node_store_get_node (pn_flow_get_nodes (flow), 0);
+        if (frozen)
+            pn_history_freeze (h);
+        g_object_set (node, "text", "pending", NULL);
+        pn_history_redo (h);
+        PN_CHECK (flow_has (flow, "\"pending\""));
+        PN_CHECK_FALSE (flow_has (flow, "\"undone\""));
+        PN_CHECK_FALSE (pn_history_can_redo (h));
+        if (frozen)
+            pn_history_thaw (h);
+
+        /* It is a step that can be taken back and brought again. */
+        pn_history_undo (h);
+        PN_CHECK_FALSE (flow_has (flow, "\"pending\""));
+        PN_CHECK_FALSE (pn_history_can_undo (h));
+        pn_history_redo (h);
+        PN_CHECK (flow_has (flow, "\"pending\""));
+        g_object_unref (flow);
+    }
+}
+
+/* An undo within a drag takes back the drag, not the step before it. */
+static void
+test_undo_within_freeze (void)
+{
+    PnHistory *h;
+    PnFlow    *flow = make_history_flow (&h);
+    PnNode    *node = pn_node_store_get_node (pn_flow_get_nodes (flow), 0);
+
+    g_object_set (node, "text", "before", NULL);
+    pn_history_commit_now (h);
+    pn_history_freeze (h);
+    g_object_set (node, "text", "dragged", NULL);
+    pn_history_undo (h);
+    PN_CHECK (flow_has (flow, "\"before\""));
+    pn_history_thaw (h);
+    PN_CHECK (flow_has (flow, "\"before\""));
+    pn_history_redo (h);
+    PN_CHECK (flow_has (flow, "\"dragged\""));
+    g_object_unref (flow);
+}
+
+/* A save in the middle of a drag writes what the document is then: going
+ * back to before the drag makes it differ from the file. */
+static void
+test_save_within_freeze (void)
+{
+    PnHistory *h;
+    PnFlow    *flow = make_history_flow (&h);
+    PnNode    *node = pn_node_store_get_node (pn_flow_get_nodes (flow), 0);
+
+    /* Nothing changes after the save. */
+    pn_history_freeze (h);
+    g_object_set (node, "text", "saved", NULL);
+    pn_history_mark_saved (h);
+    PN_CHECK_FALSE (pn_flow_is_modified (flow));
+    pn_history_thaw (h);
+    PN_CHECK_FALSE (pn_flow_is_modified (flow));
+
+    pn_history_undo (h);
+    PN_CHECK (pn_flow_is_modified (flow));
+    PN_CHECK_FALSE (pn_history_can_undo (h));
+    pn_history_redo (h);
+    PN_CHECK_FALSE (pn_flow_is_modified (flow));
+
+    /* The drag goes on after the save, and is still one step. */
+    node = pn_node_store_get_node (pn_flow_get_nodes (flow), 0);
+    pn_history_freeze (h);
+    g_object_set (node, "text", "midway", NULL);
+    pn_history_mark_saved (h);
+    g_object_set (node, "text", "end", NULL);
+    PN_CHECK (pn_flow_is_modified (flow));
+    pn_history_thaw (h);
+    PN_CHECK (pn_flow_is_modified (flow));
+    pn_history_undo (h);
+    PN_CHECK (flow_has (flow, "\"saved\""));
+    PN_CHECK (pn_flow_is_modified (flow));
+    g_object_unref (flow);
+}
+
 /* The modified flag follows the saved point across undo and redo. */
 static void
 test_modified_tracks_saved_point (void)
@@ -842,6 +941,9 @@ main (int argc, char **argv)
     pn_test_add ("burst_one_step",        test_burst_is_one_step);
     pn_test_add ("new_edit_clears_redo",  test_new_edit_clears_redo);
     pn_test_add ("idle_coalesces",        test_idle_coalesces_one_step);
+    pn_test_add ("redo_keeps_pending",    test_redo_keeps_pending_edit);
+    pn_test_add ("undo_within_freeze",    test_undo_within_freeze);
+    pn_test_add ("save_within_freeze",    test_save_within_freeze);
     pn_test_add ("modified_saved_point",  test_modified_tracks_saved_point);
     pn_test_add ("unsaved_until_saved",   test_unsaved_until_saved);
     pn_test_add ("move_keeps_nodes",      test_move_keeps_nodes);
