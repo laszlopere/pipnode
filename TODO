@@ -1475,7 +1475,7 @@
                does.
     [x] 105.4.  Unit tests of pn-http and Weather with canned replies: refused
                connection, 404, 429, empty, not JSON, invalid UTF-8.
-    [ ] 105.5.  Unit tests of the MQTT callbacks: stale connection, full queue,
+    [x] 105.5.  Unit tests of the MQTT callbacks: stale connection, full queue,
                dispose with messages pending, sink re-queue.
     [ ] 105.6.  Decide on a separate test set with servers on the loopback
                interface (MQTT, HTTP, WebSocket) for refused subscriptions,

@@ -13,20 +13,20 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* Characterization tests for PnMqtt's GObject surface.  Pins the type's
- * registration, parent class, palette metadata, property defaults, and the
- * mqtt-broker profile-ref tag — the public contract a subclass or a saved
- * workflow depends on.  No broker is contacted; the node is constructed and
- * inspected in process.  These tests are deliberately byte-identical
- * before and after PnMqtt moves from plugins/network/ back into core, so
- * a botched move (missed type registration, dropped property, renamed
- * topic field, lost profile-ref) trips immediately. */
+/* Tests for PnMqtt.  First its GObject surface: the type's registration,
+ * parent class, palette metadata, property defaults, and the mqtt-broker
+ * profile-ref tag, the public contract a subclass or a saved workflow
+ * depends on.  Then the libmosquitto callbacks, with a canned broker
+ * (pncannedmosquitto.h): callbacks of a client that is already replaced, a
+ * full message queue, and a node that is removed with messages pending.
+ * No broker is contacted. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
 
 #include "pntest.h"
+#include "pncannedmosquitto.h"
 #include "pn-mqtt.h"
 #include "pn-node.h"
 
@@ -200,6 +200,212 @@ test_broker_profile_ref_tag (void)
     g_type_class_unref (object_class);
 }
 
+/* ------------------------------------------------------------------ */
+/*  The callbacks, with a canned broker                                */
+/* ------------------------------------------------------------------ */
+
+/* The cap on the queue of received messages, PN_MQTT_PENDING_MAX in
+ * pn-mqtt.c. */
+#define QUEUE_CAP 10000
+
+static guint    n_emitted;
+static gboolean in_order;        /* each value is one more than the last */
+static gdouble  first_value;
+static gdouble  last_value;
+
+static void
+on_message (PnNode *node, PnMessage *message, gpointer user_data)
+{
+    gdouble value = pn_test_num (message, "value");
+
+    (void) node;
+    (void) user_data;
+
+    if (n_emitted == 0)
+        first_value = value;
+    else if (value != last_value + 1.0)
+        in_order = FALSE;
+    last_value = value;
+    n_emitted++;
+}
+
+static void
+run_main_loop (void)
+{
+    while (g_main_context_iteration (NULL, FALSE))
+        ;
+}
+
+/* A node with a client that waits for the broker's answer. */
+static PnMqtt *
+make_connecting (void)
+{
+    PnMqtt *self = make_mqtt ();
+
+    pn_canned_broker_reset ();
+    n_emitted = 0;
+    in_order  = TRUE;
+    g_object_set (self,
+                  "broker-profile", PN_PROFILE_REF_CUSTOM,
+                  "url",            "tcp://broker.invalid",
+                  NULL);
+    g_signal_connect (self, "message", G_CALLBACK (on_message), NULL);
+    run_main_loop ();
+    return self;
+}
+
+static void
+send_numbers (guint from, guint to)
+{
+    guint i;
+
+    for (i = from; i <= to; i++)
+    {
+        gchar *payload = g_strdup_printf ("%u", i);
+
+        pn_canned_incoming ("a/b", payload);
+        g_free (payload);
+    }
+}
+
+static void
+subscription_granted (void)
+{
+    pn_canned_suback (0);
+}
+
+static void
+connection_lost (void)
+{
+    pn_canned_disconnected (MOSQ_ERR_CONN_LOST);
+}
+
+/* Replace the client while @late_callback of the old one still runs: its
+ * update reaches the main loop when the new client is already there. */
+static void
+restart_with_late (PnMqtt *self, void (*late_callback) (void))
+{
+    pn_canned_at_loop_stop (late_callback);
+    g_object_set (self, "subscribe-topic", "other/#", NULL);
+    run_main_loop ();
+}
+
+static void
+test_stale_connection (void)
+{
+    PnMqtt *self = make_connecting ();
+    PnNode *node = PN_NODE (self);
+
+    PN_CHECK_CMPINT (pn_canned_clients (), ==, 1u);
+    PN_CHECK (pn_node_is_processing (node));
+
+    /* "Subscribed" from the old client says nothing about the new one. */
+    restart_with_late (self, subscription_granted);
+    PN_CHECK_CMPINT (pn_canned_clients (), ==, 2u);
+    PN_CHECK (pn_node_get_has_error (node));
+    PN_CHECK (pn_node_is_processing (node));
+
+    /* Neither does "disconnected". */
+    restart_with_late (self, connection_lost);
+    PN_CHECK_CMPINT (pn_canned_clients (), ==, 3u);
+    PN_CHECK_CMPSTR (pn_node_get_error (node), ==,
+                     "Not connected to the MQTT broker.");
+    PN_CHECK (pn_node_is_processing (node));
+
+    /* The new client's own answers count. */
+    pn_canned_connack (0);
+    pn_canned_suback (0);
+    run_main_loop ();
+    PN_CHECK_FALSE (pn_node_get_has_error (node));
+    PN_CHECK_FALSE (pn_node_is_processing (node));
+
+    g_object_unref (self);
+    PN_CHECK_FALSE (pn_canned_has_client ());
+}
+
+/* Messages that arrive faster than the main loop takes them: the oldest
+ * ones are dropped, the rest keep their order. */
+static void
+test_full_queue (void)
+{
+    PnMqtt *self = make_connecting ();
+
+    send_numbers (1, QUEUE_CAP + 3);
+    PN_CHECK_CMPINT (n_emitted, ==, 0u);
+    run_main_loop ();
+    PN_CHECK_CMPINT (n_emitted, ==, (guint) QUEUE_CAP);
+    PN_CHECK (first_value == 4.0);
+    PN_CHECK (last_value == QUEUE_CAP + 3.0);
+    PN_CHECK (in_order);
+
+    /* The queue works on after that. */
+    send_numbers (QUEUE_CAP + 4, QUEUE_CAP + 5);
+    run_main_loop ();
+    PN_CHECK_CMPINT (n_emitted, ==, (guint) QUEUE_CAP + 2);
+    PN_CHECK (in_order);
+
+    g_object_unref (self);
+}
+
+/* Each message in the queue holds its source, so a node that is removed with
+ * messages pending is disposed only once the main loop has taken them. */
+static void
+test_dispose_pending (void)
+{
+    PnMqtt *self = make_connecting ();
+
+    g_object_add_weak_pointer (G_OBJECT (self), (gpointer *) &self);
+    send_numbers (1, 2);
+    g_object_unref (self);
+    PN_CHECK (self != NULL);
+
+    run_main_loop ();
+    PN_CHECK_CMPINT (n_emitted, ==, 2u);
+    PN_CHECK (self == NULL);
+    PN_CHECK_FALSE (pn_canned_has_client ());
+}
+
+static void
+late_messages (void)
+{
+    send_numbers (1, 2);
+}
+
+/* Messages that arrive while the dispose waits for the network thread are
+ * dropped with the node, and leave nothing behind in the main loop. */
+static void
+test_dispose_late_messages (void)
+{
+    PnMqtt *self = make_connecting ();
+
+    g_object_add_weak_pointer (G_OBJECT (self), (gpointer *) &self);
+    pn_canned_at_loop_stop (late_messages);
+    g_object_unref (self);
+
+    PN_CHECK (self == NULL);
+    PN_CHECK_FALSE (pn_canned_has_client ());
+    PN_CHECK_FALSE (g_main_context_pending (NULL));
+    run_main_loop ();
+    PN_CHECK_CMPINT (n_emitted, ==, 0u);
+}
+
+/* An update of the connection state that waits for the main loop keeps the
+ * node alive until then, and no longer. */
+static void
+test_dispose_pending_state (void)
+{
+    PnMqtt *self = make_connecting ();
+
+    g_object_add_weak_pointer (G_OBJECT (self), (gpointer *) &self);
+    pn_canned_suback (0);
+    g_object_unref (self);
+    PN_CHECK (self != NULL);
+
+    run_main_loop ();
+    PN_CHECK (self == NULL);
+    PN_CHECK_FALSE (pn_canned_has_client ());
+}
+
 int
 main (int argc, char **argv)
 {
@@ -210,5 +416,10 @@ main (int argc, char **argv)
     pn_test_add ("property_roundtrip",    test_property_roundtrip);
     pn_test_add ("property_order",        test_property_order);
     pn_test_add ("broker_profile_ref",    test_broker_profile_ref_tag);
+    pn_test_add ("stale_connection",      test_stale_connection);
+    pn_test_add ("full_queue",            test_full_queue);
+    pn_test_add ("dispose_pending",       test_dispose_pending);
+    pn_test_add ("dispose_late_messages", test_dispose_late_messages);
+    pn_test_add ("dispose_pending_state", test_dispose_pending_state);
     return pn_test_run ();
 }

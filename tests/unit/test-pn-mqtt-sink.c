@@ -13,20 +13,25 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* Characterization tests for PnMqttSink's GObject surface.  Pin the type's
+/* Tests for PnMqttSink.  First its GObject surface: the type's
  * registration, palette metadata, property defaults, and the mqtt-broker
- * profile-ref tag — the public contract a saved workflow depends on.  No
- * broker is contacted.  Companion to test-pn-mqtt; identical pre/post the
- * core relocation. */
+ * profile-ref tag, the public contract a saved workflow depends on.  Then
+ * the queue of messages that wait for the connection, with a canned broker
+ * (pncannedmosquitto.h): what goes back into it when a publish fails, and
+ * what happens to it with a replaced client or at the dispose.  No broker
+ * is contacted.  Companion to test-pn-mqtt. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
 
 #include "pntest.h"
+#include "pncannedmosquitto.h"
 #include "pn-mqtt-sink.h"
 #include "pn-message.h"
 #include "pn-node.h"
+
+#include <string.h>
 
 static PnMqttSink *
 make_sink (void)
@@ -428,6 +433,157 @@ test_dispose_warns_on_dropped_backlog (void)
     g_clear_pointer (&g_dispose_log, g_free);
 }
 
+/* ------------------------------------------------------------------ */
+/*  The queue, with a canned broker                                    */
+/* ------------------------------------------------------------------ */
+
+static void
+run_main_loop (void)
+{
+    while (g_main_context_iteration (NULL, FALSE))
+        ;
+}
+
+static void
+receive (PnMqttSink *self, const gchar *topic)
+{
+    PnMessage *msg = pn_message_new (NULL, topic);
+
+    PN_NODE_GET_CLASS (self)->receive (PN_NODE (self), msg);
+    g_object_unref (msg);
+}
+
+/* A sink with a client that waits for the broker's answer, and with the
+ * messages a, b and c in its queue. */
+static PnMqttSink *
+make_connecting_with_queue (void)
+{
+    PnMqttSink *self = make_sink ();
+
+    pn_canned_broker_reset ();
+    g_object_set (self,
+                  "broker-profile", PN_PROFILE_REF_CUSTOM,
+                  "url",            "tcp://broker.invalid",
+                  "payload",        "1",
+                  NULL);
+    run_main_loop ();
+    receive (self, "a");
+    receive (self, "b");
+    receive (self, "c");
+    return self;
+}
+
+static void
+connection_accepted (void)
+{
+    pn_canned_connack (0);
+}
+
+/* "Connected" from a client that is already replaced must not send the
+ * queue: the new client is not connected yet. */
+static void
+test_stale_connection (void)
+{
+    PnMqttSink *self = make_connecting_with_queue ();
+    PnNode     *node = PN_NODE (self);
+
+    pn_canned_at_loop_stop (connection_accepted);
+    g_object_set (self, "client-id", "other", NULL);
+    run_main_loop ();
+    PN_CHECK_CMPINT (pn_canned_clients (), ==, 2u);
+    PN_CHECK_CMPSTR (pn_canned_published (), ==, "");
+    PN_CHECK (pn_node_get_has_error (node));
+    PN_CHECK (pn_node_is_processing (node));
+
+    /* The queue is still there for the new client. */
+    pn_canned_connack (0);
+    run_main_loop ();
+    PN_CHECK_CMPSTR (pn_canned_published (), ==, "a=1 b=1 c=1");
+    PN_CHECK_FALSE (pn_node_get_has_error (node));
+    PN_CHECK_FALSE (pn_node_is_processing (node));
+
+    g_object_unref (self);
+}
+
+/* The connection breaks while the queue is sent: what is left goes back
+ * into it, and out in the same order with the next connection. */
+static void
+test_requeue (void)
+{
+    PnMqttSink *self = make_connecting_with_queue ();
+    PnNode     *node = PN_NODE (self);
+
+    pn_canned_publish_result (MOSQ_ERR_SUCCESS);
+    pn_canned_publish_result (MOSQ_ERR_NO_CONN);
+    pn_canned_connack (0);
+    run_main_loop ();
+    PN_CHECK_CMPSTR (pn_canned_published (), ==, "a=1");
+    PN_CHECK (pn_node_get_error (node) != NULL &&
+              strstr (pn_node_get_error (node), "'b'") != NULL);
+
+    pn_canned_disconnected (MOSQ_ERR_CONN_LOST);
+    run_main_loop ();
+    receive (self, "d");
+    PN_CHECK_CMPSTR (pn_canned_published (), ==, "a=1");
+
+    pn_canned_connack (0);
+    run_main_loop ();
+    PN_CHECK_CMPSTR (pn_canned_published (), ==, "a=1 b=1 c=1 d=1");
+    PN_CHECK_FALSE (pn_node_get_has_error (node));
+
+    g_object_unref (self);
+    PN_CHECK_CMPSTR (pn_canned_published (), ==, "a=1 b=1 c=1 d=1");
+}
+
+/* A message that the client refuses for good is dropped, and the ones
+ * after it still go out. */
+static void
+test_requeue_not_refused (void)
+{
+    PnMqttSink *self = make_connecting_with_queue ();
+
+    pn_canned_publish_result (MOSQ_ERR_SUCCESS);
+    pn_canned_publish_result (MOSQ_ERR_INVAL);
+    pn_canned_connack (0);
+    run_main_loop ();
+    PN_CHECK_CMPSTR (pn_canned_published (), ==, "a=1 c=1");
+    PN_CHECK (pn_node_get_has_error (PN_NODE (self)));
+
+    pn_canned_connack (0);
+    run_main_loop ();
+    PN_CHECK_CMPSTR (pn_canned_published (), ==, "a=1 c=1");
+
+    g_object_unref (self);
+}
+
+/* Dispose with a connection and messages that went back into the queue:
+ * they get a last chance, and those that fail again are counted in the
+ * log. */
+static void
+test_dispose_pending (void)
+{
+    PnMqttSink *self = make_connecting_with_queue ();
+
+    pn_canned_publish_result (MOSQ_ERR_NO_CONN);
+    pn_canned_connack (0);
+    run_main_loop ();
+    PN_CHECK_CMPSTR (pn_canned_published (), ==, "");
+
+    pn_canned_publish_result (MOSQ_ERR_SUCCESS);
+    pn_canned_publish_result (MOSQ_ERR_NO_CONN);
+    g_clear_pointer (&g_dispose_log, g_free);
+    g_signal_connect (self, "log-changed",
+                      G_CALLBACK (on_log_changed_capture), NULL);
+    g_object_unref (self);
+
+    PN_CHECK_CMPSTR (pn_canned_published (), ==, "a=1");
+    PN_CHECK (g_dispose_log != NULL &&
+              strstr (g_dispose_log, "2 buffered publishes") != NULL);
+    PN_CHECK_FALSE (pn_canned_has_client ());
+    PN_CHECK_FALSE (g_main_context_pending (NULL));
+    g_clear_pointer (&g_dispose_log, g_free);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -443,5 +599,9 @@ main (int argc, char **argv)
     pn_test_add ("error_funnel_subclass", test_error_funnel_reaches_subclass);
     pn_test_add ("process_message_invoked", test_process_message_invoked);
     pn_test_add ("dispose_warns_dropped_backlog", test_dispose_warns_on_dropped_backlog);
+    pn_test_add ("stale_connection",   test_stale_connection);
+    pn_test_add ("requeue",            test_requeue);
+    pn_test_add ("requeue_not_refused", test_requeue_not_refused);
+    pn_test_add ("dispose_pending",    test_dispose_pending);
     return pn_test_run ();
 }
