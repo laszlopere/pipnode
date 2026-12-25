@@ -17,7 +17,10 @@
  *
  * "testdevice" uses all a device dialog offers.  It scans when it opens,
  * and each scan answers a little later, as a real one does, with the next
- * of the results below; the last one repeats.
+ * of the results below; the last one repeats.  Two of the results are the
+ * loss of a single device, which leaves the rest of the list alone.  The
+ * detail of "n-closed" tells how many times the close callback ran while
+ * the dialog was still whole.
  *
  * "testplain" uses none of it: no list of devices, no scan, no details and
  * no icon. */
@@ -44,25 +47,50 @@ typedef struct
     const gchar *id, *primary, *secondary, *disabled_reason;
 } Row;
 
+typedef struct
+{
+    const gchar *removed;       /* only this one goes, or NULL */
+    Row          rows[4];       /* otherwise the new list */
+} Result;
+
+static guint n_closed = 0;
+
 #define ROW_BUSY  { "busy",  "Device busy",  "port 0", "In use" }
 #define ROW_ONE   { "one",   "Device one",   "port 1", NULL }
 #define ROW_TWO   { "two",   "Device two",   NULL,     NULL }
 #define ROW_THREE { "three", "Device three", "port 3", NULL }
 
-static const Row results[][4] =
+static const Result results[] =
 {
-    { ROW_BUSY, ROW_ONE, ROW_TWO },
-    { ROW_BUSY, ROW_TWO, ROW_THREE },   /* "one" is gone */
-    { ROW_BUSY, ROW_THREE },            /* "two" as well */
+    { NULL,    { ROW_BUSY, ROW_ONE, ROW_TWO } },
+    { NULL,    { ROW_BUSY, ROW_TWO, ROW_THREE } },  /* "one" is gone */
+    { NULL,    { ROW_BUSY, ROW_THREE } },           /* "two" as well */
+    { NULL,    { { NULL } } },                      /* all of them */
+    { NULL,    { ROW_BUSY, ROW_TWO, ROW_THREE } },
+    { "two",   { { NULL } } },
+    { "three", { { NULL } } },
+    { NULL,    { ROW_BUSY, ROW_ONE } },
 };
 
 static gboolean
 on_scanned (gpointer user_data)
 {
-    TestDevice *self = user_data;
-    const Row  *row  = results[MIN (self->n_scans, G_N_ELEMENTS (results)) - 1];
-    GPtrArray  *rows = pn_device_row_array_new ();
+    TestDevice   *self   = user_data;
+    const Result *result =
+        &results[MIN (self->n_scans, G_N_ELEMENTS (results)) - 1];
+    const Row    *row    = result->rows;
+    GPtrArray    *rows;
 
+    if (result->removed != NULL)
+    {
+        self->timer = 0;
+        pn_device_dialog_set_statusf (self->shell, "Scan %u done",
+                                      self->n_scans);
+        pn_device_dialog_remove_device_row (self->shell, result->removed);
+        return G_SOURCE_REMOVE;
+    }
+
+    rows = pn_device_row_array_new ();
     for (; row->id != NULL; row++)
         g_ptr_array_add (rows, pn_device_row_new (row->id, row->primary,
                                                   row->secondary,
@@ -91,9 +119,21 @@ get_detail (const gchar *device_id, gpointer user_data)
 {
     (void) user_data;
 
+    if (g_strcmp0 (device_id, "n-closed") == 0)
+        return g_strdup_printf ("%u", n_closed);
     if (g_strcmp0 (device_id, "one") != 0)
         return NULL;
     return g_strdup ("{\"id\": \"one\", \"note\": \"tűzhely\"}");
+}
+
+static void
+on_close (PnDeviceDialog *shell, gpointer user_data)
+{
+    GtkWidget *dialog = pn_device_dialog_get_dialog (shell);
+
+    (void) user_data;
+    if (!gtk_widget_in_destruction (dialog) && gtk_widget_get_visible (dialog))
+        n_closed++;
 }
 
 static void
@@ -131,6 +171,7 @@ present_testdevice (GtkWindow *parent, gpointer user_data)
 
     pn_device_dialog_set_scan_callback (shell, on_scan, self);
     pn_device_dialog_set_detail_callback (shell, get_detail, self);
+    pn_device_dialog_set_close_callback (shell, on_close, self);
     pn_device_dialog_set_auto_scan (shell, TRUE);
     gtk_widget_show_all (dialog);
 }

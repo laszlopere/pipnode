@@ -60,10 +60,14 @@ struct _PnDeviceDialog
     GtkWidget   *empty_page;
     GtkWidget   *reload_menu;      /* right-click Reload, built lazily */
 
-    /* id of the most recently selected row, so a rescan can re-select
-     * the same device (refreshing the right pane) instead of going
-     * stale; NULL until something is selected. */
+    /* id of the selected row; NULL when nothing is selected, also after
+     * the selected device has gone from the list. */
     gchar       *selected_id;
+    /* id of the most recently selected row, kept when that device goes
+     * away, so a rescan can re-select the same device (refreshing the
+     * right pane) instead of going stale; NULL until something is
+     * selected. */
+    gchar       *last_selected_id;
     gboolean     auto_scan;            /* scan once on open */
     gboolean     auto_select_pending;  /* arm first-row auto-select */
     gboolean     initial_scan_scheduled;
@@ -503,6 +507,8 @@ select_and_fire (PnDeviceDialog *self, GtkListBoxRow *row)
     {
         g_free (self->selected_id);
         self->selected_id = g_strdup (d->id);
+        g_free (self->last_selected_id);
+        self->last_selected_id = g_strdup (d->id);
         if (self->selected_cb != NULL)
             self->selected_cb (d, self->selected_ud);
         emit_changed (self);
@@ -629,18 +635,21 @@ pn_device_dialog_set_device_rows (PnDeviceDialog *self, GPtrArray *rows)
      *      connectable -- so the right pane refreshes after a rescan.
      *   2. Otherwise the first connectable row, but only on the initial
      *      auto-scan or when something was selected before (prefer a
-     *      fresh selection over a now-orphaned right pane). */
-    if (self->selected_id != NULL)
-        target = find_row_by_id (self, self->selected_id, TRUE);
+     *      fresh selection over a now-orphaned right pane).
+     *   3. Otherwise nothing: the old selection went with its row. */
+    if (self->last_selected_id != NULL)
+        target = find_row_by_id (self, self->last_selected_id, TRUE);
 
     if (target == NULL &&
-        (self->auto_select_pending || self->selected_id != NULL))
+        (self->auto_select_pending || self->last_selected_id != NULL))
         target = first_connectable_row (self);
 
     self->auto_select_pending = FALSE;
 
     if (target != NULL)
         select_and_fire (self, target);
+    else
+        g_clear_pointer (&self->selected_id, g_free);
 
     emit_changed (self);
 }
@@ -695,7 +704,11 @@ pn_device_dialog_remove_device_row (PnDeviceDialog *self, const gchar *id)
 
     existing = find_row_by_id (self, id, FALSE);
     if (existing != NULL)
+    {
         gtk_widget_destroy (GTK_WIDGET (existing));
+        if (g_strcmp0 (id, self->selected_id) == 0)
+            g_clear_pointer (&self->selected_id, g_free);
+    }
 
     if (gtk_container_get_children (GTK_CONTAINER (self->list)) == NULL)
         show_list_state (self, "empty-result");
@@ -967,6 +980,7 @@ device_dialog_free (gpointer data)
 
     g_free (self->provider_id);
     g_free (self->selected_id);
+    g_free (self->last_selected_id);
     g_free (self->prescan_icon);
     g_free (self->prescan_primary);
     g_free (self->prescan_secondary);

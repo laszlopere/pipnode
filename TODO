@@ -1474,17 +1474,6 @@
                host names that start with "-": they reach ping and dig as
                options.
 
-[ ] 109. Devices over D-Bus: two faults, found while writing the tests of the
-         interface.
-    [ ] 109.1.  Close destroys the dialog directly, so the provider's close
-               callback never runs. Tasmota stops its MQTT connection there,
-               and the editor may hang without it. Close as the Close button
-               does, and test that the callback runs.
-    [ ] 109.2.  A device that is gone from the list stays selected: after a
-               scan that finds nothing, GetSelected still returns it and
-               SelectDevice on it answers true. Check the removal of a single
-               row too, and test both.
-
 [ ] 111. Meshtastic node: its worker thread hands work to the main thread with
          g_main_context_invoke_full, which runs it on the worker itself while
          no main loop runs. The worker can then drop the last reference to

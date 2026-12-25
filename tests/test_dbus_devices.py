@@ -7,7 +7,9 @@ plugin in tests/plugins/testdevice:
 
   "testdevice"  scans when it opens; each scan answers a little later and
                 finds other devices: busy (in use), one and two, then busy,
-                two and three, then busy and three.
+                two and three, then busy and three, then none.  After
+                that busy, two and three are back, and two and three go
+                away one by one.
   "testplain"   has no list of devices, no scan and no details.
 
 Also that DevicesChanged tells of each change, with the id of the provider,
@@ -160,6 +162,47 @@ def check_scan_and_select(ed: PipnodeEditor) -> None:
     expect("selected, 3rd scan", ed.selected_device("testdevice"), "three")
 
 
+def check_vanished(ed: PipnodeEditor) -> None:
+    """A device that is gone from the list is not selected any more."""
+    # The scan finds nothing, so there is no other one to select.
+    expect("Scan", ed.scan_devices("testdevice"), True)
+    wait_for_scan(ed, 4)
+    expect("devices, 4th scan", ed.list_devices("testdevice"), [])
+    expect("selected, 4th scan", ed.selected_device("testdevice"), "")
+    expect("SelectDevice of a vanished device",
+           ed.select_device("testdevice", "three"), False)
+    expect("selected after that", ed.selected_device("testdevice"), "")
+
+    # When it comes back, it is selected again.
+    expect("Scan", ed.scan_devices("testdevice"), True)
+    wait_for_scan(ed, 5)
+    expect("devices, 5th scan", ed.list_devices("testdevice"),
+           [BUSY, TWO, THREE])
+    expect("selected, 5th scan", ed.selected_device("testdevice"), "three")
+
+    # Another device goes away on its own: the selection stays.
+    expect("Scan", ed.scan_devices("testdevice"), True)
+    wait_for_scan(ed, 6)
+    expect("devices without two", ed.list_devices("testdevice"),
+           [BUSY, THREE])
+    expect("selected without two", ed.selected_device("testdevice"), "three")
+
+    # The selected one does.
+    expect("Scan", ed.scan_devices("testdevice"), True)
+    wait_for_scan(ed, 7)
+    expect("devices without three", ed.list_devices("testdevice"), [BUSY])
+    expect("selected without three", ed.selected_device("testdevice"), "")
+    expect("SelectDevice of a removed device",
+           ed.select_device("testdevice", "three"), False)
+    expect("selected after that", ed.selected_device("testdevice"), "")
+
+    # The next scan selects the first that can be used instead.
+    expect("Scan", ed.scan_devices("testdevice"), True)
+    wait_for_scan(ed, 8)
+    expect("devices, 8th scan", ed.list_devices("testdevice"), [BUSY, ONE])
+    expect("selected, 8th scan", ed.selected_device("testdevice"), "one")
+
+
 def check_detail(ed: PipnodeEditor) -> None:
     expect("detail", ed.get_device_detail("testdevice", "one"),
            '{"id": "one", "note": "tűzhely"}')
@@ -181,10 +224,15 @@ def check_plain(ed: PipnodeEditor) -> None:
     expect("Close", ed.close_device_dialog("testplain"), True)
     expect_changed(ed, "Close", "testplain")
     expect_not_open(ed, "testplain")
-    expect("the other dialog", ed.selected_device("testdevice"), "three")
+    expect("the other dialog", ed.selected_device("testdevice"), "one")
 
 
 def check_close(ed: PipnodeEditor) -> None:
+    def expect_closed(times: str) -> None:
+        expect("runs of the close callback",
+               ed.get_device_detail("testdevice", "n-closed"), times)
+
+    expect_closed("0")
     expect("Close", ed.close_device_dialog("testdevice"), True)
     expect_changed(ed, "Close", "testdevice")
     expect("Close again", ed.close_device_dialog("testdevice"), False)
@@ -194,12 +242,18 @@ def check_close(ed: PipnodeEditor) -> None:
     # middle of a scan.
     expect("Present", ed.present_device_dialog("testdevice"), True)
     wait_for_scan(ed, 1)
+    expect_closed("1")
     expect("selected first", ed.selected_device("testdevice"), "one")
     ed.scan_devices("testdevice")
     expect("status", ed.get_device_status("testdevice"), "Scanning")
     expect("Close", ed.close_device_dialog("testdevice"), True)
     ed.pump(0.5)
     expect_not_open(ed, "testdevice")
+
+    expect("Present", ed.present_device_dialog("testdevice"), True)
+    wait_for_scan(ed, 1)
+    expect_closed("2")
+    expect("Close", ed.close_device_dialog("testdevice"), True)
 
 
 def run_test() -> None:
@@ -213,6 +267,7 @@ def run_test() -> None:
         check_providers(ed)
         check_closed(ed)
         check_scan_and_select(ed)
+        check_vanished(ed)
         check_detail(ed)
         check_plain(ed)
         check_close(ed)

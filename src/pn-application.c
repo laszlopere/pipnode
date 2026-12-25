@@ -5717,7 +5717,11 @@ handle_devices_method_call (
         dialog = pn_device_dialog_lookup_open (id);
         if (dialog != NULL)
         {
-            gtk_widget_destroy (pn_device_dialog_get_dialog (dialog));
+            /* As the Close button does, so that the provider's close
+             * callback runs before the widgets are destroyed. */
+            gtk_dialog_response (
+                    GTK_DIALOG (pn_device_dialog_get_dialog (dialog)),
+                    GTK_RESPONSE_CLOSE);
             closed = TRUE;
         }
         g_dbus_method_invocation_return_value (

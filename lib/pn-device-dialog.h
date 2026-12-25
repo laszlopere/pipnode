@@ -176,14 +176,15 @@ void pn_device_dialog_set_selected_callback (PnDeviceDialog       *self,
  * connectable (so the right pane refreshes after a rescan), otherwise
  * auto-selects the first connectable row on the initial scan or when
  * something was selected before.  Selecting fires the selected
- * callback.  Shows the empty-result hint when @rows is empty. */
+ * callback; when there is no such row, nothing is selected.  Shows the
+ * empty-result hint when @rows is empty. */
 void pn_device_dialog_set_device_rows (PnDeviceDialog *self,
                                        GPtrArray      *rows);
 
 /* Incremental list edits (match by id).  add appends; update replaces a
- * row's labels/sensitivity in place; remove drops it.  None of them
- * re-run the selection policy -- use for live presence updates between
- * scans. */
+ * row's labels/sensitivity in place; remove drops it, and the selection
+ * with it when it was the selected one.  None of them re-run the
+ * selection policy -- use for live presence updates between scans. */
 void pn_device_dialog_add_device_row    (PnDeviceDialog    *self,
                                          const PnDeviceRow *row);
 void pn_device_dialog_update_device_row (PnDeviceDialog    *self,

@@ -380,10 +380,10 @@ raise `Failed` ("No open device dialog for provider '…'").
 |--------|-----------|-------|
 | `ListProviders` | `() → (a(sss))` rows of `{id, displayName, icon}` | The Devices menu, in menu order. `icon` is a themed name or an absolute path, possibly empty. |
 | `Present` | `(s id) → (b shown)` | Opens (or raises) the provider's dialog, parented to the active window. `false` for an unknown id. **Does not connect to anything** — see the note below. |
-| `Close` | `(s id) → (b closed)` | Closes the open dialog; `false` when none was open. |
+| `Close` | `(s id) → (b closed)` | Closes the open dialog, as its **Close** button does; `false` when none was open. |
 | `ListDevices` | `(s id) → (a(ssss))` rows of `{id, primary, secondary, disabledReason}` | The dialog's live left-hand list. For a slow discovery (Tasmota) this fills in over time — poll it, or watch `DevicesChanged`. |
 | `GetStatus` | `(s id) → (s status)` | The dialog's status-bar line. |
-| `GetSelected` | `(s id) → (s deviceId)` | The selected row id, or empty. |
+| `GetSelected` | `(s id) → (s deviceId)` | The selected row id, or empty when nothing is selected or the selected device has gone from the list. |
 | `SelectDevice` | `(s id, s deviceId) → (b ok)` | Selects a row (as a click would); `ok` is whether it became the selection. |
 | `Scan` | `(s id) → (b ok)` | The right-click **Reload**: re-polls an **already-connected** session. It does **not** start a connection. |
 | `GetDeviceDetail` | `(s id, s deviceId) → (s detail)` | Optional rich per-device detail, when the provider supplies it. Tasmota returns the device's merged `Status` reply as pretty JSON; providers without a detail seam return empty. |
