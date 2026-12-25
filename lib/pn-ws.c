@@ -558,6 +558,9 @@ on_ws_error (
     notify_connection_failed (self, error ? error->message : NULL);
 }
 
+/** @user_data is a weak reference to the node.  A strong one would keep a
+ *  node that is removed during the handshake alive for as long as the server
+ *  does not answer, because only its dispose cancels the attempt. */
 static void
 on_connect_done (
         GObject      *source,
@@ -565,14 +568,27 @@ on_connect_done (
         gpointer      user_data)
 {
     SoupSession             *session = SOUP_SESSION (source);
-    PnWebsocket             *self    = PN_WEBSOCKET (user_data);
-    PnWebsocketPrivate      *priv    = pn_websocket_get_instance_private (self);
+    GWeakRef                *weak    = user_data;
+    PnWebsocket             *self    = g_weak_ref_get (weak);
+    PnWebsocketPrivate      *priv;
     SoupWebsocketConnection *conn;
     GError                  *error   = NULL;
     PnWebsocketClass        *klass;
 
+    g_weak_ref_clear (weak);
+    g_free (weak);
+
     conn = soup_session_websocket_connect_finish (session, result, &error);
 
+    if (self == NULL)
+    {
+        /* The node is gone; dispose has cancelled the attempt. */
+        g_clear_error  (&error);
+        g_clear_object (&conn);
+        return;
+    }
+
+    priv = pn_websocket_get_instance_private (self);
     priv->connecting = FALSE;
     /* This handshake attempt has resolved (success, failure, or
      * cancellation): close the processing glow opened in start_connect.
@@ -648,6 +664,7 @@ start_connect (PnWebsocket *self)
     PnWebsocketPrivate *priv = pn_websocket_get_instance_private (self);
     PnWebsocketClass   *klass;
     SoupMessage        *msg;
+    GWeakRef           *weak;
 
     if (priv->disposing)
         return;
@@ -678,12 +695,11 @@ start_connect (PnWebsocket *self)
      * subclass that overrides nothing still gets system-trust-store
      * behaviour.  Then invoke the broader prepare_message vfunc so a
      * subclass can replace headers, attach cookies, or install its
-     * own additional accept-certificate handler in one place.  Self
-     * is alive across the handshake via the ref handed to
-     * on_connect_done as user_data, so a plain g_signal_connect is
-     * safe here. */
-    g_signal_connect (msg, "accept-certificate",
-                      G_CALLBACK (on_msg_accept_certificate), self);
+     * own additional accept-certificate handler in one place.  The
+     * node may go while the handshake is still under way, so the
+     * handler has to go with it. */
+    g_signal_connect_object (msg, "accept-certificate",
+                             G_CALLBACK (on_msg_accept_certificate), self, 0);
 
     klass = PN_WEBSOCKET_GET_CLASS (self);
     if (klass->prepare_message != NULL)
@@ -693,12 +709,12 @@ start_connect (PnWebsocket *self)
 
     /* Light the processing glow for the whole WebSocket handshake — real
      * async work the receive wrap never sees.  Balanced by the
-     * pn_node_processing_end() in on_connect_done(), which always fires
-     * exactly once per attempt (even on dispose-time cancellation). */
+     * pn_node_processing_end() in on_connect_done(), which fires exactly
+     * once per attempt, for as long as there is a node. */
     pn_node_processing_begin (PN_NODE (self));
 
-    /* Hand a strong ref to the async callback so the object cannot
-     * be finalised between the call and the result. */
+    weak = g_new (GWeakRef, 1);
+    g_weak_ref_init (weak, self);
     soup_session_websocket_connect_async (priv->session,
                                           msg,
                                           NULL,   /* origin    */
@@ -706,7 +722,7 @@ start_connect (PnWebsocket *self)
                                           G_PRIORITY_DEFAULT,
                                           priv->cancellable,
                                           on_connect_done,
-                                          g_object_ref (self));
+                                          weak);
 
     g_object_unref (msg);
 }

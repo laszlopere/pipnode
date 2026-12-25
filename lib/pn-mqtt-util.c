@@ -22,6 +22,7 @@
 #include "pn-json-path.h"
 #include "pn-subst.h"
 
+#include <gio/gio.h>
 #include <json-glib/json-glib.h>
 
 #include <errno.h>
@@ -546,4 +547,128 @@ pn_mqtt_pending_collect_fresh (
     }
 
     return fresh;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Retrying the first connection                                      */
+/* ------------------------------------------------------------------ */
+
+/* In seconds; the same as the nodes ask of libmosquitto. */
+#define RETRY_DELAY_MIN 1u
+#define RETRY_DELAY_MAX 30u
+
+struct _PnMqttRetry
+{
+    void        (*func) (gpointer data);
+    gpointer      data;
+    gchar        *host;
+    guint         delay;        /* of the next wait; 0: none since a reset */
+    guint         timer_id;
+    GCancellable *lookup;       /* the lookup under way, or NULL */
+};
+
+static void retry_wait (PnMqttRetry *retry);
+
+/* @user_data is the cancellable, not the retry, which may be gone by now:
+ * only a lookup that was not cancelled still has one. */
+static void
+on_retry_lookup_done (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+    GCancellable *lookup    = user_data;
+    GList        *addresses =
+            g_resolver_lookup_by_name_finish (G_RESOLVER (source), result,
+                                              NULL);
+
+    if (!g_cancellable_is_cancelled (lookup))
+    {
+        PnMqttRetry *retry = g_object_get_data (G_OBJECT (lookup), "retry");
+
+        g_clear_object (&retry->lookup);
+        if (addresses != NULL)
+            retry->func (retry->data);
+        else
+            retry_wait (retry);
+    }
+
+    g_resolver_free_addresses (addresses);
+    g_object_unref (lookup);
+}
+
+static gboolean
+on_retry_timer (gpointer user_data)
+{
+    PnMqttRetry *retry    = user_data;
+    GResolver   *resolver = g_resolver_get_default ();
+
+    retry->timer_id = 0;
+    retry->lookup   = g_cancellable_new ();
+    g_object_set_data (G_OBJECT (retry->lookup), "retry", retry);
+    g_resolver_lookup_by_name_async (resolver, retry->host, retry->lookup,
+                                     on_retry_lookup_done,
+                                     g_object_ref (retry->lookup));
+    g_object_unref (resolver);
+    return G_SOURCE_REMOVE;
+}
+
+static void
+retry_wait (PnMqttRetry *retry)
+{
+    retry->delay    = CLAMP (retry->delay * 2, RETRY_DELAY_MIN,
+                             RETRY_DELAY_MAX);
+    retry->timer_id = g_timeout_add_seconds (retry->delay, on_retry_timer,
+                                             retry);
+}
+
+PnMqttRetry *
+pn_mqtt_retry_new (void (*func) (gpointer data), gpointer data)
+{
+    PnMqttRetry *retry = g_new0 (PnMqttRetry, 1);
+
+    retry->func = func;
+    retry->data = data;
+    return retry;
+}
+
+void
+pn_mqtt_retry_free (PnMqttRetry *retry)
+{
+    if (retry == NULL)
+        return;
+    pn_mqtt_retry_cancel (retry);
+    g_free (retry->host);
+    g_free (retry);
+}
+
+gboolean
+pn_mqtt_retry_schedule (PnMqttRetry *retry, const gchar *host)
+{
+    gboolean first = retry->delay == 0;
+
+    pn_mqtt_retry_cancel (retry);
+    g_free (retry->host);
+    retry->host = g_strdup (host);
+    retry_wait (retry);
+    return first;
+}
+
+void
+pn_mqtt_retry_cancel (PnMqttRetry *retry)
+{
+    if (retry->timer_id != 0)
+    {
+        g_source_remove (retry->timer_id);
+        retry->timer_id = 0;
+    }
+    if (retry->lookup != NULL)
+    {
+        g_cancellable_cancel (retry->lookup);
+        g_clear_object (&retry->lookup);
+    }
+}
+
+void
+pn_mqtt_retry_reset (PnMqttRetry *retry)
+{
+    pn_mqtt_retry_cancel (retry);
+    retry->delay = 0;
 }

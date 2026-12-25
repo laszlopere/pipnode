@@ -93,6 +93,10 @@ typedef struct
      * / deserialization is complete rather than from _init() (review C2). */
     guint   restart_idle_id;
 
+    /* Starts the client again after a connection that failed at once, which
+     * libmosquitto does not retry.  Main thread only. */
+    PnMqttRetry *retry;
+
     /* Live mosquitto client + a flag tracking whether its background
      * loop thread is running.  Both are NULL / FALSE while the node
      * sits in its disconnected state. */
@@ -607,6 +611,14 @@ on_mqtt_disconnect (
 
     (void) mosq;
 
+    /* After a refused login: on_mqtt_connect has told the reason already,
+     * and this must not replace it with a vaguer one. */
+    if (rc == MOSQ_ERR_CONN_REFUSED)
+    {
+        post_conn_state_on_main (self, ctx->generation, FALSE);
+        return;
+    }
+
     if (rc != 0)
     {
         /* Unexpected disconnect — libmosquitto's threaded loop will
@@ -694,6 +706,8 @@ static void
 stop_client (PnMqtt *self)
 {
     PnMqttPrivate *priv = PRIV (self);
+
+    pn_mqtt_retry_cancel (priv->retry);
 
     /* Tearing the client down before its connect attempt resolved:
      * balance the processing glow opened in restart_client so the
@@ -877,7 +891,11 @@ restart_client (PnMqtt *self)
         gchar *text = g_strdup_printf ("connect to %s:%d failed: %s",
                                        host, port, mosquitto_strerror (err));
 
-        pn_node_log_error (PN_NODE (self), "%s", text);
+        /* Try again later, unless the arguments themselves are wrong.  The
+         * log has the failure once, not once for every attempt. */
+        if (err == MOSQ_ERR_INVAL ||
+            pn_mqtt_retry_schedule (priv->retry, host))
+            pn_node_log_error (PN_NODE (self), "%s", text);
         set_problem (self, text);
         g_free (text);
         goto fail_destroy;
@@ -932,8 +950,16 @@ restart_client_idle (gpointer data)
     PnMqttPrivate *priv = PRIV (self);
 
     priv->restart_idle_id = 0;
+    /* The settings may be new, so do not make the user wait. */
+    pn_mqtt_retry_reset (priv->retry);
     restart_client (self);
     return G_SOURCE_REMOVE;
+}
+
+static void
+retry_connect (gpointer data)
+{
+    restart_client (PN_MQTT (data));
 }
 
 static void
@@ -1197,6 +1223,7 @@ pn_mqtt_finalize (GObject *object)
     g_clear_pointer (&priv->password,  g_free);
     g_clear_pointer (&priv->client_id, g_free);
     g_clear_pointer (&priv->problem,   g_free);
+    g_clear_pointer (&priv->retry,     pn_mqtt_retry_free);
 
     /* Belt and suspenders: dispose's stop_client already cleared these. */
     g_clear_pointer (&priv->net_ctx,   g_free);
@@ -1341,6 +1368,7 @@ pn_mqtt_init (PnMqtt *self)
     priv->qos             = 0;
     priv->migrate_idle_id = 0;
     priv->restart_idle_id = 0;
+    priv->retry           = pn_mqtt_retry_new (retry_connect, self);
     priv->client          = NULL;
     priv->loop_running    = FALSE;
     priv->connected       = FALSE;

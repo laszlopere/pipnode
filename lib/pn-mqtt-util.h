@@ -335,6 +335,60 @@ GPtrArray *pn_mqtt_pending_collect_fresh (GQueue *queue,
                                           gint64  now_us,
                                           gint64  max_age_us);
 
+/* ------------------------------------------------------------------ */
+/*  Retrying the first connection                                      */
+/*                                                                     */
+/*  libmosquitto reconnects on its own, but only a client that it has  */
+/*  begun to connect: when mosquitto_connect_async() fails at once     */
+/*  (nothing listens on this machine, no route, unknown host name),    */
+/*  its network loop never tries again.  The nodes then start over     */
+/*  with a new client, when a PnMqttRetry says so.                     */
+/* ------------------------------------------------------------------ */
+
+typedef struct _PnMqttRetry PnMqttRetry;
+
+/**
+ * pn_mqtt_retry_new:
+ * @func: called on the main thread when it is time to connect again
+ * @data: passed to @func
+ *
+ * Returns: (transfer full): a retry with nothing scheduled.  Free it with
+ *   pn_mqtt_retry_free(); @func is not called after that.
+ */
+PnMqttRetry *pn_mqtt_retry_new      (void     (*func) (gpointer data),
+                                     gpointer   data);
+void         pn_mqtt_retry_free     (PnMqttRetry *retry);
+
+/**
+ * pn_mqtt_retry_schedule:
+ * @retry: the retry
+ * @host:  the host that could not be connected to
+ *
+ * Call the function after 1 s, or after twice the delay of the time before,
+ * up to 30 s.  @host is looked up first, without blocking: libmosquitto does
+ * it on the calling thread, where a name server that does not answer would
+ * freeze the editor.  While the lookup fails, the wait goes on.
+ *
+ * Returns: %TRUE for the first time since the retry was new or reset.
+ */
+gboolean     pn_mqtt_retry_schedule (PnMqttRetry *retry, const gchar *host);
+
+/**
+ * pn_mqtt_retry_cancel:
+ * @retry: the retry
+ *
+ * Drop what is scheduled, if anything, but remember the delay.
+ */
+void         pn_mqtt_retry_cancel   (PnMqttRetry *retry);
+
+/**
+ * pn_mqtt_retry_reset:
+ * @retry: the retry
+ *
+ * Drop what is scheduled, and begin with the shortest delay again.
+ */
+void         pn_mqtt_retry_reset    (PnMqttRetry *retry);
+
 G_END_DECLS
 
 #endif /* PN_MQTT_UTIL_H */

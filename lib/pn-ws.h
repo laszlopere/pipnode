@@ -154,6 +154,9 @@ struct _PnWebsocketClass
      * cookies.  Most general of the two TLS / header seams — closes
      * both the self-signed and the upgrade-auth gaps in one place.
      *
+     * The node may be removed while the handshake is under way: connect
+     * handlers that use @self with g_signal_connect_object().
+     *
      * The default implementation is a no-op.  Always main-thread.
      */
     void (*prepare_message) (PnWebsocket *self, SoupMessage *msg);

@@ -105,6 +105,10 @@ typedef struct
      * deferred to constructed() rather than _init() (review C2). */
     guint   restart_idle_id;
 
+    /* Starts the client again after a connection that failed at once, which
+     * libmosquitto does not retry.  Main thread only. */
+    PnMqttRetry *retry;
+
     struct mosquitto *client;
     gboolean          loop_running;
     gboolean          connected;
@@ -610,6 +614,14 @@ on_mqtt_disconnect (
 
     (void) mosq;
 
+    /* After a refused login: on_mqtt_connect has told the reason already,
+     * and this must not replace it with a vaguer one. */
+    if (rc == MOSQ_ERR_CONN_REFUSED)
+    {
+        post_conn_state_on_main (self, ctx->generation, FALSE);
+        return;
+    }
+
     if (rc != 0)
     {
         post_conn_state_on_main_full (self, ctx->generation, FALSE,
@@ -759,6 +771,8 @@ static void
 stop_client (PnMqttSink *self)
 {
     PnMqttSinkPrivate *priv = PRIV (self);
+
+    pn_mqtt_retry_cancel (priv->retry);
 
     /* Tearing the client down before its connect attempt resolved:
      * balance the processing glow opened in restart_client so the
@@ -931,8 +945,21 @@ restart_client (PnMqttSink *self)
                                    pn_mqtt_keepalive_seconds (opts.keepalive));
     if (err != MOSQ_ERR_SUCCESS)
     {
-        report_error (self, "connect to %s:%d failed: %s",
-                      host, port, mosquitto_strerror (err));
+        /* First of all, for the reason may be in errno. */
+        gchar *text = g_strdup_printf ("connect to %s:%d failed: %s",
+                                       host, port, mosquitto_strerror (err));
+
+        /* Try again later, unless the arguments themselves are wrong.  The
+         * failure is reported once, not once for every attempt. */
+        if (err == MOSQ_ERR_INVAL ||
+            pn_mqtt_retry_schedule (priv->retry, host))
+            report_error (self, "%s", text);
+        else
+        {
+            g_free (priv->problem);
+            priv->problem = g_strdup (text);
+        }
+        g_free (text);
         goto fail_destroy;
     }
 
@@ -976,8 +1003,16 @@ restart_client_idle (gpointer data)
     PnMqttSinkPrivate *priv = PRIV (self);
 
     priv->restart_idle_id = 0;
+    /* The settings may be new, so do not make the user wait. */
+    pn_mqtt_retry_reset (priv->retry);
     restart_client (self);
     return G_SOURCE_REMOVE;
+}
+
+static void
+retry_connect (gpointer data)
+{
+    restart_client (PN_MQTT_SINK (data));
 }
 
 static void
@@ -1225,6 +1260,7 @@ pn_mqtt_sink_finalize (GObject *object)
     g_clear_pointer (&priv->client_id,        g_free);
     g_clear_pointer (&priv->broker_identity,  g_free);
     g_clear_pointer (&priv->problem,          g_free);
+    g_clear_pointer (&priv->retry,            pn_mqtt_retry_free);
 
     /* Belt and suspenders: dispose's stop_client already cleared this. */
     g_clear_pointer (&priv->net_ctx,          g_free);
@@ -1424,6 +1460,7 @@ pn_mqtt_sink_init (PnMqttSink *self)
     priv->retain           = FALSE;
     priv->migrate_idle_id  = 0;
     priv->restart_idle_id  = 0;
+    priv->retry            = pn_mqtt_retry_new (retry_connect, self);
     priv->client           = NULL;
     priv->loop_running     = FALSE;
     priv->connected        = FALSE;
