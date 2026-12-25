@@ -1506,3 +1506,14 @@
                delete the last sheet.
     [ ] 107.8.  After 107.4: move the hit tests and the search for a free spot
                out of pn-worksheet.c, so that unit tests can reach them.
+
+[ ] 109. Devices over D-Bus: two faults, found while writing the tests of the
+         interface.
+    [ ] 109.1.  Close destroys the dialog directly, so the provider's close
+               callback never runs. Tasmota stops its MQTT connection there,
+               and the editor may hang without it. Close as the Close button
+               does, and test that the callback runs.
+    [ ] 109.2.  A device that is gone from the list stays selected: after a
+               scan that finds nothing, GetSelected still returns it and
+               SelectDevice on it answers true. Check the removal of a single
+               row too, and test both.
