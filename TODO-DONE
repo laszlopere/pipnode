@@ -4966,3 +4966,12 @@
                scan that finds nothing, GetSelected still returns it and
                SelectDevice on it answers true. Check the removal of a single
                row too, and test both.
+
+[x] 113. Device dialogs: the first scan is queued as an idle call when the
+         dialog opens and is not cancelled when it closes. A dialog closed
+         before that, e.g. by Present and then at once Close over D-Bus, could
+         run the scan on freed memory. Found by reading the code, not
+         reproduced yet.
+    [x] 113.1.  Reproduce it with a Present and a Close sent without waiting in
+               between, cancel the queued scan when the dialog goes away, and
+               test it in test_dbus_devices.py.

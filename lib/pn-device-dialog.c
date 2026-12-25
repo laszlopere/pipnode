@@ -71,6 +71,7 @@ struct _PnDeviceDialog
     gboolean     auto_scan;            /* scan once on open */
     gboolean     auto_select_pending;  /* arm first-row auto-select */
     gboolean     initial_scan_scheduled;
+    guint        initial_scan_id;      /* its idle source, or 0 */
 
     PnDeviceScanFunc      scan_cb;
     gpointer              scan_ud;
@@ -538,6 +539,8 @@ static gboolean
 idle_initial_scan (gpointer user_data)
 {
     PnDeviceDialog *self = user_data;
+
+    self->initial_scan_id = 0;
     trigger_scan (self);
     return G_SOURCE_REMOVE;
 }
@@ -739,7 +742,7 @@ pn_device_dialog_set_auto_scan (PnDeviceDialog *self, gboolean enabled)
     {
         self->initial_scan_scheduled = TRUE;
         self->auto_select_pending    = TRUE;
-        g_idle_add (idle_initial_scan, self);
+        self->initial_scan_id = g_idle_add (idle_initial_scan, self);
     }
 }
 
@@ -1022,6 +1025,17 @@ on_dialog_response (GtkDialog *dialog, gint response_id, gpointer user_data)
     gtk_widget_destroy (GTK_WIDGET (dialog));
 }
 
+/* The dialog goes away, by whatever path: an initial scan still queued
+ * must not run on it. */
+static void
+on_dialog_destroy (GtkWidget *dialog, gpointer user_data)
+{
+    PnDeviceDialog *self = user_data;
+
+    (void) dialog;
+    g_clear_handle_id (&self->initial_scan_id, g_source_remove);
+}
+
 PnDeviceDialog *
 pn_device_dialog_new (GtkWindow           *parent,
                       const gchar         *title,
@@ -1043,6 +1057,8 @@ pn_device_dialog_new (GtkWindow           *parent,
     gtk_window_set_modal (GTK_WINDOW (dialog), FALSE);
     g_signal_connect (dialog, "response",
                       G_CALLBACK (on_dialog_response), self);
+    g_signal_connect (dialog, "destroy",
+                      G_CALLBACK (on_dialog_destroy), self);
     self->dialog = dialog;
 
     content = gtk_dialog_get_content_area (GTK_DIALOG (dialog));

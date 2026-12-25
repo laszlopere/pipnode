@@ -31,9 +31,12 @@ import time
 
 import pnisolate  # noqa: F401  (before gi: sets the environment)
 
+from gi.repository import Gio, GLib  # noqa: E402
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from pndbus import PipnodeEditor, PipnodeError  # noqa: E402
+from pndbus import (DEVICES_IFACE, PipnodeEditor,  # noqa: E402
+                    PipnodeError)
 
 
 ROOT       = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -256,11 +259,45 @@ def check_close(ed: PipnodeEditor) -> None:
     expect("Close", ed.close_device_dialog("testdevice"), True)
 
 
+def check_close_at_once(ed: PipnodeEditor) -> None:
+    """Closed before its first scan has begun, a dialog scans no more."""
+    replies = []
+
+    def on_reply(bus, result, method):
+        try:
+            replies.append((method, bus.call_finish(result).unpack()[0]))
+        except GLib.Error as e:
+            replies.append((method, e.message))
+
+    # Sent without waiting, so that the editor has the Close at hand when it
+    # is done with the Present.  Many, as it may still get to scan between.
+    want = [("Present", True), ("Close", True)] * 20
+    for method, _ in want:
+        ed._bus.call(ed.bus_name, ed.object_path, DEVICES_IFACE, method,
+                     GLib.Variant("(s)", ("testdevice",)), None,
+                     Gio.DBusCallFlags.NONE, 5000, None, on_reply, method)
+    deadline = time.monotonic() + 10.0
+    while len(replies) < len(want) and time.monotonic() < deadline:
+        ed.pump(0.05)
+    expect("replies to Present and Close sent at once", replies, want)
+
+    # The editor is alive, and a dialog left open scans as ever.
+    ed.pump(0.3)
+    expect("editor exit code", ed._proc.poll(), None)
+    expect_not_open(ed, "testdevice")
+    expect("Present", ed.present_device_dialog("testdevice"), True)
+    wait_for_scan(ed, 1)
+    expect("Close", ed.close_device_dialog("testdevice"), True)
+
+
 def run_test() -> None:
     if not os.path.isdir(PLUGIN_DIR):
         fail(f"plugin directory does not exist: {PLUGIN_DIR}\n"
              f"(build it with make first)")
     os.environ["PIPNODE_PLUGIN_PATH"] = PLUGIN_DIR
+    # Freed memory is overwritten, so that using it does not go unnoticed.
+    os.environ["G_SLICE"]         = "always-malloc"
+    os.environ["MALLOC_PERTURB_"] = "85"
 
     with PipnodeEditor.launch() as ed:
         ed.subscribe()
@@ -271,6 +308,7 @@ def run_test() -> None:
         check_detail(ed)
         check_plain(ed)
         check_close(ed)
+        check_close_at_once(ed)
 
     print("PASS: all methods of the Devices interface work on a made-up "
           "provider, and DevicesChanged follows its dialog.")
