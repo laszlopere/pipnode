@@ -1427,6 +1427,10 @@
                types; < and > on values that are not numbers give false, not
                null; invalid forms such as a.{}, foo.[0] and "to_string"(@)
                are accepted; '\\' gives one backslash, the suite expects two.
+    [ ] 103.15. NaN and huge numbers are converted to an integer without a check
+               that they fit, which gives a meaningless result: the value and
+               the time zone in Digital Clock and Analog Clock, the value in
+               Countdown and Deadline, the weather code in Weather Report.
 
 [ ] 104. Bundled plugins: wrong target host, an open receiver, image errors, and
          hardly any test of what the nodes do. From the unit test review of
