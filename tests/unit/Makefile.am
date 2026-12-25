@@ -188,6 +188,7 @@ check_PROGRAMS = \
 	test-pn-tasmota-status-request \
 	test-pn-tasmota-switch \
 	test-pn-ambient \
+	test-pn-remote-sensors \
 	test-pn-connections \
 	test-pn-ping \
 	test-pn-dns \
@@ -460,6 +461,9 @@ test_pn_tasmota_switch_SOURCES = test-pn-tasmota-switch.c pntest.c pntest.h \
 # host-monitoring nodes: compile the node .c directly (their parse seams
 # live in the loadable module, not libpipnode-core).
 test_pn_ambient_SOURCES       = test-pn-ambient.c       pntest.c pntest.h \
+	$(top_srcdir)/plugins/host-monitoring/pn-ambient.c
+test_pn_remote_sensors_SOURCES = test-pn-remote-sensors.c pntest.c pntest.h \
+	$(top_srcdir)/plugins/host-monitoring/pn-temp.c \
 	$(top_srcdir)/plugins/host-monitoring/pn-ambient.c
 test_pn_connections_SOURCES   = test-pn-connections.c   pntest.c pntest.h \
 	$(top_srcdir)/plugins/host-monitoring/pn-connections.c

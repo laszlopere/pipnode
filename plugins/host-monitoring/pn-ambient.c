@@ -432,7 +432,7 @@ sample_local (
     "      lf=\"$d${base}_label\"; "                                      \
     "      if [ -r \"$lf\" ]; then l=$(tr -d '|\\n' <\"$lf\"); "          \
     "      else l=\"$base\"; fi; "                                        \
-    "      v=$(cat \"$f\"); "                                             \
+    "      v=$(cat \"$f\") || continue; "                                 \
     "      printf '%s|%s|%s\\n' \"$n\" \"$l\" \"$v\"; "                   \
     "    done; "                                                          \
     "  done; "                                                            \
@@ -451,7 +451,7 @@ sample_local (
     "      *) continue ;; "                                               \
     "    esac; "                                                          \
     "    [ -r \"${d}temp\" ] || continue; "                               \
-    "    v=$(cat \"${d}temp\"); "                                         \
+    "    v=$(cat \"${d}temp\") || continue; "                             \
     "    z=$(basename \"$d\"); "                                          \
     "    safe=$(printf '%s' \"$t\" | tr -d '|\\n'); "                     \
     "    printf '%s|%s|%s\\n' \"$safe\" \"$z\" \"$v\"; "                  \
@@ -467,12 +467,11 @@ sample_ssh (
         gchar           **out_stderr,
         GError          **error)
 {
-    /* The remote command is `sh -c <script>` as three argv words; ssh
-     * joins them with spaces on the wire and the remote shell un-quotes
-     * them back, so the script is passed verbatim with no local shell
-     * re-parse (the old command-line path g_shell_quote'd it only to
-     * survive GLib's parser, which g_spawn_sync no longer runs). */
-    const gchar *base_argv[] = { "sh", "-c", PN_AMBIENT_REMOTE_SH, NULL };
+    /* ssh joins its command words with spaces and the login shell of the
+     * remote user parses the result, so the script has to be quoted to
+     * reach `sh -c` as one word. */
+    gchar       *script      = g_shell_quote (PN_AMBIENT_REMOTE_SH);
+    const gchar *base_argv[] = { "sh", "-c", script, NULL };
     gchar      **argv;
     gint         exit_status = 0;
     gboolean     spawned;
@@ -492,6 +491,7 @@ sample_ssh (
         ok = g_spawn_check_wait_status (exit_status, error);
 
     g_strfreev (argv);
+    g_free (script);
 
     return ok;
 }
