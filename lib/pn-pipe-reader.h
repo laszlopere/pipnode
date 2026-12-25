@@ -36,6 +36,9 @@ G_BEGIN_DECLS
 /*      re-emitted with this node as its source.  A line that is not   */
 /*      valid JSON emits a success=FALSE message saying so.            */
 /*                                                                     */
+/*  In both formats a line that is not valid UTF-8 emits a             */
+/*  success=FALSE message instead.                                     */
+/*                                                                     */
 /*  Nothing ever blocks: the FIFO is opened O_NONBLOCK and read from a */
 /*  main-loop fd watch.  The node also holds a write end of its own    */
 /*  pipe open, so writers may come and go without the reader seeing    */

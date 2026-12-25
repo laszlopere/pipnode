@@ -94,11 +94,20 @@ line_value (const gchar *text)
     return v;
 }
 
+/* Emit one line: the @len bytes at @text, with a zero byte after them. */
 static void
-emit_line (PnPipeReader *self, const gchar *text)
+emit_line (PnPipeReader *self, const gchar *text, gsize len)
 {
     PnNode    *node = PN_NODE (self);
     PnMessage *msg;
+
+    /* Any program may write to the pipe, but the strings of a message are
+     * UTF-8.  Rejects a zero byte within the line too. */
+    if (!g_utf8_validate (text, (gssize) len, NULL))
+    {
+        emit_failure (self, "Pipe Reader: the line is not valid UTF-8 text.");
+        return;
+    }
 
     if (self->format == PN_PIPE_FORMAT_JSON)
     {
@@ -140,6 +149,26 @@ emit_line (PnPipeReader *self, const gchar *text)
     g_object_unref (msg);
 }
 
+/* How many of the @len bytes at @text to flush, so that a character whose
+ * last bytes have not arrived yet is not cut in two. */
+static gsize
+flush_length (const gchar *text, gsize len)
+{
+    gsize back;
+
+    for (back = 1; back <= 3 && back < len; back++)
+    {
+        const gchar *p = text + len - back;
+
+        if (((guchar) *p & 0xC0) == 0x80)
+            continue;                     /* inside a character: go on back */
+        if (g_utf8_get_char_validated (p, (gssize) back) == (gunichar) -2)
+            return len - back;
+        break;
+    }
+    return len;
+}
+
 /* Emit every complete line in self->line and keep the unterminated tail. */
 static void
 drain_lines (PnPipeReader *self)
@@ -148,6 +177,7 @@ drain_lines (PnPipeReader *self)
     gchar *last_nl;
     gchar *complete;
     gchar *cursor;
+    gchar *end;
     gsize  i;
 
     last_nl = NULL;
@@ -164,9 +194,13 @@ drain_lines (PnPipeReader *self)
         /* Never hold an unbounded unterminated line: flush it as is. */
         if (self->line->len >= PN_PIPE_MAX_BUFFER)
         {
-            complete = g_string_free (self->line, FALSE);
-            self->line = g_string_new (NULL);
-            emit_line (self, complete);
+            gsize n = flush_length (self->line->str, self->line->len);
+
+            complete = g_malloc (n + 1);
+            memcpy (complete, self->line->str, n);
+            complete[n] = '\0';
+            g_string_erase (self->line, 0, (gssize) n);
+            emit_line (self, complete, n);
             g_free (complete);
         }
         return;
@@ -175,22 +209,24 @@ drain_lines (PnPipeReader *self)
     /* Take the complete lines out of the buffer before emitting, so a
      * downstream handler that closes or reconfigures this node cannot
      * pull the bytes from under the loop. */
-    complete = g_strndup (self->line->str, last_nl - self->line->str);
+    complete = g_malloc ((last_nl - self->line->str) + 1);
+    memcpy (complete, self->line->str, last_nl - self->line->str);
+    end  = complete + (last_nl - self->line->str);
+    *end = '\0';
     g_string_erase (self->line, 0, (last_nl - self->line->str) + 1);
 
     cursor = complete;
     for (;;)
     {
-        gchar *nl  = strchr (cursor, '\n');
-        gsize  len;
+        /* By length, not as strings: a zero byte must not hide the rest. */
+        gchar *nl  = memchr (cursor, '\n', end - cursor);
+        gsize  len = (nl != NULL ? nl : end) - cursor;
 
-        if (nl != NULL)
-            *nl = '\0';
-        len = strlen (cursor);
         if (len > 0 && cursor[len - 1] == '\r')
-            cursor[len - 1] = '\0';
+            len--;
+        cursor[len] = '\0';
 
-        emit_line (self, cursor);
+        emit_line (self, cursor, len);
 
         /* Stop when a handler closed or reopened the pipe. */
         if (nl == NULL || self->rd_fd != fd)

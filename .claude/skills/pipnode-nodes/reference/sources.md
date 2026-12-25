@@ -514,7 +514,7 @@ Pipe Writer. Use MQTT Source instead when the producer is on another host.
 
 **Emits** — One message per line, from a main-loop `g_unix_fd_add` watch
 (`on_readable`, `lib/pn-pipe-reader.c:228`). Failures (cannot create/open,
-invalid JSON line, read error) emit `success = false` with the reason in
+invalid JSON line, line that is not UTF-8, read error) emit `success = false` with the reason in
 `output`, and open failures also set `has_error`.
 
 **Gotchas** — Never blocks: opened `O_RDONLY|O_NONBLOCK`, and the node holds
@@ -523,5 +523,5 @@ EOF/POLLHUP (which would spin the watch) — writers can come and go freely. The
 open runs from an idle after construction / path change (properties load after
 `constructed()`, wires later), so `pn_pipe_reader_is_open()` is FALSE until the
 main loop turns. A trailing `\r` is stripped; an unterminated line longer
-than 1 MiB (`PN_PIPE_MAX_BUFFER`) is flushed as is. At most 16 × 64 KiB is read
+than 1 MiB (`PN_PIPE_MAX_BUFFER`) is flushed as is (never in the middle of a character). At most 16 × 64 KiB is read
 per wakeup. Starts red (no path). `fa-sign-in` icon (FontAwesome 4.7).

@@ -244,6 +244,21 @@ default_emit_message (
 /*  re-implementing the transport boilerplate.                        */
 /* ------------------------------------------------------------------ */
 
+/** The response as text for the emit_message vfunc.  Everything from there
+ *  on (message, widgets, saved files) takes strings to be UTF-8, so a
+ *  response that is not, such as an image, is replaced with a line that says
+ *  so.  A zero byte would cut the string short, and counts as invalid. */
+static gchar *
+response_text (const gchar *data, gsize len)
+{
+    if (data == NULL || len == 0)
+        return g_strdup ("");
+    if (!g_utf8_validate (data, (gssize) len, NULL))
+        return g_strdup_printf ("The response is not valid UTF-8 text "
+                                "(%" G_GSIZE_FORMAT " bytes).", len);
+    return g_strndup (data, len);
+}
+
 static void
 pn_http_trigger (PnAutoTrigger *trigger)
 {
@@ -305,7 +320,7 @@ pn_http_trigger (PnAutoTrigger *trigger)
     {
         gsize        len  = 0;
         const gchar *data = g_bytes_get_data (bytes, &len);
-        gchar       *body = g_strndup (data ? data : "", len);
+        gchar       *body = response_text (data, len);
         gint         http_status = (gint) soup_message_get_status (msg);
 
         klass->emit_message (self, TRUE, http_status, body, NULL);

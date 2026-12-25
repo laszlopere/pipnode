@@ -83,6 +83,12 @@ When the pipe cannot be created or opened, the node turns red and
 emits a <code>success</code>&nbsp;=&nbsp;<code>false</code> message
 whose <code>output</code> says why.
 </p>
+<p>
+Lines must be UTF-8 text. For a line that is not, such as binary data or
+text in an older encoding, the node emits a
+<code>success</code>&nbsp;=&nbsp;<code>false</code> message that says so,
+and goes on with the next line.
+</p>
 
 </body>
 </html>

@@ -24,7 +24,9 @@
 #endif
 
 #include "pntest.h"
-#include "pn-http.h"
+
+/* The node's translation unit, for its static helpers. */
+#include "pn-http.c"
 
 static PnMessage *g_captured;   /* last message emitted (owned) */
 static guint      g_emits;
@@ -144,6 +146,39 @@ test_response_body (void)
     free_http (self);
 }
 
+/* What becomes of the bytes of a response: UTF-8 passes unchanged, and
+ * anything else becomes a line that says so. */
+static void
+test_response_text (void)
+{
+    static const struct
+    {
+        const gchar *data;
+        gsize        len;
+        const gchar *text;
+    } cases[] = {
+        { NULL,                   0, "" },
+        { "",                     0, "" },
+        { "plain",                5, "plain" },
+        { "caf\xc3\xa9 \xe2\x82\xac", 9, "caf\xc3\xa9 \xe2\x82\xac" },
+        /* Only @len bytes belong to the response. */
+        { "plain\xff",            5, "plain" },
+        /* Latin-1, a character cut short, a zero byte. */
+        { "caf\xe9",    4, "The response is not valid UTF-8 text (4 bytes)." },
+        { "\xe2\x82",   2, "The response is not valid UTF-8 text (2 bytes)." },
+        { "a\0b",       3, "The response is not valid UTF-8 text (3 bytes)." },
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        gchar *text = response_text (cases[i].data, cases[i].len);
+
+        PN_CHECK_CMPSTR (text, ==, cases[i].text);
+        g_free (text);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -152,5 +187,6 @@ main (int argc, char **argv)
     pn_test_add ("refused_connection", test_refused_connection);
     pn_test_add ("unknown_reason",     test_unknown_reason);
     pn_test_add ("response_body",      test_response_body);
+    pn_test_add ("response_text",      test_response_text);
     return pn_test_run ();
 }

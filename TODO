@@ -1471,7 +1471,7 @@
     [x] 105.2.  A refused connection or an invalid URL gives a failure message
                with an empty "output" (default_emit_message in pn-http.c).
                The Meshtastic node sets only "error", never "output".
-    [ ] 105.3.  Check HTTP bodies and pipe lines for invalid UTF-8, as MQTT
+    [x] 105.3.  Check HTTP bodies and pipe lines for invalid UTF-8, as MQTT
                does.
     [ ] 105.4.  Unit tests of pn-http and Weather with canned replies: refused
                connection, 404, 429, empty, not JSON, invalid UTF-8.

@@ -278,6 +278,111 @@ test_json_messages (void)
 }
 
 static void
+write_bytes (gint fd, const gchar *data, gsize len)
+{
+    PN_CHECK_CMPINT (write (fd, data, len), ==, (gssize) len);
+}
+
+/* A line that is not UTF-8 is a failure message, in either format, and the
+ * lines around it are not affected: not even by a zero byte. */
+static void
+test_invalid_utf8 (void)
+{
+    static const gchar text[] = "caf\xc3\xa9\ncaf\xe9\na\0b\r\nlast\n";
+    static const gchar json[] = "{\"output\":\"caf\xe9\"}\n"
+                                "{\"output\":\"ok\"}\n";
+    Fixture f;
+    gint    fd;
+    guint   i;
+
+    fixture_setup (&f, PN_PIPE_FORMAT_OUTPUT);
+    PN_CHECK (spin_until (reader_open_cb, f.node));
+    fd = open (f.path, O_WRONLY | O_NONBLOCK);
+    write_bytes (fd, text, sizeof text - 1);
+    PN_CHECK (wait_messages (&f.rec, 4));
+    PN_CHECK_CMPSTR (pn_test_str (nth (&f.rec, 0), "output"), ==,
+                     "caf\xc3\xa9");
+    for (i = 1; i <= 2; i++)
+    {
+        PN_CHECK_FALSE (pn_test_bool (nth (&f.rec, i), "success"));
+        PN_CHECK_CMPSTR (pn_test_str (nth (&f.rec, i), "output"), ==,
+                         "Pipe Reader: the line is not valid UTF-8 text.");
+    }
+    PN_CHECK_CMPSTR (pn_test_str (nth (&f.rec, 3), "output"), ==, "last");
+    PN_CHECK (pn_test_bool (nth (&f.rec, 3), "success"));
+    close (fd);
+    fixture_teardown (&f);
+
+    fixture_setup (&f, PN_PIPE_FORMAT_JSON);
+    PN_CHECK (spin_until (reader_open_cb, f.node));
+    fd = open (f.path, O_WRONLY | O_NONBLOCK);
+    write_bytes (fd, json, sizeof json - 1);
+    PN_CHECK (wait_messages (&f.rec, 2));
+    PN_CHECK_FALSE (pn_test_bool (nth (&f.rec, 0), "success"));
+    PN_CHECK_CMPSTR (pn_test_str (nth (&f.rec, 0), "output"), ==,
+                     "Pipe Reader: the line is not valid UTF-8 text.");
+    PN_CHECK_CMPSTR (pn_test_str (nth (&f.rec, 1), "output"), ==, "ok");
+    close (fd);
+    fixture_teardown (&f);
+}
+
+typedef struct { gint fd; const gchar *data; gsize left; } Feed;
+
+/* Write what fits; done when nothing is left. */
+static gboolean
+feed_cb (gpointer data)
+{
+    Feed   *feed = data;
+    gssize  n    = write (feed->fd, feed->data, feed->left);
+
+    if (n > 0)
+    {
+        feed->data += n;
+        feed->left -= n;
+    }
+    return feed->left == 0;
+}
+
+/* A line longer than the buffer is flushed in parts, never in the middle of
+ * a character: the parts are valid and make up the whole. */
+static void
+test_long_line_keeps_characters (void)
+{
+    Fixture  f;
+    Feed     feed;
+    GString *line  = g_string_new ("xx");   /* so that a character spans the limit */
+    GString *whole = g_string_new (NULL);
+    guint    i;
+
+    while (line->len < 2 * PN_PIPE_MAX_BUFFER)
+        g_string_append (line, "\xe2\x82\xac");
+    g_string_append_c (line, '\n');
+
+    fixture_setup (&f, PN_PIPE_FORMAT_OUTPUT);
+    PN_CHECK (spin_until (reader_open_cb, f.node));
+    feed.fd   = open (f.path, O_WRONLY | O_NONBLOCK);
+    feed.data = line->str;
+    feed.left = line->len;
+    PN_CHECK (spin_until (feed_cb, &feed));
+    PN_CHECK (wait_messages (&f.rec, 2));
+    spin_briefly ();
+
+    for (i = 0; i < f.rec.messages->len; i++)
+    {
+        PN_CHECK (pn_test_bool (nth (&f.rec, i), "success"));
+        g_string_append (whole, pn_test_str (nth (&f.rec, i), "output"));
+    }
+    g_string_truncate (line, line->len - 1);
+    PN_CHECK_CMPINT (whole->len, ==, line->len);
+    PN_CHECK (g_string_equal (whole, line));
+
+    close (feed.fd);
+    fixture_teardown (&f);
+    g_string_free (line, TRUE);
+    g_string_free (whole, TRUE);
+}
+
+static void
 test_refuses_regular_file (void)
 {
     gchar    *dir  = g_dir_make_tmp ("pn-pipe-reader-XXXXXX", NULL);
@@ -343,6 +448,9 @@ main (int argc, char **argv)
     pn_test_add ("output_lines",            test_output_lines);
     pn_test_add ("writers_come_and_go",     test_writers_come_and_go);
     pn_test_add ("json_messages",           test_json_messages);
+    pn_test_add ("invalid_utf8",            test_invalid_utf8);
+    pn_test_add ("long_line_keeps_characters",
+                 test_long_line_keeps_characters);
     pn_test_add ("refuses_regular_file",    test_refuses_regular_file);
     pn_test_add ("error_state_tracks_path", test_error_state_tracks_path);
     return pn_test_run ();

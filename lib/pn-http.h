@@ -110,7 +110,8 @@ struct _PnHttpClass
      *               status still counts as @ok; @http_status carries it)
      * @http_status: the HTTP status code, or 0 when no response arrived
      * @body:        (nullable): the response body (never %NULL when @ok,
-     *               but may be the empty string)
+     *               but may be the empty string).  Always valid UTF-8: a
+     *               response that is not is replaced with a line that says so
      * @error:       (nullable): a one-line transport-error description
      *               when !@ok (invalid URL / DNS / connect / timeout),
      *               else %NULL

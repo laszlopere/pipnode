@@ -27,6 +27,12 @@ or error string), and the raw HTTP status. While the URL is empty
 the node enters its red configuration-required state.
 </p>
 <p>
+The reply must be UTF-8 text. For one that is not, such as an image or a
+page in an older encoding, <code>data.output</code> is a line that says so
+instead of the reply; <code>data.success</code> still follows the HTTP
+status.
+</p>
+<p>
 The URL may embed the node variables <code>${nodeclass}</code>,
 <code>${nodename}</code>, and <code>${hostname}</code>, which are
 substituted before each request (for example
