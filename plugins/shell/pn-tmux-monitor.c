@@ -452,11 +452,7 @@ enum_worker (gpointer data)
      * frees the closure (including the strong ref to @self) once the
      * idle runs — or, if the main loop is being torn down, once it
      * is dropped. */
-    g_main_context_invoke_full (NULL,
-                                G_PRIORITY_DEFAULT,
-                                enum_result_deliver,
-                                r,
-                                enum_result_free);
+    pn_node_invoke_on_main (enum_result_deliver, r, enum_result_free);
     return NULL;
 }
 
@@ -836,11 +832,8 @@ tm_poll_sessions_if_empty (PnTmuxMonitor *self)
     g_mutex_unlock (&self->mutex);
 
     if (empty)
-        g_main_context_invoke_full (NULL,
-                                    G_PRIORITY_DEFAULT,
-                                    tm_refresh_sessions_idle,
-                                    g_object_ref (self),
-                                    g_object_unref);
+        pn_node_invoke_on_main (tm_refresh_sessions_idle,
+                                g_object_ref (self), g_object_unref);
 }
 
 static void

@@ -1520,7 +1520,7 @@
 
 [ ] 110. Tests on GitHub: two that fail now and then, so that a failed run does
          not say much. From the runs of 2026-12-25.
-    [ ] 110.1.  test-pn-auto-trigger passed all its checks and then crashed:
+    [x] 110.1.  test-pn-auto-trigger passed all its checks and then crashed:
                "Resource deadlock avoided" in g_thread_join. It looks as if
                the worker thread dropped the last reference to the node, so
                that its dispose waited for the thread it ran on. Find out how,

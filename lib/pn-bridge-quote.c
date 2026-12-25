@@ -214,9 +214,8 @@ bridge_quote_refresh_visual_main (gpointer data)
 static void
 bridge_quote_refresh_visual_async (PnBridgeQuote *self)
 {
-    g_main_context_invoke_full (NULL, G_PRIORITY_DEFAULT,
-                                bridge_quote_refresh_visual_main,
-                                g_object_ref (self), g_object_unref);
+    pn_node_invoke_on_main (bridge_quote_refresh_visual_main,
+                            g_object_ref (self), g_object_unref);
 }
 
 /** Worker-thread success path: store the new quote, its derived rate and

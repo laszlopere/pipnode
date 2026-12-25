@@ -242,11 +242,7 @@ pn_auto_trigger_emit_on_main (
     c->node    = g_object_ref (PN_NODE (self));
     c->message = message;  /* transfer */
 
-    g_main_context_invoke_full (NULL,
-                                G_PRIORITY_DEFAULT,
-                                emit_on_main_trampoline,
-                                c,
-                                emit_closure_free);
+    pn_node_invoke_on_main (emit_on_main_trampoline, c, emit_closure_free);
 }
 
 /* ------------------------------------------------------------------ */
@@ -326,11 +322,7 @@ pn_auto_trigger_log_on_main (
     c->level = level;
     c->text  = text;  /* transfer */
 
-    g_main_context_invoke_full (NULL,
-                                G_PRIORITY_DEFAULT,
-                                log_on_main_trampoline,
-                                c,
-                                log_closure_free);
+    pn_node_invoke_on_main (log_on_main_trampoline, c, log_closure_free);
 }
 
 /* ------------------------------------------------------------------ */

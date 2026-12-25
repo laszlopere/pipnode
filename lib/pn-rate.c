@@ -384,9 +384,8 @@ rate_refresh_visual_main (gpointer data)
 static void
 rate_refresh_visual_async (PnRate *self)
 {
-    g_main_context_invoke_full (NULL, G_PRIORITY_DEFAULT,
-                                rate_refresh_visual_main,
-                                g_object_ref (self), g_object_unref);
+    pn_node_invoke_on_main (rate_refresh_visual_main,
+                            g_object_ref (self), g_object_unref);
 }
 
 /** Worker-thread success path: store the new rate, timestamp and an

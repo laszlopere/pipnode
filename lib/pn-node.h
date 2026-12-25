@@ -952,6 +952,24 @@ void            pn_node_set_error      (PnNode *self, const gchar *text);
 void            pn_node_forget_loop    (PnNode *self);
 
 /**
+ * pn_node_invoke_on_main:
+ * @func: the function to run on the main thread
+ * @data: (transfer full): its argument
+ * @notify: (nullable): releases @data once @func has run
+ *
+ * Runs @func, and then @notify, on the thread of the main loop: at once if
+ * that is the calling thread, otherwise as soon as the loop gets to it.
+ * For the worker threads of nodes, which must not use
+ * g_main_context_invoke_full() for this: while no main loop runs (a
+ * worksheet still loading, or closing) that calls both on the worker
+ * itself.  If @notify then drops the last reference to the node, its
+ * dispose waits for the thread it runs on.  Safe to call from any thread.
+ */
+void            pn_node_invoke_on_main   (GSourceFunc    func,
+                                          gpointer       data,
+                                          GDestroyNotify notify);
+
+/**
  * pn_node_processing_begin:
  * @self: the node
  *

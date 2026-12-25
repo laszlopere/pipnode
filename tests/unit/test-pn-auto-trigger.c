@@ -275,6 +275,50 @@ test_not_periodic (void)
     g_object_unref (node);
 }
 
+/* Runs on whichever thread delivers the message. */
+static void
+on_emit_note_thread (PnNode *node, PnMessage *message, gpointer user_data)
+{
+    (void) node;
+    (void) message;
+    g_atomic_pointer_set ((GThread **) user_data, g_thread_self ());
+}
+
+/* While no thread runs the main loop (a worksheet still loading, or closing)
+ * the worker must leave its messages for the main thread, not deliver them
+ * itself: it would then also drop the reference that goes with a message,
+ * and if that was the last one, dispose would join the thread it runs on. */
+static void
+test_worker_leaves_delivery_to_main (void)
+{
+    GThread     *delivered_on = NULL;
+    TestTrigger *node = g_object_new (TEST_TYPE_TRIGGER, NULL);
+    gpointer     weak = node;
+    guint        i;
+
+    g_object_add_weak_pointer (G_OBJECT (node), &weak);
+    pn_auto_trigger_set_periodic (PN_AUTO_TRIGGER (node), FALSE);
+    g_signal_connect (node, "message",
+                      G_CALLBACK (on_emit_note_thread), &delivered_on);
+
+    pn_auto_trigger_kick (PN_AUTO_TRIGGER (node));
+    for (i = 0; i < 3000 && g_atomic_int_get (&node->trigger_calls) < 1; i++)
+        g_usleep (1000);
+    PN_CHECK_CMPINT (g_atomic_int_get (&node->trigger_calls), ==, 1);
+
+    /* Time enough for the worker to deliver, if it wrongly does. */
+    g_usleep (50 * 1000);
+    PN_CHECK (g_atomic_pointer_get (&delivered_on) == NULL);
+
+    /* The waiting message keeps the node; the main thread lets it go. */
+    g_object_unref (node);
+    PN_CHECK (weak != NULL);
+    while (g_main_context_iteration (NULL, FALSE))
+        ;
+    PN_CHECK (g_atomic_pointer_get (&delivered_on) == g_thread_self ());
+    PN_CHECK (weak == NULL);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -286,5 +330,7 @@ main (int argc, char **argv)
     pn_test_add ("period_clamping",       test_period_clamping);
     pn_test_add ("dispose_cancels",       test_dispose_cancels);
     pn_test_add ("not_periodic",          test_not_periodic);
+    pn_test_add ("worker_leaves_delivery_to_main",
+                 test_worker_leaves_delivery_to_main);
     return pn_test_run ();
 }

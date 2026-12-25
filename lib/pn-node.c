@@ -2097,6 +2097,27 @@ pn_node_set_has_error (
 /*  Processing-activity indicator (TODO #42)                           */
 /* ------------------------------------------------------------------ */
 
+void
+pn_node_invoke_on_main (
+        GSourceFunc    func,
+        gpointer       data,
+        GDestroyNotify notify)
+{
+    g_return_if_fail (func != NULL);
+
+    if (g_main_context_is_owner (g_main_context_default ()))
+    {
+        while (func (data) == G_SOURCE_CONTINUE)
+            ;
+        if (notify != NULL)
+            notify (data);
+        return;
+    }
+
+    /* Only queues, and never runs @func here. */
+    g_idle_add_full (G_PRIORITY_DEFAULT, func, data, notify);
+}
+
 /* Minimum time a node stays "visibly busy" after work begins, so even a
  * sub-millisecond unit of work produces a perceptible glow. */
 #define PN_NODE_PROCESSING_MIN_VISIBLE_US (250 * 1000)  /* 250 ms */
@@ -2143,9 +2164,8 @@ pn_node_emit_processing_changed (
     edge = g_new0 (PnProcessingEdge, 1);
     edge->node = g_object_ref (self);
     edge->busy = busy;
-    g_main_context_invoke_full (NULL, G_PRIORITY_DEFAULT,
-                                pn_node_dispatch_processing_changed,
-                                edge, pn_node_free_processing_edge);
+    pn_node_invoke_on_main (pn_node_dispatch_processing_changed,
+                            edge, pn_node_free_processing_edge);
 }
 
 void
