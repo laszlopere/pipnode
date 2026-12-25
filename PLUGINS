@@ -601,10 +601,12 @@ loader does the following in `pn_node_factory_load_plugin()`:
       `G_DEFINE_TYPE`-generated `_get_type` accessors and its
       `pn_node_factory_register` calls.
 
-  6.  Validates the returned `PnPluginInfo`: a NULL return is a
-      failed load; an `abi_version` mismatch is a failed load
-      and the types the plugin already registered are popped
-      back off the factory; an empty `name` is a failed load.
+  6.  Validates the returned `PnPluginInfo`: a NULL return, an
+      `abi_version` mismatch and a missing or empty `name` are
+      failed loads.  The node and profile types the plugin
+      already registered are popped back off the factory, but
+      the .so stays in memory, because its `GType`s cannot be
+      unregistered.
 
   7.  Backfills `PnPluginInfo.name` onto every type the plugin
       registered whose `PnNodeClass.plugin_name` still reads

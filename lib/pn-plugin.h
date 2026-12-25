@@ -220,8 +220,8 @@ typedef struct
  * must export.  Implementations call pn_node_factory_register() for
  * each #PnNode subclass they provide and return a borrowed pointer
  * to a static #PnPluginInfo describing themselves.  Returning %NULL
- * is treated as a failed load and causes the host to unregister the
- * .so without pinning it in memory.
+ * is treated as a failed load: the host takes the types back off the
+ * factory, but keeps the .so in memory, as #GTypes cannot be unregistered.
  */
 typedef const PnPluginInfo *(*PnPluginInitFunc) (PnNodeFactory *factory);
 

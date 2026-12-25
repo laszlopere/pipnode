@@ -221,7 +221,7 @@ GList *pn_node_factory_list_profile_types (PnNodeFactory *self);
  * #GError domain raised by pn_node_factory_load_plugin() and friends
  * when a plugin's .so cannot be opened, the entry point is missing,
  * the declared ABI version does not match, or the entry point
- * returned %NULL.
+ * returned %NULL or a descriptor without a name.
  */
 #define PN_NODE_FACTORY_PLUGIN_ERROR (pn_node_factory_plugin_error_quark ())
 
@@ -232,7 +232,7 @@ typedef enum
     PN_NODE_FACTORY_PLUGIN_ERROR_OPEN,         /* dlopen failed */
     PN_NODE_FACTORY_PLUGIN_ERROR_NO_ENTRY,     /* missing pn_plugin_init */
     PN_NODE_FACTORY_PLUGIN_ERROR_ABI_MISMATCH, /* abi_version != current */
-    PN_NODE_FACTORY_PLUGIN_ERROR_INIT_FAILED,  /* entry returned NULL */
+    PN_NODE_FACTORY_PLUGIN_ERROR_INIT_FAILED,  /* entry returned NULL, or no name */
 } PnNodeFactoryPluginError;
 
 /**
@@ -278,6 +278,9 @@ void pn_node_factory_set_plugin_filter (PnNodeFactory      *self,
  * normal pn_node_factory_lookup() / pn_node_factory_create() paths.
  *
  * Returns %TRUE on success, %FALSE on failure (with @error set).
+ * When a plugin is refused after its pn_plugin_init() has run, the node
+ * and profile types it registered are taken off the factory again, but
+ * the module stays in memory, because its #GTypes cannot be unregistered.
  * Loading the same path twice is a no-op that returns %TRUE — the
  * factory keeps a deduplication set keyed on the resolved canonical
  * path so a plugin discovered via two search directories registers

@@ -1363,7 +1363,7 @@
                (len * 8 overflows in vector_from_base64).
     [x] 102.7.  A huge index in a node's "input-names" exhausts the memory; only
                placeholder nodes are capped.
-    [ ] 102.8.  A plugin with an empty name crashes the process: its node types
+    [x] 102.8.  A plugin with an empty name crashes the process: its node types
                stay registered after the module is closed.
     [x] 102.9.  Saving replaces a symbolic link by a regular file and turns the
                mode 0600 into 0664.

@@ -748,7 +748,7 @@ pn_node_factory_create (PnNodeFactory *self, const gchar *type_name)
 /* ------------------------------------------------------------------ */
 /*  Plugin loading                                                     */
 /*                                                                     */
-/*  Every successfully-loaded module is pinned in memory               */
+/*  Every module whose entry point has run is pinned in memory         */
 /*  (g_module_make_resident) — registered #GType machinery cannot be   */
 /*  un-registered, so the .so must outlive every node instance the    */
 /*  user might still hold on screen.  We deliberately do not keep a    */
@@ -767,6 +767,35 @@ canonicalise_plugin_path (const gchar *path)
      * Falls back to a normalised absolute form when the file is gone
      * by the time we look (g_canonicalize_filename does not stat). */
     return g_canonicalize_filename (path, NULL);
+}
+
+/** Undo what the entry point of a rejected plugin registered: drop the
+ *  node types after the first @n_entries and the profile types after the
+ *  first @n_profile_types, so that nothing of it is offered to the user.
+ *
+ *  The module stays in memory all the same.  The entry point has run, the
+ *  #GTypes it made cannot be un-registered, and GObject would go on calling
+ *  into a module that is closed. */
+static void
+reject_plugin (PnNodeFactory *self,
+               GModule       *module,
+               guint          n_entries,
+               guint          n_profile_types)
+{
+    while (self->entries->len > n_entries)
+    {
+        Entry *e = &g_array_index (self->entries, Entry,
+                                   self->entries->len - 1);
+
+        if (e->klass != NULL)
+            g_type_class_unref (e->klass);
+        g_array_remove_index (self->entries, self->entries->len - 1);
+    }
+
+    if (self->profile_types->len > n_profile_types)
+        g_ptr_array_set_size (self->profile_types, (gint) n_profile_types);
+
+    g_module_make_resident (module);
 }
 
 gboolean
@@ -880,7 +909,8 @@ pn_node_factory_load_plugin (PnNodeFactory *self,
      * info->name afterwards.  This avoids racing the init function
      * (which could legitimately set its own per-class plugin_name). */
     {
-        guint before = self->entries->len;
+        guint before          = self->entries->len;
+        guint before_profiles = self->profile_types->len;
         guint i;
 
         info = init (self);
@@ -891,7 +921,7 @@ pn_node_factory_load_plugin (PnNodeFactory *self,
                          PN_NODE_FACTORY_PLUGIN_ERROR_INIT_FAILED,
                          "plugin \"%s\": %s returned NULL",
                          canonical, PN_PLUGIN_INIT_SYMBOL);
-            g_module_close (module);
+            reject_plugin (self, module, before, before_profiles);
             g_free (canonical);
             return FALSE;
         }
@@ -904,21 +934,7 @@ pn_node_factory_load_plugin (PnNodeFactory *self,
                          "host ABI %d",
                          canonical, info->abi_version,
                          PN_PLUGIN_ABI_VERSION);
-            /* The plugin may already have appended entries to the
-             * registry before realising its ABI was wrong — pop them
-             * back off and release the class refs we acquired so a
-             * stale plugin does not leave half-broken types in the
-             * palette. */
-            while (self->entries->len > before)
-            {
-                Entry *e = &g_array_index (self->entries, Entry,
-                                           self->entries->len - 1);
-                if (e->klass != NULL)
-                    g_type_class_unref (e->klass);
-                g_array_remove_index (self->entries,
-                                      self->entries->len - 1);
-            }
-            g_module_close (module);
+            reject_plugin (self, module, before, before_profiles);
             g_free (canonical);
             return FALSE;
         }
@@ -929,7 +945,7 @@ pn_node_factory_load_plugin (PnNodeFactory *self,
                          PN_NODE_FACTORY_PLUGIN_ERROR_INIT_FAILED,
                          "plugin \"%s\": PnPluginInfo.name is empty",
                          canonical);
-            g_module_close (module);
+            reject_plugin (self, module, before, before_profiles);
             g_free (canonical);
             return FALSE;
         }

@@ -151,6 +151,7 @@ check_PROGRAMS = \
 	test-pn-ssh-profile \
 	test-pn-ssh-build-argv \
 	test-pn-vault \
+	test-pn-plugin-reject \
 	test-pn-secret-scrub \
 	test-pn-http \
 	test-pn-ws \
@@ -227,6 +228,47 @@ test_pn_profile_schema_SOURCES = test-pn-profile-schema.c pntest.c pntest.h
 test_pn_ssh_profile_SOURCES  = test-pn-ssh-profile.c  pntest.c pntest.h
 test_pn_ssh_build_argv_SOURCES = test-pn-ssh-build-argv.c pntest.c pntest.h
 test_pn_vault_SOURCES        = test-pn-vault.c        pntest.c pntest.h
+
+# Plugins that the loader must refuse, one source built once per reason.
+# -rpath makes libtool build a loadable module; they are never installed.
+check_LTLIBRARIES = \
+	fixture_empty_name.la \
+	fixture_null_name.la \
+	fixture_null_info.la \
+	fixture_wrong_abi.la
+
+FIXTURE_CPPFLAGS = $(AM_CPPFLAGS) $(GMODULE_CFLAGS)
+FIXTURE_LDFLAGS  = -module -avoid-version -shared -rpath $(libdir)
+FIXTURE_LIBADD   = $(top_builddir)/lib/libpipnode-core.la
+
+fixture_empty_name_la_SOURCES  = plugin-fixture.c
+fixture_empty_name_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureEmptyName"' -DFIXTURE_NAME='""'
+fixture_empty_name_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_empty_name_la_LIBADD   = $(FIXTURE_LIBADD)
+
+fixture_null_name_la_SOURCES  = plugin-fixture.c
+fixture_null_name_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureNullName"' -DFIXTURE_NAME=NULL
+fixture_null_name_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_null_name_la_LIBADD   = $(FIXTURE_LIBADD)
+
+fixture_null_info_la_SOURCES  = plugin-fixture.c
+fixture_null_info_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureNullInfo"' -DFIXTURE_NULL_INFO
+fixture_null_info_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_null_info_la_LIBADD   = $(FIXTURE_LIBADD)
+
+fixture_wrong_abi_la_SOURCES  = plugin-fixture.c
+fixture_wrong_abi_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureWrongAbi"' -DFIXTURE_ABI=1
+fixture_wrong_abi_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_wrong_abi_la_LIBADD   = $(FIXTURE_LIBADD)
+
+test_pn_plugin_reject_SOURCES  = test-pn-plugin-reject.c pntest.c pntest.h
+test_pn_plugin_reject_CPPFLAGS = $(AM_CPPFLAGS) $(GMODULE_CFLAGS) \
+	-DFIXTURE_DIR='"$(abs_builddir)/.libs"'
+
 test_pn_secret_scrub_SOURCES = test-pn-secret-scrub.c pntest.c pntest.h
 test_pn_http_SOURCES         = test-pn-http.c         pntest.c pntest.h \
 	pncannedsoup.c pncannedsoup.h
