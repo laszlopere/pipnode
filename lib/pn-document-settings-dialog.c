@@ -634,7 +634,8 @@ on_category_selection_changed (GtkTreeSelection *selection,
     if (!gtk_tree_selection_get_selected (selection, &model, &iter))
         return;
     gtk_tree_model_get (model, &iter, COL_PAGE_ID, &page_id, -1);
-    if (page_id != NULL)
+    /* The first row is selected while the dialog is still being built. */
+    if (page_id != NULL && self->stack != NULL)
         gtk_stack_set_visible_child_name (self->stack, page_id);
     g_free (page_id);
 }
@@ -789,6 +790,11 @@ pn_document_settings_dialog_present (GtkWindow *parent, PnFlow *flow)
     {
         dialog = g_object_new (PN_TYPE_DOCUMENT_SETTINGS_DIALOG, NULL);
         dialog->flow = g_object_ref (flow);
+        /* An undo while the dialog is open: a row that went on showing the
+         * undone value would write it back when it loses the focus. */
+        g_signal_connect_object (flow, "globals-replaced",
+                                 G_CALLBACK (rebuild_globals_rows), dialog,
+                                 G_CONNECT_SWAPPED);
         g_object_set_data (G_OBJECT (flow), DIALOG_DATA_KEY, dialog);
     }
 

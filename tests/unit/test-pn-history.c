@@ -619,6 +619,219 @@ test_load_rebuilds (void)
     g_object_unref (flow);
 }
 
+/* ---- through the main loop, as in the editor ---- */
+
+static void
+run_loop (void)
+{
+    while (g_main_context_iteration (NULL, FALSE))
+        ;
+}
+
+typedef void (*EditFunc) (PnFlow *flow, const gchar *uuid);
+
+static void
+set_int_global (PnFlow *flow, const gchar *name, gint64 number)
+{
+    GValue v = G_VALUE_INIT;
+
+    g_value_init (&v, G_TYPE_INT64);
+    g_value_set_int64 (&v, number);
+    pn_flow_set_global (flow, name, &v);
+    g_value_unset (&v);
+}
+
+static void
+edit_set_global (PnFlow *flow, const gchar *uuid)
+{
+    (void) uuid;
+    set_int_global (flow, "new", 7);
+}
+
+static void
+edit_change_global (PnFlow *flow, const gchar *uuid)
+{
+    (void) uuid;
+    set_int_global (flow, "old", 7);
+}
+
+static void
+edit_remove_global (PnFlow *flow, const gchar *uuid)
+{
+    (void) uuid;
+    pn_flow_remove_global (flow, "old");
+}
+
+static void
+edit_add_sheet (PnFlow *flow, const gchar *uuid)
+{
+    (void) uuid;
+    pn_flow_add_sheet (flow, "Three");
+}
+
+static void
+edit_remove_sheet (PnFlow *flow, const gchar *uuid)
+{
+    (void) uuid;
+    pn_flow_remove_sheet (flow, "Two");     /* holds no nodes */
+}
+
+static void
+edit_rename_sheet (PnFlow *flow, const gchar *uuid)
+{
+    (void) uuid;
+    pn_flow_rename_sheet (flow, "Two", "Zwei");
+}
+
+static void
+edit_reorder_sheet (PnFlow *flow, const gchar *uuid)
+{
+    (void) uuid;
+    pn_flow_reorder_sheet (flow, "Two", 0);
+}
+
+static void
+edit_panel_position (PnFlow *flow, const gchar *uuid)
+{
+    pn_flow_set_panel_position (flow, uuid, 30.0, 40.0);
+}
+
+static void
+edit_panel_editor (PnFlow *flow, const gchar *uuid)
+{
+    (void) uuid;
+    pn_flow_set_panel_editor_open (flow, TRUE);
+}
+
+static void
+edit_desktop_position (PnFlow *flow, const gchar *uuid)
+{
+    pn_flow_set_desktop_position (flow, uuid, 30.0, 40.0);
+}
+
+static void
+edit_desktop_size (PnFlow *flow, const gchar *uuid)
+{
+    pn_flow_set_desktop_size (flow, uuid, 300.0, 200.0);
+}
+
+static void
+edit_desktop_editor (PnFlow *flow, const gchar *uuid)
+{
+    (void) uuid;
+    pn_flow_set_desktop_editor_open (flow, TRUE);
+}
+
+/* Every change of the document that is not one of a node or a wire is a step
+ * of its own, and survives an undo and redo of the edit before it.  After a
+ * save, undoing it leaves a modified document. */
+static void
+test_document_edits_recorded (void)
+{
+    static const EditFunc edits[] = {
+        edit_set_global, edit_change_global, edit_remove_global,
+        edit_add_sheet, edit_remove_sheet, edit_rename_sheet,
+        edit_reorder_sheet, edit_panel_position, edit_panel_editor,
+        edit_desktop_position, edit_desktop_size, edit_desktop_editor,
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (edits); i++)
+    {
+        PnHistory *h;
+        PnFlow    *flow = make_history_flow (&h);
+        PnNode    *node = PN_NODE (pn_inject_new ());
+        gchar     *uuid = g_strdup (pn_node_get_uuid (flow_node (flow, 0)));
+        gchar     *before, *after, *now;
+
+        pn_flow_add_sheet (flow, "Two");
+        set_int_global (flow, "old", 1);
+        pn_flow_set_desktop_position (flow, uuid, 1.0, 2.0);
+        run_loop ();
+        pn_history_clear (h);
+
+        pn_flow_add_node (flow, node);
+        g_object_unref (node);
+        run_loop ();
+        before = pn_flow_to_string (flow);
+
+        edits[i] (flow, uuid);
+        run_loop ();
+        after = pn_flow_to_string (flow);
+        PN_CHECK (g_strcmp0 (before, after) != 0);
+        pn_history_mark_saved (h);
+
+        pn_history_undo (h);
+        now = pn_flow_to_string (flow);
+        PN_CHECK_CMPSTR (now, ==, before);
+        PN_CHECK (pn_flow_is_modified (flow));
+        g_free (now);
+
+        pn_history_undo (h);
+        PN_CHECK_CMPINT (flow_node_count (flow), ==, 1);
+        PN_CHECK_FALSE (pn_history_can_undo (h));
+        pn_history_redo (h);
+        pn_history_redo (h);
+        now = pn_flow_to_string (flow);
+        PN_CHECK_CMPSTR (now, ==, after);
+        PN_CHECK_FALSE (pn_flow_is_modified (flow));
+        PN_CHECK_FALSE (pn_history_can_redo (h));
+
+        g_free (now);
+        g_free (after);
+        g_free (before);
+        g_free (uuid);
+        g_object_unref (flow);
+    }
+}
+
+/* The title and the size of the desktop window change with every keystroke:
+ * a run is one step, also when an undo or another edit ends it. */
+static void
+test_typing_is_one_step (void)
+{
+    PnHistory *h;
+    PnFlow    *flow = make_history_flow (&h);
+    gint64     end;
+    guint      commits = 0;
+
+    pn_flow_set_desktop_title (flow, "A");
+    run_loop ();
+    pn_flow_set_desktop_title (flow, "Ab");
+    run_loop ();
+    PN_CHECK_FALSE (pn_history_can_undo (h));
+    PN_CHECK (pn_flow_is_modified (flow));
+
+    pn_history_undo (h);
+    PN_CHECK_CMPSTR (pn_flow_get_desktop_title (flow), ==, "");
+    PN_CHECK_FALSE (pn_history_can_undo (h));
+    pn_history_redo (h);
+    PN_CHECK_CMPSTR (pn_flow_get_desktop_title (flow), ==, "Ab");
+
+    /* A pause ends it. */
+    pn_flow_set_desktop_title (flow, "Abc");
+    g_signal_connect_swapped (h, "changed",
+                              G_CALLBACK (g_atomic_int_inc), &commits);
+    end = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+    while (commits == 0 && g_get_monotonic_time () < end)
+    {
+        run_loop ();
+        g_usleep (5000);
+    }
+    PN_CHECK_CMPINT (commits, ==, 1);
+    pn_flow_set_desktop_window (flow, 500, 400);
+    set_int_global (flow, "g", 1);
+    run_loop ();
+
+    pn_history_undo (h);
+    PN_CHECK_FALSE (flow_has (flow, "\"g\""));
+    PN_CHECK_CMPSTR (pn_flow_get_desktop_title (flow), ==, "Abc");
+    pn_history_undo (h);
+    PN_CHECK_CMPSTR (pn_flow_get_desktop_title (flow), ==, "Ab");
+
+    g_object_unref (flow);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -637,6 +850,8 @@ main (int argc, char **argv)
     pn_test_add ("reorder_restores_order", test_reorder_restores_order);
     pn_test_add ("document_state",        test_document_state);
     pn_test_add ("layout_follows",        test_layout_follows);
+    pn_test_add ("document_edits",        test_document_edits_recorded);
+    pn_test_add ("typing_one_step",       test_typing_is_one_step);
     pn_test_add ("load_rebuilds",         test_load_rebuilds);
     return pn_test_run ();
 }

@@ -36,7 +36,7 @@ typedef struct _PnFlow PnFlow;
 /*  undo does not cost them their connections or what they hold.       */
 /*                                                                     */
 /*  Edits are coalesced two ways.  Discrete mutations (add/delete/wire */
-/*  /paste/globals, even D-Bus) call pn_history_record(), which        */
+/*  /paste/globals/sheets/layouts) call pn_history_record(), which        */
 /*  schedules one idle commit so a burst becomes a single step.        */
 /*  Long-lived interactions (a node drag, a property-dialog session)   */
 /*  bracket themselves with pn_history_freeze()/pn_history_thaw() so    */
@@ -67,6 +67,17 @@ PnHistory *pn_history_new          (PnFlow *flow);
  * document is unchanged versus the baseline.
  */
 void       pn_history_record       (PnHistory *self);
+
+/**
+ * pn_history_record_typing:
+ * @self: the history
+ *
+ * As pn_history_record(), for a value that is written at every keystroke or
+ * spin of its control: the commit waits until the changes have paused, so
+ * that the run becomes one step.  An undo, a save or another kind of edit
+ * does not wait.
+ */
+void       pn_history_record_typing (PnHistory *self);
 
 /**
  * pn_history_freeze:

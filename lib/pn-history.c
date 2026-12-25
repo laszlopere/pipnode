@@ -21,6 +21,9 @@
  * editing session. */
 #define PN_HISTORY_LIMIT 100
 
+/* How long typing has to pause before it is committed as a step. */
+#define PN_HISTORY_TYPING_MS 500
+
 /* ------------------------------------------------------------------ */
 /*  PnHistory                                                          */
 /* ------------------------------------------------------------------ */
@@ -52,6 +55,7 @@ struct _PnHistory
 
     guint      freeze_depth;   /* >0 while a drag / dialog brackets edits */
     guint      idle_id;        /* pending coalesced commit, 0 if none     */
+    gboolean   typing;         /* the pending commit waits for a pause     */
     gboolean   restoring;      /* TRUE while loading a snapshot back       */
 };
 
@@ -195,9 +199,32 @@ pn_history_record (PnHistory *self)
     if (self->restoring || self->freeze_depth > 0)
         return;
     if (self->idle_id != 0)
-        return;
+    {
+        if (!self->typing)
+            return;
+        g_source_remove (self->idle_id);
+    }
 
+    self->typing  = FALSE;
     self->idle_id = g_idle_add (commit_idle, self);
+}
+
+void
+pn_history_record_typing (PnHistory *self)
+{
+    g_return_if_fail (PN_IS_HISTORY (self));
+
+    if (self->restoring || self->freeze_depth > 0)
+        return;
+    if (self->idle_id != 0)
+    {
+        if (!self->typing)
+            return;
+        g_source_remove (self->idle_id);
+    }
+
+    self->typing  = TRUE;
+    self->idle_id = g_timeout_add (PN_HISTORY_TYPING_MS, commit_idle, self);
 }
 
 void

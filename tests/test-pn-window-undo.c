@@ -36,6 +36,7 @@
 #include "unit/pntest.h"
 #include "pn-comment.h"
 #include "pn-delay.h"
+#include "pn-document-settings-dialog.h"
 #include "pn-flow.h"
 #include "pn-history.h"
 #include "pn-inverter.h"
@@ -676,6 +677,85 @@ test_dialog_unchanged (void)
     teardown (&f);
 }
 
+static gboolean
+is_entry_of (GtkWidget *widget, gconstpointer text)
+{
+    return GTK_IS_ENTRY (widget) &&
+           g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (widget)), text) == 0;
+}
+
+static void
+set_text_global (Fixture *f, const gchar *text)
+{
+    GValue v = G_VALUE_INIT;
+
+    g_value_init (&v, G_TYPE_STRING);
+    g_value_set_string (&v, text);
+    pn_flow_set_global (f->flow, "place", &v);
+    g_value_unset (&v);
+    settle ();
+}
+
+/* The document settings stay open during an undo, and must show the value
+ * that is back: a stale one would be written again. */
+static void
+test_settings_dialog (void)
+{
+    Fixture    f;
+    GtkWidget *dialog = NULL;
+    GtkWidget *entry;
+    GList     *tops, *l;
+    gchar     *before;
+    gboolean   handled;
+
+    setup (&f);
+    set_text_global (&f, "first");
+    pn_history_clear (pn_flow_get_history (f.flow));
+    before = pn_flow_to_string (f.flow);
+
+    pn_document_settings_dialog_present (GTK_WINDOW (f.win), f.flow);
+    settle ();
+    tops = gtk_window_list_toplevels ();
+    for (l = tops; l != NULL; l = l->next)
+        if (PN_IS_DOCUMENT_SETTINGS_DIALOG (l->data))
+            dialog = l->data;
+    g_list_free (tops);
+    if (dialog == NULL)
+        g_error ("no document settings");
+
+    entry = find_widget (dialog, is_entry_of, "first");
+    PN_CHECK (entry != NULL);
+    if (entry != NULL)
+    {
+        gtk_entry_set_text (GTK_ENTRY (entry), "second");
+        g_signal_emit_by_name (entry, "activate");
+        settle ();
+    }
+    check_items (&f, TRUE, FALSE);
+
+    choose_item (&f, "_Undo");
+    PN_CHECK (find_widget (dialog, is_entry_of, "second") == NULL);
+    entry = find_widget (dialog, is_entry_of, "first");
+    PN_CHECK (entry != NULL);
+    if (entry != NULL)
+    {
+        GdkEvent *event = gdk_event_new (GDK_FOCUS_CHANGE);
+
+        event->focus_change.window =
+                g_object_ref (gtk_widget_get_window (entry));
+        g_signal_emit_by_name (entry, "focus-out-event", event, &handled);
+        gdk_event_free (event);
+        settle ();
+    }
+    check_items (&f, FALSE, TRUE);
+
+    choose_item (&f, "_Redo");
+    check_one_step (&f, before);
+
+    gtk_widget_destroy (dialog);
+    teardown (&f);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -698,5 +778,6 @@ main (int argc, char **argv)
     pn_test_add ("resize_corner",    test_resize_corner);
     pn_test_add ("dialog",           test_dialog);
     pn_test_add ("dialog_unchanged", test_dialog_unchanged);
+    pn_test_add ("settings_dialog",  test_settings_dialog);
     return pn_test_run ();
 }

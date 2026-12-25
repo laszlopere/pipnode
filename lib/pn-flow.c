@@ -159,6 +159,7 @@ enum {
     SIG_DESKTOP_EDITOR_VISIBLE,
     SIG_DESKTOP_LAYOUT_CHANGED,
     SIG_LOAD_PROBLEMS,
+    SIG_GLOBALS_REPLACED,
     N_SIGNALS,
 };
 
@@ -421,6 +422,16 @@ on_store_changed_mark_modified (gpointer user_data)
         pn_history_record (self->history);
 }
 
+/* The same for a value that changes with every keystroke or spin: the whole
+ * run becomes one undo step. */
+static void
+mark_modified_typing (PnFlow *self)
+{
+    pn_flow_set_modified (self, TRUE);
+    if (!self->loading && self->history != NULL)
+        pn_history_record_typing (self->history);
+}
+
 /* ------------------------------------------------------------------ */
 /*  Document globals                                                   */
 /* ------------------------------------------------------------------ */
@@ -559,10 +570,10 @@ pn_flow_set_global (PnFlow *self, const gchar *name, const GValue *value)
     }
     g_mutex_unlock (&self->globals_mutex);
 
-    /* Emit outside the lock: pn_flow_set_modified runs handlers (the
+    /* Emit outside the lock: marking the change runs handlers (the
      * window's Save UI) that have no business contending for it. */
     if (changed)
-        pn_flow_set_modified (self, TRUE);
+        on_store_changed_mark_modified (self);
 }
 
 void
@@ -578,7 +589,7 @@ pn_flow_remove_global (PnFlow *self, const gchar *name)
     g_mutex_unlock (&self->globals_mutex);
 
     if (changed)
-        pn_flow_set_modified (self, TRUE);
+        on_store_changed_mark_modified (self);
 }
 
 /* ------------------------------------------------------------------ */
@@ -856,7 +867,7 @@ pn_flow_set_panel_position (PnFlow      *self,
         return;                 /* unchanged — keep the document clean */
 
     g_signal_emit (self, signals[SIG_PANEL_LAYOUT_CHANGED], 0);
-    pn_flow_set_modified (self, TRUE);
+    on_store_changed_mark_modified (self);
 }
 
 /* Every UUID with a stored panel placement, as freshly-allocated strings
@@ -896,7 +907,7 @@ pn_flow_set_panel_editor_open (PnFlow *self, gboolean open)
      * layout.  pn_flow_clear still empties it when the whole document goes. */
 
     g_signal_emit (self, signals[SIG_PANEL_EDITOR_VISIBLE], 0, open);
-    pn_flow_set_modified (self, TRUE);
+    on_store_changed_mark_modified (self);
 }
 
 /* ------------------------------------------------------------------ */
@@ -928,7 +939,7 @@ pn_flow_set_desktop_position (PnFlow      *self,
         return;                 /* unchanged — keep the document clean */
 
     g_signal_emit (self, signals[SIG_DESKTOP_LAYOUT_CHANGED], 0);
-    pn_flow_set_modified (self, TRUE);
+    on_store_changed_mark_modified (self);
 }
 
 GList *
@@ -964,7 +975,7 @@ pn_flow_set_desktop_size (PnFlow      *self,
         return;                 /* unchanged — keep the document clean */
 
     g_signal_emit (self, signals[SIG_DESKTOP_LAYOUT_CHANGED], 0);
-    pn_flow_set_modified (self, TRUE);
+    on_store_changed_mark_modified (self);
 }
 
 gboolean
@@ -990,7 +1001,7 @@ pn_flow_set_desktop_editor_open (PnFlow *self, gboolean open)
      * them. */
 
     g_signal_emit (self, signals[SIG_DESKTOP_EDITOR_VISIBLE], 0, open);
-    pn_flow_set_modified (self, TRUE);
+    on_store_changed_mark_modified (self);
 }
 
 void
@@ -1023,7 +1034,7 @@ pn_flow_set_desktop_window (PnFlow *self,
     self->desktop_height = height;
 
     g_signal_emit (self, signals[SIG_DESKTOP_LAYOUT_CHANGED], 0);
-    pn_flow_set_modified (self, TRUE);
+    mark_modified_typing (self);
 }
 
 const gchar *
@@ -1048,7 +1059,7 @@ pn_flow_set_desktop_title (PnFlow *self, const gchar *title)
     self->desktop_title = g_strdup (title);
 
     g_signal_emit (self, signals[SIG_DESKTOP_LAYOUT_CHANGED], 0);
-    pn_flow_set_modified (self, TRUE);
+    mark_modified_typing (self);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2559,6 +2570,8 @@ pn_flow_clear (PnFlow *self)
         g_signal_emit (self, signals[SIG_MODIFIED_CHANGED], 0, FALSE);
     }
 
+    g_signal_emit (self, signals[SIG_GLOBALS_REPLACED], 0);
+
     /* Reset the undo history to this empty slate (File→New).  A load
      * runs pn_flow_clear as its first step then repopulates; that path
      * re-baselines again at the end, so resetting here is harmless for
@@ -2665,7 +2678,7 @@ pn_flow_add_sheet (PnFlow *self, const gchar *name)
      * mid-emit. */
     g_signal_emit (self, signals[SIG_SHEET_ADDED], 0,
                    (const gchar *) self->sheets->pdata[self->sheets->len - 1]);
-    pn_flow_set_modified (self, TRUE);
+    on_store_changed_mark_modified (self);
 
     g_free (minted);
     return TRUE;
@@ -2724,7 +2737,7 @@ pn_flow_remove_sheet (PnFlow *self, const gchar *name)
     }
 
     g_signal_emit (self, signals[SIG_SHEET_REMOVED], 0, removed_name);
-    pn_flow_set_modified (self, TRUE);
+    on_store_changed_mark_modified (self);
     g_free (removed_name);
     return TRUE;
 }
@@ -2782,7 +2795,7 @@ pn_flow_rename_sheet (
     }
 
     g_signal_emit (self, signals[SIG_SHEET_RENAMED], 0, from, to);
-    pn_flow_set_modified (self, TRUE);
+    on_store_changed_mark_modified (self);
     return TRUE;
 }
 
@@ -2812,7 +2825,7 @@ pn_flow_reorder_sheet (
     g_ptr_array_insert (self->sheets, (gint) new_index, entry);
 
     g_signal_emit (self, signals[SIG_SHEETS_REORDERED], 0);
-    pn_flow_set_modified (self, TRUE);
+    on_store_changed_mark_modified (self);
 }
 
 /** Does @obj say its "format" is @name? */
@@ -3541,6 +3554,8 @@ flow_load_from_object (
         self->modified = FALSE;
         g_signal_emit (self, signals[SIG_MODIFIED_CHANGED], 0, FALSE);
     }
+
+    g_signal_emit (self, signals[SIG_GLOBALS_REPLACED], 0);
 
     /* Now that the model is fully settled, tell the host to match the
      * editor tabs to the loaded state.  Emitted unconditionally so a load
@@ -4377,6 +4392,15 @@ pn_flow_class_init (PnFlowClass *klass)
             G_SIGNAL_RUN_LAST,
             0, NULL, NULL, NULL,
             G_TYPE_NONE, 1, G_TYPE_STRV);
+
+    /* All document globals were replaced at once, by a load, a clear, or
+     * undo/redo: whoever shows them has to read them again. */
+    signals[SIG_GLOBALS_REPLACED] = g_signal_new (
+            "globals-replaced",
+            PN_TYPE_FLOW,
+            G_SIGNAL_RUN_LAST,
+            0, NULL, NULL, NULL,
+            G_TYPE_NONE, 0);
 }
 
 static void

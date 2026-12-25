@@ -1351,7 +1351,7 @@
     [x] 102.3.  A credentials file that does not parse loads as empty, and the
                next edit of a profile overwrites it: all credentials are
                lost. Keep the broken file and tell the user.
-    [ ] 102.4.  Setting a global, and changing sheets or layouts, is not
+    [x] 102.4.  Setting a global, and changing sheets or layouts, is not
                recorded in the undo history: add a node, set a global, undo,
                redo, and the global is gone; after a save in between the
                document even counts as unmodified.
