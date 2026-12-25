@@ -1874,6 +1874,176 @@ test_problem_kinds (void)
     g_object_unref (flow);
 }
 
+/* A part of the document that has the wrong JSON type is told, not just
+ * left out, and what is around it still loads. */
+static void
+test_wrong_types (void)
+{
+#define INJECT "\"nodes\": [{\"type\": \"PnInject\", \"name\": \"inj\""
+#define DEBUG  "{\"type\": \"PnDebug\", \"name\": \"dbg\"}"
+    static const struct {
+        const gchar *json;
+        const gchar *problem;
+        guint        n_nodes;
+    } cases[] = {
+        { "{" INJECT "}], \"connections\": {\"a\": 1}}",
+          "\"connections\" dropped: not a list", 1 },
+        { "{" INJECT ", \"properties\": [1]}]}",
+          "\"inj\" (PnInject): \"properties\" dropped: not an object", 1 },
+        { "{" INJECT ", \"position\": 5}]}",
+          "\"inj\" (PnInject): \"position\" dropped", 1 },
+        { "{" INJECT ", \"position\": {\"x\": [], \"y\": 1}}]}",
+          "[] is no value for \"x\"", 1 },
+        { "{" INJECT ", \"disabled\": \"maybe\"}]}",
+          "\"maybe\" is no value for \"disabled\"", 1 },
+        { "{" INJECT ", \"uuid\": {}}]}",
+          "{} is no value for \"uuid\"", 1 },
+        { "{" INJECT ", \"worksheet\": [\"S\"]}]}",
+          "[\"S\"] is no value for \"worksheet\"", 1 },
+        { "{" INJECT ", \"topic\": {}}]}",
+          "{} is no value for \"topic\"", 1 },
+        { "{\"nodes\": [{\"type\": \"PnInject\", \"name\": []}]}",
+          "PnInject: [] is no value for \"name\"", 1 },
+        { "{" INJECT ", \"input-names\": []}]}",
+          "\"input-names\" dropped: not an object", 1 },
+        { "{" INJECT ", \"input-names\": {\"first\": \"a\"}}]}",
+          "malformed entry \"first\" in \"input-names\"", 1 },
+        { "{" INJECT "}, " DEBUG "], \"connections\": [{\"source\": \"inj\","
+          " \"target\": \"dbg\", \"target_input\": \"x\"}]}",
+          "Wire entry 1 dropped: \"x\" is no value for \"target_input\"",
+          2 },
+        { "{" INJECT "}, " DEBUG "], \"connections\": [{\"source\": \"inj\","
+          " \"target\": \"dbg\", \"source_output\": 4294967296}]}",
+          "4294967296 is no value for \"source_output\"", 2 },
+        { "{" INJECT "}, " DEBUG "], \"connections\": [{\"source\": {},"
+          " \"target\": \"dbg\"}]}",
+          "from ? to dbg", 2 },
+        { "{" INJECT "}], \"sheets\": \"S\"}",
+          "\"sheets\" dropped: not a list", 1 },
+        { "{" INJECT "}], \"sheets\": [\"S\", {}]}",
+          "Sheet entry 2 dropped", 1 },
+        { "{" INJECT "}], \"active_sheet\": []}",
+          "[] is no value for \"active_sheet\"", 1 },
+        { "{" INJECT "}], \"globals\": [1]}",
+          "\"globals\" dropped: not an object", 1 },
+        { "{" INJECT "}], \"globals\": {\"g\": {\"type\": \"integer\","
+          " \"value\": \"seven\"}}}",
+          "global \"g\" dropped: \"seven\" is no value of type integer", 1 },
+        { "{" INJECT "}], \"globals\": {\"g\": {\"type\": 3,"
+          " \"value\": 1}}}",
+          "global \"g\" dropped", 1 },
+        { "{" INJECT "}], \"panel_layout\": []}",
+          "\"panel_layout\" dropped: not an object", 1 },
+        { "{" INJECT "}], \"desktop_layout\": {\"u\": {\"x\": 1,"
+          " \"y\": \"low\"}}}",
+          "\"u\" in \"desktop_layout\"", 1 },
+        { "{" INJECT "}], \"desktop_window\": 5}",
+          "\"desktop_window\" dropped: not an object", 1 },
+        { "{" INJECT "}], \"desktop_window\": {\"width\": \"wide\"}}",
+          "The desktop window: \"wide\" is no value for \"width\"", 1 },
+        { "{" INJECT "}], \"panel_editor_open\": {}}",
+          "{} is no value for \"panel_editor_open\"", 1 },
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        PnFlow *flow = pn_flow_new ();
+
+        PN_CHECK (pn_flow_load_from_data (flow, cases[i].json, NULL));
+        PN_CHECK (has_problem (flow, cases[i].problem));
+        PN_CHECK_CMPINT (n_problems (flow), ==, 1u);
+        PN_CHECK_CMPINT (pn_node_store_get_length (pn_flow_get_nodes (flow)),
+                         ==, cases[i].n_nodes);
+        PN_CHECK_CMPINT (pn_wire_store_get_length (pn_flow_get_wires (flow)),
+                         ==, 0u);
+        g_object_unref (flow);
+    }
+
+    /* The same for a paste. */
+    {
+        PnFlow *flow = pn_flow_new ();
+
+        g_list_free (pn_flow_paste_from_string (flow, cases[0].json,
+                                                0.0, 0.0, NULL));
+        PN_CHECK (has_problem (flow, cases[0].problem));
+        g_object_unref (flow);
+    }
+#undef INJECT
+#undef DEBUG
+}
+
+/* Without a list of nodes nothing is left of the document: it is refused,
+ * so that no empty one can be saved over it. */
+static void
+test_nodes_not_a_list (void)
+{
+    static const gchar bad[] =
+        "{\"nodes\": {\"0\": {\"type\": \"PnInject\"}}}";
+    PnFlow *flow  = pn_flow_new ();
+    GError *error = NULL;
+    PnNode *node  = PN_NODE (pn_inject_new ());
+
+    pn_flow_add_node (flow, node);
+
+    PN_CHECK_FALSE (pn_flow_load_from_data (flow, bad, &error));
+    PN_CHECK (error != NULL && strstr (error->message, "\"nodes\"") != NULL);
+    g_clear_error (&error);
+    PN_CHECK (pn_flow_paste_from_string (flow, bad, 0.0, 0.0, &error) == NULL);
+    PN_CHECK (error != NULL);
+    g_clear_error (&error);
+    PN_CHECK_CMPINT (pn_node_store_get_length (pn_flow_get_nodes (flow)),
+                     ==, 1u);
+
+    /* None at all is an empty document. */
+    PN_CHECK (pn_flow_load_from_data (flow, "{\"nodes\": null}", NULL));
+    PN_CHECK_CMPINT (n_problems (flow), ==, 0u);
+    g_object_unref (node);
+    g_object_unref (flow);
+}
+
+/* What can be converted without a loss is taken without a word. */
+static void
+test_scalars_converted (void)
+{
+    static const gchar json[] =
+        "{\"nodes\": [{\"type\": \"PnInject\", \"name\": 7,"
+        "  \"position\": {\"x\": \"12.5\", \"y\": 3}}],"
+        " \"desktop_window\": {\"width\": \"700\"},"
+        " \"globals\": {"
+        "  \"i\": {\"type\": \"integer\", \"value\": \"7\"},"
+        "  \"d\": {\"type\": \"double\",  \"value\": \"2.5\"},"
+        "  \"b\": {\"type\": \"boolean\", \"value\": \"true\"},"
+        "  \"s\": {\"type\": \"string\",  \"value\": 42}}}";
+    PnFlow *flow = pn_flow_new ();
+    PnNode *node;
+    GValue  v    = G_VALUE_INIT;
+    gint    width;
+
+    PN_CHECK (pn_flow_load_from_data (flow, json, NULL));
+    PN_CHECK_CMPINT (n_problems (flow), ==, 0u);
+
+    node = pn_node_store_get_node (pn_flow_get_nodes (flow), 0);
+    PN_CHECK_CMPSTR (pn_node_get_name (node), ==, "7");
+    PN_CHECK (pn_node_get_position (node)->x == 12.5);
+    pn_flow_get_desktop_window (flow, &width, NULL);
+    PN_CHECK_CMPINT (width, ==, 700);
+
+    PN_CHECK (pn_flow_get_global (flow, "i", &v));
+    PN_CHECK_CMPINT (g_value_get_int64 (&v), ==, 7);
+    g_value_unset (&v);
+    PN_CHECK (pn_flow_get_global (flow, "d", &v));
+    PN_CHECK (g_value_get_double (&v) == 2.5);
+    g_value_unset (&v);
+    PN_CHECK (pn_flow_get_global (flow, "b", &v));
+    PN_CHECK (g_value_get_boolean (&v));
+    g_value_unset (&v);
+    PN_CHECK (pn_flow_get_global (flow, "s", &v));
+    PN_CHECK_CMPSTR (g_value_get_string (&v), ==, "42");
+    g_value_unset (&v);
+    g_object_unref (flow);
+}
+
 static void
 test_problems_lifetime (void)
 {
@@ -2394,6 +2564,9 @@ main (int argc, char **argv)
     pn_test_add ("foreign_sensors",       test_foreign_sensors);
     pn_test_add ("type_alias_plugin",     test_type_alias_plugin);
     pn_test_add ("problem_kinds",         test_problem_kinds);
+    pn_test_add ("wrong_types",           test_wrong_types);
+    pn_test_add ("nodes_not_a_list",      test_nodes_not_a_list);
+    pn_test_add ("scalars_converted",     test_scalars_converted);
     pn_test_add ("problems_lifetime",     test_problems_lifetime);
     pn_test_add ("property_string",       test_property_string);
     pn_test_add ("property_integer",      test_property_integer);

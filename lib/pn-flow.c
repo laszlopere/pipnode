@@ -705,6 +705,12 @@ layout_list_positions (GHashTable *layout)
     return out;
 }
 
+static gboolean    json_to_double (JsonNode *json, gdouble *out);
+static JsonObject *read_object    (JsonObject  *obj,
+                                   const gchar *key,
+                                   const gchar *owner,
+                                   GPtrArray   *problems);
+
 /* Read the UUID -> { x, y } object stored under @member of @obj into
  * @layout (which the caller has already emptied).  Malformed entries are
  * skipped so a hand-edited file degrades gracefully rather than failing
@@ -715,15 +721,13 @@ layout_load_json (GHashTable  *layout,
                   const gchar *member,
                   GPtrArray   *problems)
 {
-    JsonObject *lay;
+    JsonObject *lay = read_object (obj, member, NULL, problems);
     GList      *members;
     GList      *l;
 
-    if (!json_object_has_member (obj, member) ||
-        !JSON_NODE_HOLDS_OBJECT (json_object_get_member (obj, member)))
+    if (lay == NULL)
         return;
 
-    lay     = json_object_get_object_member (obj, member);
     members = json_object_get_members (lay);
 
     for (l = members; l != NULL; l = l->next)
@@ -731,30 +735,32 @@ layout_load_json (GHashTable  *layout,
         const gchar *uid   = l->data;
         JsonNode    *enode = json_object_get_member (lay, uid);
         JsonObject  *entry;
+        PnLayoutPos  read = { 0.0, 0.0, 0.0, 0.0 };
         PnLayoutPos *pos;
 
         entry = JSON_NODE_HOLDS_OBJECT (enode)
             ? json_node_get_object (enode) : NULL;
+        /* The size is optional: only the sized kinds (a desktop plot area)
+         * write it, so its absence is the normal case. */
         if (*uid == '\0' || entry == NULL
             || !json_object_has_member (entry, "x")
-            || !json_object_has_member (entry, "y"))
+            || !json_object_has_member (entry, "y")
+            || !json_to_double (json_object_get_member (entry, "x"), &read.x)
+            || !json_to_double (json_object_get_member (entry, "y"), &read.y)
+            || (json_object_has_member (entry, "w")
+                && json_object_has_member (entry, "h")
+                && (!json_to_double (json_object_get_member (entry, "w"),
+                                     &read.w)
+                    || !json_to_double (json_object_get_member (entry, "h"),
+                                        &read.h))))
         {
             add_problem (problems, "Malformed entry \"%s\" in \"%s\" "
                          "dropped", uid, member);
             continue;
         }
 
-        pos    = g_new0 (PnLayoutPos, 1);
-        pos->x = json_object_get_double_member (entry, "x");
-        pos->y = json_object_get_double_member (entry, "y");
-        /* Optional: only the sized kinds (a desktop plot area) write these,
-         * so their absence is the normal case, not a malformed entry. */
-        if (json_object_has_member (entry, "w")
-            && json_object_has_member (entry, "h"))
-        {
-            pos->w = json_object_get_double_member (entry, "w");
-            pos->h = json_object_get_double_member (entry, "h");
-        }
+        pos  = g_new (PnLayoutPos, 1);
+        *pos = read;
         g_hash_table_insert (layout, g_strdup (uid), pos);
     }
     g_list_free (members);
@@ -822,20 +828,6 @@ layout_save_json (PnFlow      *self,
         json_object_set_object_member (obj, member, lay);
     else
         json_object_unref (lay);
-}
-
-/* An editor-tab open/closed view-state flag, defaulting to closed when
- * the member is absent or not a plain value. */
-static gboolean
-load_open_flag (JsonObject *obj, const gchar *member)
-{
-    JsonNode *bn;
-
-    if (!json_object_has_member (obj, member))
-        return FALSE;
-
-    bn = json_object_get_member (obj, member);
-    return JSON_NODE_HOLDS_VALUE (bn) ? json_node_get_boolean (bn) : FALSE;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1843,6 +1835,166 @@ json_to_gvalue (
 }
 
 /* ------------------------------------------------------------------ */
+/*  Members of the document, by the type they must have                */
+/*                                                                     */
+/*  One that is absent or null is just not there.  One of a type that  */
+/*  does not fit is told in @problems, under the name of its @owner (a */
+/*  node, say; %NULL for the document itself), and then taken as not   */
+/*  there.  A scalar of another type is converted when that loses      */
+/*  nothing, as for the properties of a node.                          */
+/* ------------------------------------------------------------------ */
+
+/** The member @key of @obj, or %NULL when it is absent or null. */
+static JsonNode *
+peek_member (JsonObject *obj, const gchar *key)
+{
+    JsonNode *jn = json_object_get_member (obj, key);
+
+    return jn != NULL && !JSON_NODE_HOLDS_NULL (jn) ? jn : NULL;
+}
+
+static JsonArray *
+read_array (JsonObject  *obj,
+            const gchar *key,
+            const gchar *owner,
+            GPtrArray   *problems)
+{
+    JsonNode *jn = peek_member (obj, key);
+
+    if (jn == NULL)
+        return NULL;
+    if (JSON_NODE_HOLDS_ARRAY (jn))
+        return json_node_get_array (jn);
+
+    add_problem (problems, "%s%s\"%s\" dropped: not a list",
+                 owner != NULL ? owner : "", owner != NULL ? ": " : "", key);
+    return NULL;
+}
+
+static JsonObject *
+read_object (JsonObject  *obj,
+             const gchar *key,
+             const gchar *owner,
+             GPtrArray   *problems)
+{
+    JsonNode *jn = peek_member (obj, key);
+
+    if (jn == NULL)
+        return NULL;
+    if (JSON_NODE_HOLDS_OBJECT (jn))
+        return json_node_get_object (jn);
+
+    add_problem (problems, "%s%s\"%s\" dropped: not an object",
+                 owner != NULL ? owner : "", owner != NULL ? ": " : "", key);
+    return NULL;
+}
+
+static void
+add_value_problem (GPtrArray   *problems,
+                   const gchar *owner,
+                   const gchar *key,
+                   JsonNode    *json)
+{
+    gchar *text = problem_value_text (json);
+
+    add_problem (problems, "%s%s%s is no value for \"%s\"; the default is "
+                 "used", owner != NULL ? owner : "",
+                 owner != NULL ? ": " : "", text, key);
+    g_free (text);
+}
+
+/** Free the text with g_free(); %NULL when there is none. */
+static gchar *
+read_text (JsonObject  *obj,
+           const gchar *key,
+           const gchar *owner,
+           GPtrArray   *problems)
+{
+    JsonNode *jn   = peek_member (obj, key);
+    gchar    *text = jn != NULL ? json_to_text (jn) : NULL;
+
+    if (jn != NULL && text == NULL)
+        add_value_problem (problems, owner, key, jn);
+    return text;
+}
+
+/** %FALSE, with @out as it was, when there is no such number. */
+static gboolean
+read_integer (JsonObject  *obj,
+              const gchar *key,
+              const gchar *owner,
+              GPtrArray   *problems,
+              gint64      *out)
+{
+    JsonNode *jn = peek_member (obj, key);
+
+    if (jn == NULL)
+        return FALSE;
+    if (json_to_int64 (jn, out))
+        return TRUE;
+    add_value_problem (problems, owner, key, jn);
+    return FALSE;
+}
+
+/** Like read_integer(), for a number that may have a fraction. */
+static gboolean
+read_double (JsonObject  *obj,
+             const gchar *key,
+             const gchar *owner,
+             GPtrArray   *problems,
+             gdouble     *out)
+{
+    JsonNode *jn = peek_member (obj, key);
+
+    if (jn == NULL)
+        return FALSE;
+    if (json_to_double (jn, out))
+        return TRUE;
+    add_value_problem (problems, owner, key, jn);
+    return FALSE;
+}
+
+/** A flag that is %FALSE by default. */
+static gboolean
+read_flag (JsonObject  *obj,
+           const gchar *key,
+           const gchar *owner,
+           GPtrArray   *problems)
+{
+    JsonNode *jn   = peek_member (obj, key);
+    gboolean  flag = FALSE;
+
+    if (jn != NULL && !json_to_boolean (jn, &flag))
+    {
+        add_value_problem (problems, owner, key, jn);
+        return FALSE;
+    }
+    return flag;
+}
+
+/** The "nodes" of a document or clipboard payload in @out, %NULL when it
+ *  has none.  When they are something else than a list, nothing of the
+ *  document is left: %FALSE with @error set, as an empty flow in its place
+ *  would overwrite the file at the next save. */
+static gboolean
+read_nodes (JsonObject *obj, JsonArray **out, GError **error)
+{
+    JsonNode *jn = peek_member (obj, "nodes");
+
+    *out = NULL;
+    if (jn == NULL)
+        return TRUE;
+    if (!JSON_NODE_HOLDS_ARRAY (jn))
+    {
+        g_set_error_literal (error, PN_FLOW_ERROR, 0,
+                             "the \"nodes\" of the worksheet are not a list");
+        return FALSE;
+    }
+    *out = json_node_get_array (jn);
+    return TRUE;
+}
+
+/* ------------------------------------------------------------------ */
 /*  What the document says that we do not understand                   */
 /*                                                                     */
 /*  A newer pipnode, or another program using the format, writes       */
@@ -2239,20 +2391,18 @@ translate_foreign_sensor (JsonObject *obj)
     return entry;
 }
 
-/** The place on the sheet that the node entry @obj gives, 0,0 by default. */
+/** The place on the sheet that the node entry @obj gives, 0,0 by default.
+ *  @owner names the node in @problems. */
 static PnPoint
-entry_position (JsonObject *obj)
+entry_position (JsonObject *obj, const gchar *owner, GPtrArray *problems)
 {
     PnPoint     p   = { 0.0, 0.0 };
-    JsonObject *pos = json_object_has_member (obj, "position")
-        ? json_object_get_object_member (obj, "position") : NULL;
+    JsonObject *pos = read_object (obj, "position", owner, problems);
 
     if (pos != NULL)
     {
-        if (json_object_has_member (pos, "x"))
-            p.x = json_object_get_double_member (pos, "x");
-        if (json_object_has_member (pos, "y"))
-            p.y = json_object_get_double_member (pos, "y");
+        read_double (pos, "x", owner, problems, &p.x);
+        read_double (pos, "y", owner, problems, &p.y);
     }
     return p;
 }
@@ -2270,7 +2420,10 @@ node_from_json (
     GType        type;
     PnNode      *node;
     JsonObject  *props;
+    JsonObject  *names;
     JsonObject  *translated;
+    gchar       *label;
+    gchar       *text;
 
     translated = translate_foreign_sensor (obj);
     if (translated != NULL)
@@ -2278,8 +2431,15 @@ node_from_json (
         node = node_from_json (translated, problems, error);
         json_object_unref (translated);
         if (node != NULL)
+        {
             g_object_set_qdata (G_OBJECT (node), foreign_sensor_quark (),
                                 GINT_TO_POINTER (TRUE));
+
+            /* The translation has an object there in any case. */
+            label = problem_node_label (node);
+            read_object (obj, "properties", label, problems);
+            g_free (label);
+        }
         return node;
     }
 
@@ -2302,31 +2462,29 @@ node_from_json (
         node = pn_node_factory_create_for_type (
                 pn_node_factory_get_default (), type);
 
+    /* The name comes first, as the problems below refer to it. */
+    text = read_text (obj, "name", type_name, problems);
+    if (text != NULL)
+        pn_node_set_name (node, text);
+    g_free (text);
+    label = problem_node_label (node);
+
     if (json_object_has_member (obj, "position"))
     {
-        PnPoint p = entry_position (obj);
+        PnPoint p = entry_position (obj, label, problems);
 
         pn_node_set_position (node, &p);
     }
 
-    /* Restore the persisted UUID before any other field so the rest
+    /* Restore the persisted UUID before the settings so the rest
      * of the load path sees the node with its on-disk identity.
      * Older worksheets without this field keep the random UUID
      * minted by pn_node_init — they will then save back with the new
      * field populated. */
-    if (json_object_has_member (obj, "uuid"))
-    {
-        const gchar *u = json_object_get_string_member (obj, "uuid");
-        if (u != NULL && *u != '\0')
-            pn_node_set_uuid (node, u);
-    }
-
-    if (json_object_has_member (obj, "name"))
-    {
-        const gchar *nm = json_object_get_string_member (obj, "name");
-        if (nm != NULL)
-            pn_node_set_name (node, nm);
-    }
+    text = read_text (obj, "uuid", label, problems);
+    if (text != NULL && *text != '\0')
+        pn_node_set_uuid (node, text);
+    g_free (text);
 
     if (PN_IS_PLACEHOLDER (node))
     {
@@ -2340,32 +2498,24 @@ node_from_json (
 
     /* Older worksheets predate this field — leave the init-time
      * "Worksheet" default in place when missing. */
-    if (json_object_has_member (obj, "worksheet"))
-    {
-        const gchar *ws = json_object_get_string_member (obj, "worksheet");
-        if (ws != NULL)
-            pn_node_set_worksheet (node, ws);
-    }
+    text = read_text (obj, "worksheet", label, problems);
+    if (text != NULL)
+        pn_node_set_worksheet (node, text);
+    g_free (text);
 
     if (json_object_has_member (obj, "disabled"))
-        pn_node_set_disabled (
-                node,
-                json_object_get_boolean_member (obj, "disabled"));
+        pn_node_set_disabled (node,
+                              read_flag (obj, "disabled", label, problems));
 
     /* Restore the topic-template override, when present. */
-    if (json_object_has_member (obj, "topic"))
-    {
-        const gchar *t = json_object_get_string_member (obj, "topic");
-        if (t != NULL)
-            pn_node_set_topic (node, t);
-    }
+    text = read_text (obj, "topic", label, problems);
+    if (text != NULL)
+        pn_node_set_topic (node, text);
+    g_free (text);
 
     /* A placeholder keeps its properties unread, in the entry. */
-    if (json_object_has_member (obj, "properties") &&
-        !PN_IS_PLACEHOLDER (node))
-        props = json_object_get_object_member (obj, "properties");
-    else
-        props = NULL;
+    props = PN_IS_PLACEHOLDER (node)
+        ? NULL : read_object (obj, "properties", label, problems);
 
     /* A placeholder has the whole entry already. */
     if (!PN_IS_PLACEHOLDER (node))
@@ -2427,15 +2577,7 @@ node_from_json (
             if (json_to_gvalue (jn, pspec, &value))
                 g_object_set_property (G_OBJECT (node), name, &value);
             else
-            {
-                gchar *label = problem_node_label (node);
-                gchar *text  = problem_value_text (jn);
-
-                add_problem (problems, "%s: %s is no value for \"%s\"; "
-                             "the default is used", label, text, key);
-                g_free (label);
-                g_free (text);
-            }
+                add_value_problem (problems, label, key, jn);
             g_value_unset (&value);
         }
         g_list_free (members);
@@ -2446,53 +2588,55 @@ node_from_json (
      * the properties bag so the input count — carried by a subclass
      * property such as Calculator's "inputs" — is already in place.
      * Missing entries keep their lazily-generated "valueN" default;
-     * names of inputs that the node does not have are dropped. */
-    if (json_object_has_member (obj, "input-names"))
+     * names of inputs that the node does not have are dropped.  A
+     * placeholder still has in its entry what is not used here, so
+     * nothing is told about it. */
+    if (!PN_IS_PLACEHOLDER (node))
+        names = read_object (obj, "input-names", label, problems);
+    else if (json_object_has_member (obj, "input-names") &&
+             JSON_NODE_HOLDS_OBJECT (json_object_get_member (obj,
+                                                             "input-names")))
+        names = json_object_get_object_member (obj, "input-names");
+    else
+        names = NULL;
+
+    if (names != NULL)
     {
-        JsonObject *names = json_object_get_object_member (obj, "input-names");
+        /* The names are kept in an array, so an index taken from the file
+         * as it is could use up the memory.  A placeholder gets its inputs
+         * later, from the wires. */
+        const guint64 limit = PN_IS_PLACEHOLDER (node)
+            ? PN_PLACEHOLDER_MAX_PORTS
+            : MAX (pn_node_get_n_inputs (node), 0);
+        GList *members = json_object_get_members (names);
+        GList *iter;
 
-        if (names != NULL)
+        for (iter = members; iter != NULL; iter = iter->next)
         {
-            GList *members = json_object_get_members (names);
-            GList *iter;
+            const gchar *key   = iter->data;
+            guint64      idx   = 0;
+            gboolean     valid = g_ascii_string_to_unsigned (
+                    key, 10, 0, G_MAXINT64, &idx, NULL);
 
-            for (iter = members; iter != NULL; iter = iter->next)
-            {
-                const gchar *idxs = iter->data;
-                JsonNode    *vn   = json_object_get_member (names, idxs);
-                gint64       idx  = g_ascii_strtoll (idxs, NULL, 10);
-
-                /* The names are kept in an array, so an index taken from
-                 * the file as it is could use up the memory.  A placeholder
-                 * gets its inputs later, from the wires. */
-                const gint   limit = PN_IS_PLACEHOLDER (node)
-                    ? PN_PLACEHOLDER_MAX_PORTS
-                    : pn_node_get_n_inputs (node);
-
-                if (idx < 0 || !JSON_NODE_HOLDS_VALUE (vn)
-                    || json_node_get_value_type (vn) != G_TYPE_STRING)
-                    continue;
-
-                if (idx < limit)
-                    pn_node_set_input_name (node, (gint) idx,
-                                            json_node_get_string (vn));
-                else if (!PN_IS_PLACEHOLDER (node))
-                {
-                    /* Counted from 1 for the user, as for the wires.  A
-                     * placeholder still has the name, in its entry. */
-                    gchar *label = problem_node_label (node);
-
-                    add_problem (problems, "%s: name \"%s\" dropped: there "
-                                 "is no input %" G_GUINT64_FORMAT,
-                                 label, json_node_get_string (vn),
-                                 (guint64) idx + 1);
-                    g_free (label);
-                }
-            }
-            g_list_free (members);
+            text = json_to_text (json_object_get_member (names, key));
+            if (valid && text != NULL && idx < limit)
+                pn_node_set_input_name (node, (gint) idx, text);
+            else if (PN_IS_PLACEHOLDER (node))
+                ;
+            else if (valid && text != NULL)
+                /* Counted from 1 for the user, as for the wires. */
+                add_problem (problems, "%s: name \"%s\" dropped: there "
+                             "is no input %" G_GUINT64_FORMAT,
+                             label, text, idx + 1);
+            else
+                add_problem (problems, "%s: malformed entry \"%s\" in "
+                             "\"input-names\" dropped", label, key);
+            g_free (text);
         }
+        g_list_free (members);
     }
 
+    g_free (label);
     return node;
 }
 
@@ -2907,6 +3051,144 @@ check_document_format (JsonObject *obj, GPtrArray *problems)
     }
 }
 
+/** Read the port @key of wire entry @cobj, number @number in the document,
+ *  into @out: 0 when absent, the usual single-port case.  A number that
+ *  cannot be one is told in @problems; the wire must not end up on another
+ *  port. */
+static gboolean
+read_port (JsonObject  *cobj,
+           const gchar *key,
+           guint        number,
+           GPtrArray   *problems,
+           gint        *out)
+{
+    JsonNode *jn   = peek_member (cobj, key);
+    gint64    port = 0;
+
+    if (jn != NULL && (!json_to_int64 (jn, &port) || port >= G_MAXINT))
+    {
+        gchar *text = problem_value_text (jn);
+
+        add_problem (problems, "Wire entry %u dropped: %s is no value for "
+                     "\"%s\"", number, text, key);
+        g_free (text);
+        return FALSE;
+    }
+    *out = (gint) MAX (port, 0);
+    return TRUE;
+}
+
+/** The node that a wire entry names by its @id in @by_uuid or, as in the
+ *  worksheets from before the UUIDs, by its @name in @by_name. */
+static PnNode *
+find_wire_end (GHashTable  *by_uuid,
+               const gchar *id,
+               GHashTable  *by_name,
+               const gchar *name)
+{
+    PnNode *node = NULL;
+
+    if (id != NULL && *id != '\0')
+        node = g_hash_table_lookup (by_uuid, id);
+    if (node == NULL && name != NULL)
+        node = g_hash_table_lookup (by_name, name);
+    return node;
+}
+
+/** Build the wire that @entry, number @number in the document, describes
+ *  between the nodes in @by_uuid and @by_name.  %NULL, with the reason in
+ *  @problems, when there can be none.  @same_sheet refuses a wire between
+ *  two sheets. */
+static PnWire *
+wire_from_json (JsonNode   *entry,
+                guint       number,
+                GHashTable *by_uuid,
+                GHashTable *by_name,
+                gboolean    same_sheet,
+                GPtrArray  *problems)
+{
+    JsonObject *cobj;
+    PnNode     *src;
+    PnNode     *dst;
+    PnWire     *wire = NULL;
+    gchar      *src_id;
+    gchar      *dst_id;
+    gchar      *src_name;
+    gchar      *dst_name;
+    gint        src_output;
+    gint        dst_input;
+
+    if (!JSON_NODE_HOLDS_OBJECT (entry))
+    {
+        add_problem (problems, "Wire entry %u dropped: not an object",
+                     number);
+        return NULL;
+    }
+
+    cobj = json_node_get_object (entry);
+    if (!read_port (cobj, "source_output", number, problems, &src_output) ||
+        !read_port (cobj, "target_input",  number, problems, &dst_input))
+        return NULL;
+
+    /* An end of a wrong type is told below, as one that is not there. */
+    src_id   = json_object_has_member (cobj, "source_id")
+        ? json_to_text (json_object_get_member (cobj, "source_id")) : NULL;
+    dst_id   = json_object_has_member (cobj, "target_id")
+        ? json_to_text (json_object_get_member (cobj, "target_id")) : NULL;
+    src_name = json_object_has_member (cobj, "source")
+        ? json_to_text (json_object_get_member (cobj, "source")) : NULL;
+    dst_name = json_object_has_member (cobj, "target")
+        ? json_to_text (json_object_get_member (cobj, "target")) : NULL;
+
+    src = find_wire_end (by_uuid, src_id, by_name, src_name);
+    dst = find_wire_end (by_uuid, dst_id, by_name, dst_name);
+
+    if (src == NULL || dst == NULL)
+    {
+        add_problem (problems, "Wire dropped: it refers to a node that "
+                     "is not there (from %s to %s)",
+                     src_id != NULL ? src_id : (src_name ? src_name : "?"),
+                     dst_id != NULL ? dst_id : (dst_name ? dst_name : "?"));
+        goto out;
+    }
+
+    /* Cross-sheet wires are forbidden by design — the GUI rejects
+     * them at creation time, but a hand-edited file or a file
+     * coming from a future cross-sheet feature could still carry
+     * them.  Drop with a warning so loading degrades gracefully. */
+    if (same_sheet && g_strcmp0 (pn_node_get_worksheet (src),
+                                 pn_node_get_worksheet (dst)) != 0)
+    {
+        gchar *from = problem_node_label (src);
+        gchar *to   = problem_node_label (dst);
+
+        add_problem (problems, "Wire from %s to %s dropped: they are on "
+                     "different sheets, \"%s\" and \"%s\"", from, to,
+                     pn_node_get_worksheet (src),
+                     pn_node_get_worksheet (dst));
+        g_free (from);
+        g_free (to);
+        goto out;
+    }
+
+    /* A wire on a port the node no longer has (a stale wire from
+     * before port-count pruning) carries nothing; drop it. */
+    wire_grow_placeholders (src, src_output, dst, dst_input);
+    if (!wire_ports_in_range (src, src_output, dst, dst_input, problems))
+        goto out;
+
+    wire = pn_wire_new_ports (src, src_output, dst, dst_input);
+    set_extra (wire, extra_members_quark (),
+               collect_extra_members (cobj, wire_members));
+
+out:
+    g_free (src_id);
+    g_free (dst_id);
+    g_free (src_name);
+    g_free (dst_name);
+    return wire;
+}
+
 /** Is @node connected, over any number of wires, to a node of @type:
  *  one it gets messages from (@upstream), or one it sends them to?  A
  *  jump on the way counts as such a node, as the wires end there. */
@@ -3114,6 +3396,41 @@ flow_drop_changed (PnFlow *self, GPtrArray *new_nodes, GPtrArray *new_wires)
     return n_wires;
 }
 
+/** Read the scalar @json into @out, which has the type of a document
+ *  global.  %FALSE when it does not fit. */
+static gboolean
+json_to_global (JsonNode *json, GValue *out)
+{
+    gboolean flag;
+    gint64   integer;
+    gdouble  number;
+
+    switch (G_VALUE_TYPE (out))
+    {
+    case G_TYPE_BOOLEAN:
+        if (!json_to_boolean (json, &flag))
+            return FALSE;
+        g_value_set_boolean (out, flag);
+        return TRUE;
+    case G_TYPE_INT64:
+        if (!json_to_int64 (json, &integer))
+            return FALSE;
+        g_value_set_int64 (out, integer);
+        return TRUE;
+    case G_TYPE_DOUBLE:
+        if (!json_to_nonfinite (json, &number) &&
+            !json_to_double (json, &number))
+            return FALSE;
+        g_value_set_double (out, number);
+        return TRUE;
+    case G_TYPE_STRING:
+        g_value_take_string (out, json_to_text (json));
+        return g_value_get_string (out) != NULL;
+    default:
+        return FALSE;
+    }
+}
+
 /* Shared back end for pn_flow_load_from_file and pn_flow_load_from_data:
  * rebuilds the entire model (nodes, wires, sheets, globals, panel layout)
  * from the already-parsed document root @obj, committing atomically — a
@@ -3134,6 +3451,7 @@ flow_load_from_object (
     GHashTable *by_uuid;
     GPtrArray  *problems;
     GHashTable *globals;
+    JsonObject *globals_obj;
     gboolean    restoring;
     guint       n_wires = 0;    /* wires that stay */
     guint       from    = 0;
@@ -3153,9 +3471,8 @@ flow_load_from_object (
     problems  = new_problems ();
     check_document_format (obj, problems);
 
-    nodes_arr = json_object_has_member (obj, "nodes")
-        ? json_object_get_array_member (obj, "nodes")
-        : NULL;
+    if (!read_nodes (obj, &nodes_arr, error))
+        goto fail;
     n = nodes_arr != NULL ? json_array_get_length (nodes_arr) : 0;
 
     for (i = 0; i < n; i++)
@@ -3202,104 +3519,17 @@ flow_load_from_object (
         g_ptr_array_add (new_nodes, node);
     }
 
-    conns_arr = json_object_has_member (obj, "connections")
-        ? json_object_get_array_member (obj, "connections")
-        : NULL;
+    conns_arr = read_array (obj, "connections", NULL, problems);
     n = conns_arr != NULL ? json_array_get_length (conns_arr) : 0;
 
     for (i = 0; i < n; i++)
     {
-        JsonNode    *entry = json_array_get_element (conns_arr, i);
-        JsonObject  *cobj;
-        const gchar *src_id;
-        const gchar *dst_id;
-        const gchar *src_name;
-        const gchar *dst_name;
-        gint         dst_input;
-        gint         src_output;
-        PnNode      *src = NULL;
-        PnNode      *dst = NULL;
-        PnWire      *wire;
+        PnWire *wire = wire_from_json (json_array_get_element (conns_arr, i),
+                                       i + 1, by_uuid, by_name, TRUE,
+                                       problems);
 
-        if (!JSON_NODE_HOLDS_OBJECT (entry))
-        {
-            add_problem (problems, "Wire entry %u dropped: not an object",
-                         i + 1);
-            continue;
-        }
-
-        cobj     = json_node_get_object (entry);
-        src_id   = json_object_has_member (cobj, "source_id")
-            ? json_object_get_string_member (cobj, "source_id") : NULL;
-        dst_id   = json_object_has_member (cobj, "target_id")
-            ? json_object_get_string_member (cobj, "target_id") : NULL;
-        src_name = json_object_has_member (cobj, "source")
-            ? json_object_get_string_member (cobj, "source") : NULL;
-        dst_name = json_object_has_member (cobj, "target")
-            ? json_object_get_string_member (cobj, "target") : NULL;
-        /* Which input port of the target this wire feeds; absent (the
-         * usual single-input case) means port 0. */
-        dst_input = json_object_has_member (cobj, "target_input")
-            ? (gint) json_object_get_int_member (cobj, "target_input") : 0;
-        /* Likewise the source's output port; absent means output 0. */
-        src_output = json_object_has_member (cobj, "source_output")
-            ? (gint) json_object_get_int_member (cobj, "source_output") : 0;
-        if (dst_input < 0)
-            dst_input = 0;
-        if (src_output < 0)
-            src_output = 0;
-
-        /* Prefer UUID-keyed endpoints; fall back to the legacy
-         * name-keyed shape so worksheets written before the migration
-         * keep loading. */
-        if (src_id != NULL && *src_id != '\0')
-            src = g_hash_table_lookup (by_uuid, src_id);
-        if (src == NULL && src_name != NULL)
-            src = g_hash_table_lookup (by_name, src_name);
-
-        if (dst_id != NULL && *dst_id != '\0')
-            dst = g_hash_table_lookup (by_uuid, dst_id);
-        if (dst == NULL && dst_name != NULL)
-            dst = g_hash_table_lookup (by_name, dst_name);
-
-        if (src == NULL || dst == NULL)
-        {
-            add_problem (problems, "Wire dropped: it refers to a node that "
-                         "is not there (from %s to %s)",
-                       src_id != NULL ? src_id : (src_name ? src_name : "?"),
-                       dst_id != NULL ? dst_id : (dst_name ? dst_name : "?"));
-            continue;
-        }
-
-        /* Cross-sheet wires are forbidden by design — the GUI rejects
-         * them at creation time, but a hand-edited file or a file
-         * coming from a future cross-sheet feature could still carry
-         * them.  Drop with a warning so loading degrades gracefully. */
-        if (g_strcmp0 (pn_node_get_worksheet (src),
-                       pn_node_get_worksheet (dst)) != 0)
-        {
-            gchar *from = problem_node_label (src);
-            gchar *to   = problem_node_label (dst);
-
-            add_problem (problems, "Wire from %s to %s dropped: they are on "
-                         "different sheets, \"%s\" and \"%s\"", from, to,
-                         pn_node_get_worksheet (src),
-                         pn_node_get_worksheet (dst));
-            g_free (from);
-            g_free (to);
-            continue;
-        }
-
-        /* A wire on a port the node no longer has (a stale wire from
-         * before port-count pruning) carries nothing; drop it. */
-        wire_grow_placeholders (src, src_output, dst, dst_input);
-        if (!wire_ports_in_range (src, src_output, dst, dst_input, problems))
-            continue;
-
-        wire = pn_wire_new_ports (src, src_output, dst, dst_input);
-        set_extra (wire, extra_members_quark (),
-                   collect_extra_members (cobj, wire_members));
-        g_ptr_array_add (new_wires, wire);
+        if (wire != NULL)
+            g_ptr_array_add (new_wires, wire);
     }
 
     /* Commit.  During the cascade of node-added / wire-added events
@@ -3330,26 +3560,27 @@ flow_load_from_object (
 
     /* The desktop window the layout above is arranged for.  Absent (or
      * malformed) members leave the defaults that were just restored. */
-    if (json_object_has_member (obj, "desktop_window") &&
-        JSON_NODE_HOLDS_OBJECT (json_object_get_member (obj,
-                                                        "desktop_window")))
     {
-        JsonObject *win = json_object_get_object_member (obj,
-                                                         "desktop_window");
+        static const gchar owner[] = "The desktop window";
+        JsonObject *win = read_object (obj, "desktop_window", NULL, problems);
+        gint64      size;
+        gchar      *title;
 
-        if (json_object_has_member (win, "width"))
-            self->desktop_width =
-                    CLAMP ((gint) json_object_get_int_member (win, "width"),
-                           PN_DE_WINDOW_MIN_WIDTH, PN_DE_WINDOW_MAX_WIDTH);
-        if (json_object_has_member (win, "height"))
-            self->desktop_height =
-                    CLAMP ((gint) json_object_get_int_member (win, "height"),
-                           PN_DE_WINDOW_MIN_HEIGHT, PN_DE_WINDOW_MAX_HEIGHT);
-        if (json_object_has_member (win, "title"))
+        if (win != NULL)
         {
-            const gchar *t = json_object_get_string_member (win, "title");
-            g_free (self->desktop_title);
-            self->desktop_title = g_strdup (t != NULL ? t : "");
+            if (read_integer (win, "width", owner, problems, &size))
+                self->desktop_width = (gint) CLAMP (
+                        size, PN_DE_WINDOW_MIN_WIDTH, PN_DE_WINDOW_MAX_WIDTH);
+            if (read_integer (win, "height", owner, problems, &size))
+                self->desktop_height = (gint) CLAMP (
+                        size, PN_DE_WINDOW_MIN_HEIGHT,
+                        PN_DE_WINDOW_MAX_HEIGHT);
+            title = read_text (win, "title", owner, problems);
+            if (title != NULL)
+            {
+                g_free (self->desktop_title);
+                self->desktop_title = title;
+            }
         }
     }
 
@@ -3361,7 +3592,7 @@ flow_load_from_object (
         if (pn_node_store_get_node (self->nodes, i) == node)
         {
             PnPoint p = entry_position (json_array_get_object_element (
-                    nodes_arr, i));
+                    nodes_arr, i), NULL, problems);
 
             pn_node_set_position (node, &p);
             continue;
@@ -3382,10 +3613,10 @@ flow_load_from_object (
      * tags but no top-level "sheets" array still surfaces every sheet
      * in the UI. */
     {
-        JsonArray  *sheets_arr = json_object_has_member (obj, "sheets")
-            ? json_object_get_array_member (obj, "sheets") : NULL;
+        JsonArray  *sheets_arr = read_array (obj, "sheets", NULL,
+                                             problems);
         guint       s;
-        const gchar *active_in_file;
+        gchar      *active_in_file;
         gchar      *active;
         GPtrArray  *old_names;
 
@@ -3404,12 +3635,17 @@ flow_load_from_object (
             const guint sn = json_array_get_length (sheets_arr);
             for (s = 0; s < sn; s++)
             {
-                const gchar *name = json_array_get_string_element (sheets_arr, s);
-                if (name == NULL || *name == '\0')
-                    continue;
-                if (sheet_find_index (self, name) >= 0)
-                    continue;
-                g_ptr_array_add (self->sheets, g_strdup (name));
+                gchar *name = json_to_text (
+                        json_array_get_element (sheets_arr, s));
+
+                if (name == NULL)
+                    add_problem (problems, "Sheet entry %u dropped: not a "
+                                 "name", s + 1);
+                if (name == NULL || *name == '\0' ||
+                    sheet_find_index (self, name) >= 0)
+                    g_free (name);
+                else
+                    g_ptr_array_add (self->sheets, name);
             }
         }
 
@@ -3430,13 +3666,13 @@ flow_load_from_object (
                              g_strdup (PN_FLOW_DEFAULT_SHEET));
 
         g_clear_pointer (&self->active_sheet, g_free);
-        active_in_file = json_object_has_member (obj, "active_sheet")
-            ? json_object_get_string_member (obj, "active_sheet") : NULL;
+        active_in_file = read_text (obj, "active_sheet", NULL, problems);
         if (active_in_file != NULL &&
             sheet_find_index (self, active_in_file) >= 0)
             self->active_sheet = g_strdup (active_in_file);
         else
             self->active_sheet = g_strdup (self->sheets->pdata[0]);
+        g_free (active_in_file);
         active = g_strdup (self->active_sheet);
 
         /* Drop the stale tabs first so a "Worksheet"-only tab strip
@@ -3478,13 +3714,11 @@ flow_load_from_object (
      * reading it from its worker thread. */
     globals = g_hash_table_new_full (g_str_hash, g_str_equal,
                                      g_free, free_gvalue);
-    if (json_object_has_member (obj, "globals") &&
-        JSON_NODE_HOLDS_OBJECT (json_object_get_member (obj, "globals")))
+    globals_obj = read_object (obj, "globals", NULL, problems);
+    if (globals_obj != NULL)
     {
-        JsonObject *globals_obj = json_object_get_object_member (obj,
-                                                                 "globals");
-        GList      *members = json_object_get_members (globals_obj);
-        GList      *l;
+        GList *members = json_object_get_members (globals_obj);
+        GList *l;
 
         for (l = members; l != NULL; l = l->next)
         {
@@ -3506,8 +3740,7 @@ flow_load_from_object (
                 continue;
             }
 
-            type = gtype_from_global_nick (
-                    json_object_get_string_member (entry, "type"));
+            type = gtype_from_global_nick (peek_string (entry, "type"));
             vnode = json_object_get_member (entry, "value");
             if (type == G_TYPE_INVALID || !JSON_NODE_HOLDS_VALUE (vnode))
             {
@@ -3518,28 +3751,16 @@ flow_load_from_object (
 
             val = g_new0 (GValue, 1);
             g_value_init (val, type);
-            switch (type)
+            if (!json_to_global (vnode, val))
             {
-            case G_TYPE_BOOLEAN:
-                g_value_set_boolean (val, json_node_get_boolean (vnode));
-                break;
-            case G_TYPE_INT64:
-                g_value_set_int64 (val, json_node_get_int (vnode));
-                break;
-            case G_TYPE_DOUBLE:
-                {
-                    gdouble number;
+                gchar *text = problem_value_text (vnode);
 
-                    if (!json_to_nonfinite (vnode, &number))
-                        number = json_node_get_double (vnode);
-                    g_value_set_double (val, number);
-                }
-                break;
-            case G_TYPE_STRING:
-                g_value_set_string (val, json_node_get_string (vnode));
-                break;
-            default:
-                break;
+                add_problem (problems, "Document global \"%s\" dropped: %s "
+                             "is no value of type %s", name, text,
+                             global_type_nick (type));
+                g_free (text);
+                free_gvalue (val);
+                continue;
             }
             g_hash_table_insert (globals, g_strdup (name), val);
         }
@@ -3565,8 +3786,10 @@ flow_load_from_object (
 
     /* Layout-editor open/closed view-state, one flag per surface
      * (default closed). */
-    self->panel_editor_open   = load_open_flag (obj, "panel_editor_open");
-    self->desktop_editor_open = load_open_flag (obj, "desktop_editor_open");
+    self->panel_editor_open   = read_flag (obj, "panel_editor_open", NULL,
+                                           problems);
+    self->desktop_editor_open = read_flag (obj, "desktop_editor_open", NULL,
+                                           problems);
 
     self->loading = FALSE;
     if (self->modified)
@@ -4083,9 +4306,8 @@ pn_flow_paste_from_string (
     by_old_uuid = g_hash_table_new_full (g_str_hash, g_str_equal,
                                          g_free, NULL);
 
-    nodes_arr = json_object_has_member (obj, "nodes")
-        ? json_object_get_array_member (obj, "nodes")
-        : NULL;
+    if (!read_nodes (obj, &nodes_arr, error))
+        goto fail;
     n = nodes_arr != NULL ? json_array_get_length (nodes_arr) : 0;
 
     for (i = 0; i < n; i++)
@@ -4153,79 +4375,17 @@ pn_flow_paste_from_string (
         g_object_unref (node); /* store holds the strong ref now */
     }
 
-    conns_arr = json_object_has_member (obj, "connections")
-        ? json_object_get_array_member (obj, "connections")
-        : NULL;
+    conns_arr = read_array (obj, "connections", NULL, problems);
     n = conns_arr != NULL ? json_array_get_length (conns_arr) : 0;
 
     for (i = 0; i < n; i++)
     {
-        JsonNode    *entry = json_array_get_element (conns_arr, i);
-        JsonObject  *cobj;
-        const gchar *src_id;
-        const gchar *dst_id;
-        const gchar *src_name;
-        const gchar *dst_name;
-        gint         dst_input;
-        gint         src_output;
-        PnNode      *src = NULL;
-        PnNode      *dst = NULL;
-        PnWire      *wire;
+        PnWire *wire = wire_from_json (json_array_get_element (conns_arr, i),
+                                       i + 1, by_old_uuid, by_old_name, FALSE,
+                                       problems);
 
-        if (!JSON_NODE_HOLDS_OBJECT (entry))
-        {
-            add_problem (problems, "Wire entry %u dropped: not an object",
-                         i + 1);
+        if (wire == NULL)
             continue;
-        }
-
-        cobj     = json_node_get_object (entry);
-        src_id   = json_object_has_member (cobj, "source_id")
-            ? json_object_get_string_member (cobj, "source_id") : NULL;
-        dst_id   = json_object_has_member (cobj, "target_id")
-            ? json_object_get_string_member (cobj, "target_id") : NULL;
-        src_name = json_object_has_member (cobj, "source")
-            ? json_object_get_string_member (cobj, "source") : NULL;
-        dst_name = json_object_has_member (cobj, "target")
-            ? json_object_get_string_member (cobj, "target") : NULL;
-        dst_input = json_object_has_member (cobj, "target_input")
-            ? (gint) json_object_get_int_member (cobj, "target_input") : 0;
-        /* Likewise the source's output port; absent means output 0. */
-        src_output = json_object_has_member (cobj, "source_output")
-            ? (gint) json_object_get_int_member (cobj, "source_output") : 0;
-        if (dst_input < 0)
-            dst_input = 0;
-        if (src_output < 0)
-            src_output = 0;
-
-        /* Prefer UUID; fall back to old name for clipboard payloads
-         * generated before the migration. */
-        if (src_id != NULL && *src_id != '\0')
-            src = g_hash_table_lookup (by_old_uuid, src_id);
-        if (src == NULL && src_name != NULL)
-            src = g_hash_table_lookup (by_old_name, src_name);
-
-        if (dst_id != NULL && *dst_id != '\0')
-            dst = g_hash_table_lookup (by_old_uuid, dst_id);
-        if (dst == NULL && dst_name != NULL)
-            dst = g_hash_table_lookup (by_old_name, dst_name);
-
-        if (src == NULL || dst == NULL)
-        {
-            add_problem (problems, "Wire dropped: it refers to a node that "
-                         "is not there (from %s to %s)",
-                       src_id != NULL ? src_id : (src_name ? src_name : "?"),
-                       dst_id != NULL ? dst_id : (dst_name ? dst_name : "?"));
-            continue;
-        }
-
-        wire_grow_placeholders (src, src_output, dst, dst_input);
-        if (!wire_ports_in_range (src, src_output, dst, dst_input, problems))
-            continue;
-
-        wire = pn_wire_new_ports (src, src_output, dst, dst_input);
-        set_extra (wire, extra_members_quark (),
-                   collect_extra_members (cobj, wire_members));
         pn_wire_store_add (self->wires, wire);
         g_object_unref (wire);
     }

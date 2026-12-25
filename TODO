@@ -1355,7 +1355,7 @@
                recorded in the undo history: add a node, set a global, undo,
                redo, and the global is gone; after a save in between the
                document even counts as unmodified.
-    [ ] 102.5.  Wrong-typed parts of a file vanish without a report: "nodes" as
+    [x] 102.5.  Wrong-typed parts of a file vanish without a report: "nodes" as
                an object loads as an empty document, and saving then destroys
                the original. Same for "connections", "properties" and an
                integer global given as "7".
