@@ -69,7 +69,7 @@ session-only (not serialized).
 
 | Method | Signature | Notes |
 |--------|-----------|-------|
-| `AddNodeReturningUuid` | `(s type, d x, d y) → (s uuid)` | `type` is the GType name, e.g. `PnKnob`. |
+| `AddNodeReturningUuid` | `(s type, d x, d y) → (s uuid)` | `type` is the GType name, e.g. `PnKnob`. The node goes on the active sheet; `SelectSheet` first for another one. |
 | `DeleteNode` | `(s uuid)` | Also drops every wire touching the node. |
 | `MoveNode` | `(s uuid, d x, d y)` | |
 | `RenameNode` | `(s uuid, s name)` | |

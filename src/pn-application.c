@@ -1016,12 +1016,13 @@ out:
 }
 
 /** Shared by AddNode (index form) and AddNodeReturningUuid (TODO #40.4):
- *  create a node of @type_name, place it at (@x,@y), and add it to the
- *  active flow via the same path a palette drop takes, so every view
- *  stays in sync.  On success the node is owned by the flow/store and a
- *  borrowed pointer is returned (still alive); on failure the invocation
- *  is completed with an UnknownNodeType / Failed error and %NULL is
- *  returned, so the caller need only `if (!node) return;`. */
+ *  create a node of @type_name, place it at (@x,@y) on the sheet that
+ *  @worksheet shows, and add it to the active flow via the same path a
+ *  palette drop takes, so every view stays in sync.  On success the
+ *  node is owned by the flow/store and a borrowed pointer is returned
+ *  (still alive); on failure the invocation is completed with an
+ *  UnknownNodeType / Failed error and %NULL is returned, so the caller
+ *  need only `if (!node) return;`. */
 static PnNode *
 worksheet_add_node (GDBusMethodInvocation *invocation,
                     PnWorksheet *worksheet,
@@ -1056,6 +1057,11 @@ worksheet_add_node (GDBusMethodInvocation *invocation,
     pos.x = x;
     pos.y = y;
     pn_node_set_position (node, &pos);
+
+    /* Before the node is added: the views decide by the sheet of the
+     * node whether it is theirs to show. */
+    pn_node_set_worksheet (node, pn_worksheet_get_sheet_name (worksheet));
+
     pn_flow_add_node (pn_worksheet_get_flow (worksheet), node);
     g_object_unref (node);      /* the flow/store now owns the reference */
 

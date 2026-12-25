@@ -184,7 +184,7 @@ which makes it useless across a multi-step edit.
 
 | Method | Signature | Notes |
 |--------|-----------|-------|
-| `AddNodeReturningUuid` | `(s type, d x, d y) → (s uuid)` | `type` is the GType name, e.g. `PnKnob`. `UnknownNodeType` if unknown. |
+| `AddNodeReturningUuid` | `(s type, d x, d y) → (s uuid)` | `type` is the GType name, e.g. `PnKnob`. `UnknownNodeType` if unknown. The node goes on the active sheet (`GetActiveSheet`); to add it to another one, call `SelectSheet` first. |
 | `DeleteNode` | `(s uuid)` | Also drops every wire touching the node. |
 | `MoveNode` | `(s uuid, d x, d y)` | |
 | `RenameNode` | `(s uuid, s name)` | |
@@ -290,7 +290,8 @@ These are kept only so the existing functional tests keep working. New
 clients should ignore them in favour of the UUID forms above.
 
 `GetNode`, `GetNodes`, `GetWire`, `GetWires`, `GetNodeUuid` (index→uuid),
-`GetNodeProperty`/`SetNodeProperty` (by index), `AddNode` (returns an index),
+`GetNodeProperty`/`SetNodeProperty` (by index), `AddNode` (returns an index; the
+node goes on the active sheet, as with `AddNodeReturningUuid`),
 `ConnectNodes`/`ConnectNodesByUuid` (port-blind, returns a bool), `Clear`,
 `LoadFromFile`/`SaveToFile`; the debug-pane and dialog-driving helpers
 (`InjectDebugMessage`, `GetDebugRowCount`, `GetDebugRowFromId`,

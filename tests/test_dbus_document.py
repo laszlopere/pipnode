@@ -116,6 +116,36 @@ def add_node(bus, type_name: str, x: float, y: float) -> str:
               GLib.Variant("(sdd)", (type_name, x, y)), "(s)").unpack()[0]
 
 
+def node_sheet(bus, node: str) -> str:
+    return ws(bus, "GetNodePropertyByUuid",
+              GLib.Variant("(ss)", (node, "worksheet")), "(s)").unpack()[0]
+
+
+def check_added_nodes(bus, sheet: str) -> None:
+    """Add a node with both methods while @sheet is the active one: both
+    must be on it, in the document and in the JSON of the sheet."""
+    if active_sheet(bus) != sheet:
+        fail(f"the active sheet is {active_sheet(bus)!r}, want {sheet!r}")
+
+    by_uuid = add_node(bus, "PnKnob", 100.0, 100.0)
+    index = ws(bus, "AddNode",
+               GLib.Variant("(sdd)", ("PnDebug", 360.0, 100.0)),
+               "(i)").unpack()[0]
+    by_index = ws(bus, "GetNodeUuid",
+                  GLib.Variant("(u)", (index,)), "(s)").unpack()[0]
+
+    for method, node in (("AddNodeReturningUuid", by_uuid),
+                         ("AddNode", by_index)):
+        if node_sheet(bus, node) != sheet:
+            fail(f"{method} put the node on {node_sheet(bus, node)!r}, "
+                 f"want the active sheet {sheet!r}")
+
+    on_sheet = {n["uuid"] for n in json.loads(
+        ed(bus, "GetWorksheetJson", None, "(s)").unpack()[0])["nodes"]}
+    if on_sheet != {by_uuid, by_index}:
+        fail(f"sheet {sheet!r} does not hold just the two nodes added to it")
+
+
 def node_count(bus) -> int:
     return ws(bus, "GetNodeCount", None, "(u)").unpack()[0]
 
@@ -315,6 +345,22 @@ def run_test() -> None:
         expect(bus, ED_IFACE, "Open",
                GLib.Variant("(s)", (os.path.join(tmpdir, "missing.json"),)),
                None, ERR + "Failed")
+
+        # A node is added to the active sheet: a second one, and the
+        # default one after a rename, when no sheet has its old name.
+        ed(bus, "New")
+        first = active_sheet(bus)
+        ed(bus, "AddSheet", GLib.Variant("(s)", ("Second",)), "(s)")
+        ed(bus, "SelectSheet", GLib.Variant("(s)", ("Second",)))
+        check_added_nodes(bus, "Second")
+
+        ed(bus, "SelectSheet", GLib.Variant("(s)", (first,)))
+        ed(bus, "RenameSheet", GLib.Variant("(ss)", (first, "Main")))
+        check_added_nodes(bus, "Main")
+        if sheets(bus) != ["Main", "Second"]:
+            fail(f"adding nodes changed the sheets: {sheets(bus)}")
+
+        ed(bus, "New")
 
         # --- 3. Document globals (40.11) -----------------------------
         if ed(bus, "ListGlobals", None, "(a(sss))").unpack()[0]:
