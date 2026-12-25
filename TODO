@@ -1405,7 +1405,7 @@
     [ ] 103.8.  Decide: a Filter rule with an unknown operator is skipped, so
                every message passes if it is the only one. Broken JSON in the
                rules blocks messages. Better to report an error?
-    [ ] 103.9.  Unit tests of JMESPath and Query: a table of expression, input
+    [x] 103.9.  Unit tests of JMESPath and Query: a table of expression, input
                and expected result covering all 26 functions (21 have no
                test), slices, precedence, projections and parse errors; the
                message is serialised after every query.

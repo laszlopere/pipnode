@@ -25,6 +25,7 @@
 
 #include "pntest.h"
 #include "pn-jmespath.h"
+#include "jmespath-cases.h"
 
 #include <json-glib/json-glib.h>
 
@@ -389,6 +390,54 @@ test_deep_and_long_work (void)
     g_free (text);
 }
 
+/* One check for each case of the shared table; its text names the
+ * expression, the input, and what came instead of the expected result. */
+static void
+check_case (const JmespathCase *c)
+{
+    JsonNode *input = parse_input (c->input);
+    GError   *err   = NULL;
+    JsonNode *res   = pn_jmespath_search (c->expression, input, &err);
+    gchar    *got   = (res != NULL) ? json_to_string (res, FALSE) : NULL;
+    gchar    *label;
+    gboolean  ok;
+
+    if (c->expected != NULL)
+        ok = err == NULL && g_strcmp0 (got, c->expected) == 0;
+    else
+        ok = res == NULL &&
+             g_error_matches (err, PN_JMESPATH_ERROR, c->code);
+
+    label = g_strdup_printf ("%s  on %s: got %s, expected %s",
+                             c->expression, c->input,
+                             got != NULL ? got :
+                             err != NULL ? err->message : "no error set",
+                             c->expected != NULL ? c->expected : "an error");
+    pn_test_check_ (ok, label, __FILE__, __LINE__);
+
+    g_free (label);
+    g_free (got);
+    g_clear_error (&err);
+    if (res != NULL)
+        json_node_unref (res);
+    json_node_unref (input);
+}
+
+#define TABLE_TEST(name)                                       \
+    static void                                                \
+    test_table_ ## name (void)                                 \
+    {                                                          \
+        guint i;                                               \
+        for (i = 0; i < G_N_ELEMENTS (jmespath_ ## name ## _cases); i++) \
+            check_case (&jmespath_ ## name ## _cases[i]);      \
+    }
+
+TABLE_TEST (function)
+TABLE_TEST (slice)
+TABLE_TEST (precedence)
+TABLE_TEST (projection)
+TABLE_TEST (parse_error)
+
 int
 main (int argc, char **argv)
 {
@@ -406,5 +455,10 @@ main (int argc, char **argv)
     pn_test_add ("slice_steps",      test_slice_steps);
     pn_test_add ("too_deep_or_long", test_too_deep_or_long);
     pn_test_add ("deep_and_long_work", test_deep_and_long_work);
+    pn_test_add ("table_functions",    test_table_function);
+    pn_test_add ("table_slices",       test_table_slice);
+    pn_test_add ("table_precedence",   test_table_precedence);
+    pn_test_add ("table_projections",  test_table_projection);
+    pn_test_add ("table_parse_errors", test_table_parse_error);
     return pn_test_run ();
 }

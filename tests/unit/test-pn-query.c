@@ -25,6 +25,7 @@
 
 #include "pntest.h"
 #include "pn-query.h"
+#include "jmespath-cases.h"
 
 static PnNode *
 make_node (const gchar *expression,
@@ -229,6 +230,99 @@ test_result_is_independent (void)
     g_object_unref (node);
 }
 
+/* Sends the case @c through a node with @result_field, then serialises the
+ * message and compares the data bag read back from the text. */
+static void
+check_case (const JmespathCase *c, const gchar *result_field)
+{
+    gboolean     replace = *result_field == '\0';
+    guint        emits;
+    PnNode      *node = make_node (c->expression, result_field, "data/in",
+                                   &emits);
+    gchar       *json = g_strdup_printf ("{\"in\":%s}", c->input);
+    PnMessage   *msg  = pn_message_deserialize (json, NULL);
+    JsonParser  *parser = json_parser_new ();
+    JsonObject  *bag  = NULL;
+    const gchar *want = c->expected != NULL ? c->expected : "null";
+    const gchar *error = NULL;
+    gchar       *text, *expected, *label;
+    gchar       *got  = NULL;
+    gboolean     ok;
+
+    g_assert_nonnull (msg);
+    pn_node_receive_message (node, msg);
+    text = pn_message_serialize (msg, TRUE);
+
+    if (text != NULL && json_parser_load_from_data (parser, text, -1, NULL))
+        bag = json_object_get_object_member (
+                json_node_get_object (json_parser_get_root (parser)), "data");
+
+    if (bag != NULL)
+    {
+        JsonNode *n = json_node_new (JSON_NODE_OBJECT);
+
+        /* The text of the error is not compared, only that there is one. */
+        if (json_object_has_member (bag, "error"))
+        {
+            error = json_object_get_string_member (bag, "error");
+            error = g_intern_string (error);
+            json_object_remove_member (bag, "error");
+        }
+        json_node_set_object (n, bag);
+        got = json_to_string (n, FALSE);
+        json_node_unref (n);
+    }
+
+    /* An object replaces the bag, anything else goes under "value". */
+    if (!replace)
+        expected = g_strdup_printf ("{\"in\":%s,\"%s\":%s}",
+                                    c->input, result_field, want);
+    else if (*want == '{')
+        expected = g_strdup (want);
+    else
+        expected = g_strdup_printf ("{\"value\":%s}", want);
+
+    ok = emits == 1 && g_strcmp0 (got, expected) == 0 &&
+         (c->expected != NULL ? error == NULL
+                              : error != NULL && *error != '\0');
+    label = g_strdup_printf ("%s  into \"%s\": got %s, error %s, expected %s",
+                             c->expression, result_field,
+                             got != NULL ? got : "no JSON",
+                             error != NULL ? error : "none", expected);
+    pn_test_check_ (ok, label, __FILE__, __LINE__);
+
+    g_free (label);
+    g_free (expected);
+    g_free (got);
+    g_free (text);
+    g_free (json);
+    g_object_unref (parser);
+    g_object_unref (msg);
+    g_object_unref (node);
+}
+
+static void
+check_all_cases (const gchar *result_field)
+{
+    guint g, i;
+
+    for (g = 0; g < G_N_ELEMENTS (jmespath_case_groups); g++)
+        for (i = 0; i < jmespath_case_groups[g].n_cases; i++)
+            check_case (&jmespath_case_groups[g].cases[i], result_field);
+}
+
+static void
+test_table_into_member (void)
+{
+    check_all_cases ("result");
+}
+
+static void
+test_table_replaces_bag (void)
+{
+    check_all_cases ("");
+}
+
 int
 main (int argc, char **argv)
 {
@@ -239,5 +333,7 @@ main (int argc, char **argv)
     pn_test_add ("bag_into_member",       test_bag_into_member);
     pn_test_add ("bag_replaces_itself",   test_bag_replaces_itself);
     pn_test_add ("result_is_independent", test_result_is_independent);
+    pn_test_add ("table_into_member",     test_table_into_member);
+    pn_test_add ("table_replaces_bag",    test_table_replaces_bag);
     return pn_test_run ();
 }

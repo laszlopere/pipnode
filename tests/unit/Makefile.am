@@ -256,7 +256,8 @@ test_pn_icon_SOURCES         = test-pn-icon.c         pntest.c pntest.h \
 test_pn_throttle_SOURCES     = test-pn-throttle.c     pntest.c pntest.h
 test_pn_prom_SOURCES         = test-pn-prom.c         pntest.c pntest.h
 test_pn_parse_SOURCES        = test-pn-parse.c        pntest.c pntest.h
-test_pn_query_SOURCES        = test-pn-query.c        pntest.c pntest.h
+test_pn_query_SOURCES        = test-pn-query.c        pntest.c pntest.h \
+	jmespath-cases.h
 test_pn_edge_SOURCES         = test-pn-edge.c         pntest.c pntest.h
 test_pn_jump_SOURCES         = test-pn-jump.c         pntest.c pntest.h
 test_pn_success_SOURCES      = test-pn-success.c      pntest.c pntest.h
@@ -346,7 +347,8 @@ test_pn_disk_io_SOURCES       = test-pn-disk-io.c        pntest.c pntest.h \
 test_pn_var_store_SOURCES     = test-pn-var-store.c     pntest.c pntest.h
 test_pn_expr_parser_SOURCES   = test-pn-expr-parser.c   pntest.c pntest.h
 test_pn_json_path_SOURCES     = test-pn-json-path.c     pntest.c pntest.h
-test_pn_jmespath_SOURCES      = test-pn-jmespath.c      pntest.c pntest.h
+test_pn_jmespath_SOURCES      = test-pn-jmespath.c      pntest.c pntest.h \
+	jmespath-cases.h
 test_pn_subst_SOURCES         = test-pn-subst.c         pntest.c pntest.h
 test_pn_staircase_SOURCES     = test-pn-staircase.c     pntest.c pntest.h
 test_pn_auto_trigger_SOURCES  = test-pn-auto-trigger.c  pntest.c pntest.h
