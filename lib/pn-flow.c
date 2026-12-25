@@ -2912,6 +2912,8 @@ pn_flow_rename_sheet (
         const gchar *from,
         const gchar *to)
 {
+    gchar *old_name;
+    gchar *new_name;
     gint  index;
     gint  collide;
     guint i;
@@ -2934,15 +2936,20 @@ pn_flow_rename_sheet (
     if (collide >= 0 && collide != index)
         return FALSE;
 
+    /* The caller may pass a name that the flow or one of its nodes owns
+     * (from pn_flow_get_sheets(), say), and the rename frees those. */
+    old_name = g_strdup (from);
+    new_name = g_strdup (to);
+
     /* Replace the array entry first so notify::worksheet observers see
      * the new name reflected in the sheet list. */
     g_free (self->sheets->pdata[index]);
-    self->sheets->pdata[index] = g_strdup (to);
+    self->sheets->pdata[index] = g_strdup (new_name);
 
-    if (g_strcmp0 (self->active_sheet, from) == 0)
+    if (g_strcmp0 (self->active_sheet, old_name) == 0)
     {
         g_free (self->active_sheet);
-        self->active_sheet = g_strdup (to);
+        self->active_sheet = g_strdup (new_name);
         g_signal_emit (self, signals[SIG_ACTIVE_SHEET_CHANGED], 0,
                        self->active_sheet);
     }
@@ -2954,12 +2961,14 @@ pn_flow_rename_sheet (
     for (i = 0; i < count; i++)
     {
         PnNode *node = pn_node_store_get_node (self->nodes, i);
-        if (g_strcmp0 (pn_node_get_worksheet (node), from) == 0)
-            pn_node_set_worksheet (node, to);
+        if (g_strcmp0 (pn_node_get_worksheet (node), old_name) == 0)
+            pn_node_set_worksheet (node, new_name);
     }
 
-    g_signal_emit (self, signals[SIG_SHEET_RENAMED], 0, from, to);
+    g_signal_emit (self, signals[SIG_SHEET_RENAMED], 0, old_name, new_name);
     on_store_changed_mark_modified (self);
+    g_free (old_name);
+    g_free (new_name);
     return TRUE;
 }
 
