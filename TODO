@@ -1531,3 +1531,12 @@
                worksheet. Find out whether the test only looks before the
                scrolling is done, or the scrolling can really fail to happen,
                and fix the one that is wrong.
+
+[ ] 111. Meshtastic node: its worker thread hands work to the main thread with
+         g_main_context_invoke_full, which runs it on the worker itself while
+         no main loop runs. The worker can then drop the last reference to
+         the node, whose dispose joins the thread it runs on, and the program
+         crashes. Seen in the code only, not yet in a run.
+    [ ] 111.1.  Use pn_node_invoke_on_main in all six places, as the automatic
+               nodes do, and test that the worker leaves the work to the main
+               thread, without a real device.
