@@ -1348,7 +1348,7 @@
     [x] 102.2.  A document global of NaN or infinity is saved as something the
                loader cannot parse, so the file does not open again. Undo
                snapshots and recovery copies use the same serialiser.
-    [ ] 102.3.  A credentials file that does not parse loads as empty, and the
+    [x] 102.3.  A credentials file that does not parse loads as empty, and the
                next edit of a profile overwrites it: all credentials are
                lost. Keep the broken file and tell the user.
     [ ] 102.4.  Setting a global, and changing sheets or layouts, is not

@@ -933,6 +933,43 @@ select_category (PnCredentialsDialog *self, const gchar *type_id)
 }
 
 /* ------------------------------------------------------------------ */
+/*  Damaged credentials file                                           */
+/* ------------------------------------------------------------------ */
+
+/* Show in @label what is wrong with the credentials file, if anything. */
+static void
+update_problem_label (GtkWidget *label)
+{
+    gchar *text = pn_vault_dup_problem (pn_vault_get_default ());
+
+    gtk_label_set_text (GTK_LABEL (label), text != NULL ? text : "");
+    gtk_widget_set_visible (label, text != NULL);
+    g_free (text);
+}
+
+static GtkWidget *
+create_problem_label (void)
+{
+    GtkWidget *label = gtk_label_new (NULL);
+
+    gtk_label_set_line_wrap      (GTK_LABEL (label), TRUE);
+    gtk_label_set_line_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_selectable     (GTK_LABEL (label), TRUE);
+    gtk_label_set_xalign         (GTK_LABEL (label), 0.0);
+    gtk_label_set_max_width_chars (GTK_LABEL (label), 54);
+    gtk_style_context_add_class (gtk_widget_get_style_context (label),
+                                 GTK_STYLE_CLASS_ERROR);
+    g_object_set (label, "margin", 12, "can-focus", FALSE, NULL);
+    gtk_widget_set_no_show_all (label, TRUE);
+
+    g_signal_connect_object (pn_vault_get_default (), "changed",
+                             G_CALLBACK (update_problem_label), label,
+                             G_CONNECT_SWAPPED);
+    update_problem_label (label);
+    return label;
+}
+
+/* ------------------------------------------------------------------ */
 /*  GObject plumbing                                                  */
 /* ------------------------------------------------------------------ */
 
@@ -1010,6 +1047,9 @@ pn_credentials_dialog_init (PnCredentialsDialog *self)
 
     outer = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
     gtk_container_add (GTK_CONTAINER (self), outer);
+
+    gtk_box_pack_start (GTK_BOX (outer), create_problem_label (),
+                        FALSE, FALSE, 0);
 
     paned = gtk_paned_new (GTK_ORIENTATION_HORIZONTAL);
     gtk_paned_set_position (GTK_PANED (paned), 170);

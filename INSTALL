@@ -205,6 +205,10 @@ for servers and CI, both resolved ahead of the file:
                                        file at all (upper-cased, every
                                        non-alphanumeric byte folded to _).
 
+A file that cannot be loaded is reported (by pipnode-run on stderr) and is
+not written over: the first change of a credential renames it to
+credentials.json.broken and starts a new one.
+
 When packaging, treat credentials.json as user state: do not ship it, and
 back it up / set its permissions like any other secret store.  See PLUGINS
 section 18 for the declaring-plugin side.

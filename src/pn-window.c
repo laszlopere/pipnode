@@ -29,6 +29,7 @@
 #include "pn-node-dialog.h"
 #include "pn-file-chooser-entry.h"
 #include "pn-recovery.h"
+#include "pn-vault.h"
 
 #include <json-glib/json-glib.h>
 #include <glib/gstdio.h>
@@ -1601,6 +1602,58 @@ on_flow_load_problems (
     g_object_set_data_full (G_OBJECT (self->problems_bar), "problems",
                             g_strjoinv ("\n", (gchar **) problems), g_free);
     gtk_widget_show (self->problems_bar);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Damaged credentials file                                           */
+/* ------------------------------------------------------------------ */
+
+/** Show @bar when there is news about the credentials file.  A bar the user
+ *  has closed stays closed while the text is the same: the vault announces
+ *  every single edit. */
+static void
+update_credentials_bar (GtkWidget *bar)
+{
+    GtkLabel *label = g_object_get_data (G_OBJECT (bar), "label");
+    gchar    *text  = pn_vault_dup_problem (pn_vault_get_default ());
+
+    if (g_strcmp0 (text != NULL ? text : "", gtk_label_get_text (label)) != 0)
+    {
+        gtk_label_set_text (label, text != NULL ? text : "");
+        gtk_widget_set_visible (bar, text != NULL);
+    }
+    g_free (text);
+}
+
+/** Its own bar, as the problems bar follows the document. */
+static GtkWidget *
+create_credentials_bar (void)
+{
+    GtkWidget *bar   = gtk_info_bar_new ();
+    GtkWidget *label = gtk_label_new (NULL);
+
+    gtk_info_bar_set_message_type (GTK_INFO_BAR (bar), GTK_MESSAGE_WARNING);
+    gtk_info_bar_set_show_close_button (GTK_INFO_BAR (bar), TRUE);
+
+    gtk_label_set_xalign         (GTK_LABEL (label), 0.0);
+    gtk_label_set_line_wrap      (GTK_LABEL (label), TRUE);
+    gtk_label_set_line_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
+    gtk_box_pack_start (
+            GTK_BOX (gtk_info_bar_get_content_area (GTK_INFO_BAR (bar))),
+            label, TRUE, TRUE, 0);
+    g_object_set_data (G_OBJECT (bar), "label", label);
+
+    g_signal_connect (bar, "response", G_CALLBACK (gtk_widget_hide), NULL);
+
+    gtk_widget_show_all (bar);
+    gtk_widget_hide (bar);
+    gtk_widget_set_no_show_all (bar, TRUE);
+
+    g_signal_connect_object (pn_vault_get_default (), "changed",
+                             G_CALLBACK (update_credentials_bar), bar,
+                             G_CONNECT_SWAPPED);
+    update_credentials_bar (bar);
+    return bar;
 }
 
 /* ------------------------------------------------------------------ */
@@ -5087,6 +5140,9 @@ pn_window_constructed (GObject *object)
 
     self->problems_bar = create_problems_bar (self);
     gtk_box_pack_start (GTK_BOX (vbox), self->problems_bar, FALSE, FALSE, 0);
+
+    gtk_box_pack_start (GTK_BOX (vbox), create_credentials_bar (),
+                        FALSE, FALSE, 0);
 
     self->recovery_bar = create_recovery_bar (self);
     gtk_box_pack_start (GTK_BOX (vbox), self->recovery_bar, FALSE, FALSE, 0);

@@ -36,6 +36,7 @@ PYTHON_TESTS = \
 	test_devices_menu_providers.py \
 	test_credentials_profile.py \
 	test_credentials_migration.py \
+	test_credentials_broken.py \
 	test_no_plugins_flag.py \
 	test_palette_activate.py \
 	test_panel_engine_run.py \

@@ -31,6 +31,7 @@
 #include "pn-node-factory.h"
 
 #include <glib/gstdio.h>
+#include <string.h>
 
 /* --- a throwaway node with a profile-ref property -------------------- */
 
@@ -350,6 +351,169 @@ test_node_ref_allow_none (void)
     g_object_unref (n);
 }
 
+/* --- a file that cannot be loaded ------------------------------------ */
+
+/* The vault reports such a file as a warning too; keep it out of the
+ * output of the tests. */
+static void
+drop_warning (const gchar *domain, GLogLevelFlags level,
+              const gchar *message, gpointer user_data)
+{
+    (void) domain;
+    (void) level;
+    (void) message;
+    (void) user_data;
+}
+
+static void
+check_content (const gchar *path, const gchar *expected)
+{
+    gchar *text = NULL;
+
+    g_file_get_contents (path, &text, NULL, NULL);
+    PN_CHECK_CMPSTR (text, ==, expected);
+    g_free (text);
+}
+
+static void
+check_problem (PnVault *v, const gchar *part)
+{
+    gchar *text = pn_vault_dup_problem (v);
+
+    PN_CHECK (text != NULL && strstr (text, part) != NULL);
+    PN_CHECK (text == NULL || strstr (text, "s3cr3t") == NULL);
+    g_free (text);
+}
+
+/* Whatever is wrong with the file, it stays as it is until the first change,
+ * which keeps it under another name and then saves as usual. */
+static void
+test_broken_file_kept (void)
+{
+    static const struct { const gchar *text, *reason; } cases[] = {
+        { "{\n  \"profiles\": {\n    \"home\": s3cr3t\n  }\n}\n", "line 3" },
+        { "{ \"profiles\": { \"home\": { \"type\": \"te",
+          "not valid JSON" },
+        { "[ \"s3cr3t\" ]", "JSON object" },
+        { "{ \"profiles\": [ \"s3cr3t\" ] }", "profiles" },
+        { "{ \"defaults\": 7, \"profiles\": {} }", "defaults" },
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        gchar     *name = g_strdup_printf ("broken-%u.json", i);
+        gchar     *path = tmp_file (name);
+        gchar     *kept = g_strconcat (path, ".broken", NULL);
+        PnVault   *v;
+        PnProfile *p;
+        GStatBuf   st;
+        gchar     *s;
+
+        g_file_set_contents (path, cases[i].text, -1, NULL);
+        v = pn_vault_new_for_path (path);
+        PN_CHECK (pn_vault_get_profile (v, "home") == NULL);
+        check_problem (v, cases[i].reason);
+        check_content (path, cases[i].text);
+        PN_CHECK_FALSE (g_file_test (kept, G_FILE_TEST_EXISTS));
+
+        p = pn_vault_create_profile (v, "test-broker", "New");
+        pn_profile_set_field (p, "url", "tcp://new:1883");
+        check_content (kept, cases[i].text);
+        PN_CHECK_CMPINT (g_stat (kept, &st), ==, 0);
+        PN_CHECK_CMPINT ((gint) (st.st_mode & 0777), ==, 0600);
+        check_problem (v, kept);
+        g_object_unref (v);
+
+        v = pn_vault_new_for_path (path);
+        s = pn_vault_dup_problem (v);
+        PN_CHECK (s == NULL);
+        g_free (s);
+        p = pn_vault_get_profile (v, "new");
+        PN_CHECK (p != NULL);
+        if (p != NULL)
+        {
+            s = pn_profile_get_string (p, "url");
+            PN_CHECK_CMPSTR (s, ==, "tcp://new:1883");
+            g_free (s);
+        }
+        g_object_unref (v);
+
+        g_free (kept);
+        g_free (path);
+        g_free (name);
+    }
+}
+
+/* A second broken file does not replace the one kept before. */
+static void
+test_broken_file_twice (void)
+{
+    gchar *path = tmp_file ("twice.json");
+    gchar *one  = tmp_file ("twice.json.broken");
+    gchar *two  = tmp_file ("twice.json.broken-2");
+    guint  i;
+
+    for (i = 0; i < 2; i++)
+    {
+        PnVault *v;
+
+        g_file_set_contents (path, i == 0 ? "{ first" : "{ second", -1, NULL);
+        v = pn_vault_new_for_path (path);
+        pn_vault_create_profile (v, "test-broker", "New");
+        g_object_unref (v);
+    }
+    check_content (one, "{ first");
+    check_content (two, "{ second");
+
+    g_free (two);
+    g_free (one);
+    g_free (path);
+}
+
+/* What cannot be moved aside is not written over either. */
+static void
+test_broken_file_stuck (void)
+{
+    gchar   *path = tmp_file ("stuck.json");
+    gchar   *kept = tmp_file ("stuck.json.broken");
+    PnVault *v;
+
+    g_mkdir (path, 0700);
+    v = pn_vault_new_for_path (path);
+    pn_vault_create_profile (v, "test-broker", "New");
+    check_problem (v, "not saved");
+    PN_CHECK (g_file_test (path, G_FILE_TEST_IS_DIR));
+    PN_CHECK_FALSE (g_file_test (kept, G_FILE_TEST_EXISTS));
+
+    g_object_unref (v);
+    g_rmdir (path);
+    g_free (kept);
+    g_free (path);
+}
+
+/* No file and an empty file are both just an empty store. */
+static void
+test_empty_file (void)
+{
+    gchar   *path = tmp_file ("empty.json");
+    gchar   *kept = tmp_file ("empty.json.broken");
+    PnVault *v    = pn_vault_new_for_path (path);
+
+    PN_CHECK (pn_vault_dup_problem (v) == NULL);
+    g_object_unref (v);
+
+    g_file_set_contents (path, "", -1, NULL);
+    v = pn_vault_new_for_path (path);
+    PN_CHECK (pn_vault_dup_problem (v) == NULL);
+    pn_vault_create_profile (v, "test-broker", "New");
+    PN_CHECK_FALSE (g_file_test (kept, G_FILE_TEST_EXISTS));
+    g_object_unref (v);
+
+    g_free (kept);
+    g_free (path);
+}
+
 static void
 register_test_schema (void)
 {
@@ -382,6 +546,7 @@ main (int argc, char **argv)
 
     pn_test_init (&argc, &argv, "pn-vault");
     register_test_schema ();
+    g_log_set_handler (NULL, G_LOG_LEVEL_WARNING, drop_warning, NULL);
 
     pn_test_add ("create_and_read", test_create_and_read);
     pn_test_add ("resolution_precedence", test_resolution_precedence);
@@ -389,6 +554,10 @@ main (int argc, char **argv)
     pn_test_add ("file_is_0600", test_file_is_0600);
     pn_test_add ("roundtrip", test_roundtrip);
     pn_test_add ("default_profile", test_default_profile);
+    pn_test_add ("broken_file_kept", test_broken_file_kept);
+    pn_test_add ("broken_file_twice", test_broken_file_twice);
+    pn_test_add ("broken_file_stuck", test_broken_file_stuck);
+    pn_test_add ("empty_file", test_empty_file);
     pn_test_add ("node_ref_resolution", test_node_ref_resolution);
     pn_test_add ("node_ref_allow_none", test_node_ref_allow_none);
 

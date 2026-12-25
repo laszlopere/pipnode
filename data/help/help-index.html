@@ -839,6 +839,15 @@ which overrides the stored value; see the <code>README</code> and
 <code>INSTALL</code> files for the headless details.
 </p>
 
+<p>
+If the file cannot be loaded, for example after a typing error in it, a bar
+in the editor window and the credentials manager say so, and no stored
+credentials are available. Repair the file and restart Pipnode. If the
+credentials are changed before that, the damaged file is first renamed to
+<code>credentials.json.broken</code> (then <code>.broken-2</code>, and so
+on), so nothing in it is lost.
+</p>
+
 <h2 id="plugins">Plugins</h2>
 
 <p>

@@ -77,6 +77,22 @@ PnVault *pn_vault_get_default (void);
  */
 PnVault *pn_vault_new_for_path (const gchar *path);
 
+/**
+ * pn_vault_dup_problem:
+ * @self: a vault
+ *
+ * Tells whether the file behind the vault exists but could not be loaded,
+ * e.g. because of a typing error in it.  Such a vault starts empty.  The file
+ * is not touched until the first change of a profile, which moves it to
+ * "<file>.broken" before the new one is written; when it cannot be moved,
+ * nothing is written.  The text follows these steps, so a view of it has to be
+ * refreshed on #PnVault::changed.
+ *
+ * Returns: (transfer full) (nullable): a message for the user, or %NULL when
+ *   the file was loaded or does not exist.  Free with g_free().
+ */
+gchar *pn_vault_dup_problem (PnVault *self);
+
 /* ---- profile lookup / enumeration ------------------------------- */
 
 /**

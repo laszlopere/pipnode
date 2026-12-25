@@ -21,6 +21,8 @@
 #include "pn-node-factory.h"
 #include "pn-profile-schema.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <glib/gstdio.h>
 #include <json-glib/json-glib.h>
 
@@ -84,6 +86,14 @@ struct _PnVault
     /* Held while load_from_file() populates the object so the mutators
      * it calls do not write the file back out under us. */
     gboolean    loading;
+
+    /* Why the file could not be loaded, or %NULL.  While @load_error is set
+     * and @kept_path is not, the file still holds credentials that are not
+     * in memory, so it must not be written over.  @kept_path is where it
+     * went, @keep_error why it could not be moved there. */
+    gchar      *load_error;
+    gchar      *kept_path;
+    gchar      *keep_error;
 };
 
 G_DEFINE_TYPE (PnVault, pn_vault, G_TYPE_OBJECT)
@@ -110,6 +120,94 @@ default_config_path (void)
 /*  Persistence                                                        */
 /* ------------------------------------------------------------------ */
 
+/* Say on the terminal or in the journal what pn_vault_dup_problem() says;
+ * pipnode-run has no other place for it. */
+static void
+warn_problem (PnVault *self)
+{
+    gchar *text = pn_vault_dup_problem (self);
+
+    if (text != NULL)
+        g_warning ("%s", text);
+    g_free (text);
+}
+
+/* Create an empty file under the first free name of the form "<path>.broken",
+ * "<path>.broken-2", ...  Creating it reserves the name, so that a second
+ * process keeping the same file cannot replace the copy of the first. */
+static gchar *
+reserve_kept_path (const gchar *path)
+{
+    guint n;
+
+    for (n = 1; n < 1000; n++)
+    {
+        gchar *name = n == 1 ? g_strdup_printf ("%s.broken", path)
+                             : g_strdup_printf ("%s.broken-%u", path, n);
+        int    fd   = g_open (name, O_CREAT | O_EXCL | O_WRONLY, 0600);
+
+        if (fd >= 0)
+        {
+            g_close (fd, NULL);
+            return name;
+        }
+        if (errno != EEXIST)
+        {
+            int saved = errno;
+
+            g_free (name);
+            errno = saved;
+            return NULL;
+        }
+        g_free (name);
+    }
+    errno = EEXIST;
+    return NULL;
+}
+
+/* Move a file that could not be loaded out of the way of the next save.
+ * Returns %FALSE when it is still there, and must not be written over. */
+static gboolean
+keep_broken_file (PnVault *self)
+{
+    gchar *previous;
+    gchar *kept  = NULL;
+    int    saved = 0;
+
+    if (self->load_error == NULL || self->kept_path != NULL)
+        return TRUE;
+
+    if (!g_file_test (self->config_path, G_FILE_TEST_EXISTS))
+    {
+        /* Taken away by the user in the meantime. */
+        g_clear_pointer (&self->load_error, g_free);
+        g_clear_pointer (&self->keep_error, g_free);
+        return TRUE;
+    }
+
+    /* A directory, say, was never a credentials file: leave it alone. */
+    if (!g_file_test (self->config_path, G_FILE_TEST_IS_REGULAR))
+        saved = EINVAL;
+    else if ((kept = reserve_kept_path (self->config_path)) == NULL)
+        saved = errno;
+    else if (g_rename (self->config_path, kept) != 0)
+    {
+        saved = errno;
+        g_unlink (kept);
+        g_clear_pointer (&kept, g_free);
+    }
+
+    previous         = self->keep_error;
+    self->keep_error = kept == NULL ? g_strdup (g_strerror (saved)) : NULL;
+    self->kept_path  = kept;
+
+    /* Each edit tries again; report the same failure only once. */
+    if (kept != NULL || g_strcmp0 (previous, self->keep_error) != 0)
+        warn_problem (self);
+    g_free (previous);
+    return kept != NULL;
+}
+
 /* Write the whole store to @self->config_path with the file forced to
  * mode 0600.  Atomic content via g_file_set_contents; the chmod right
  * after closes the permission window the temp-file default would leave.
@@ -124,7 +222,7 @@ pn_vault_save_now (PnVault *self)
     gchar         *dir;
     GList         *ids, *l;
 
-    if (self->config_path == NULL)
+    if (self->config_path == NULL || !keep_broken_file (self))
         return;
 
     b = json_builder_new ();
@@ -224,12 +322,66 @@ pn_vault_schedule_save (PnVault *self)
     g_signal_emit (self, signals[SIG_CHANGED], 0);
 }
 
+/* TRUE when @obj has no member @name, or one that is an object. */
+static gboolean
+member_is_object_or_absent (JsonObject *obj, const gchar *name)
+{
+    JsonNode *node = json_object_get_member (obj, name);
+
+    return node == NULL || JSON_NODE_HOLDS_OBJECT (node);
+}
+
+/* The parser knows the line only while it is reporting the error. */
+static void
+on_parse_error (JsonParser *parser, const GError *error, gpointer line)
+{
+    (void) error;
+    *(guint *) line = json_parser_get_current_line (parser);
+}
+
+/* Load the text of the store into @parser.  Returns why it is not one, or
+ * %NULL when it is fine.  The parser's own message is left out: it may quote
+ * a piece of a password. */
+static gchar *
+parse_store (JsonParser *parser, const gchar *text, gsize length)
+{
+    JsonNode   *root;
+    JsonObject *obj;
+    guint       line = 0;
+    gulong      handler;
+    gboolean    ok;
+
+    handler = g_signal_connect (parser, "error",
+                                G_CALLBACK (on_parse_error), &line);
+    ok = json_parser_load_from_data (parser, text, (gssize) length, NULL);
+    g_signal_handler_disconnect (parser, handler);
+    if (!ok)
+    {
+        return line > 0
+            ? g_strdup_printf ("it is not valid JSON, see line %u", line)
+            : g_strdup ("it is not valid JSON");
+    }
+
+    root = json_parser_get_root (parser);
+    if (root == NULL || !JSON_NODE_HOLDS_OBJECT (root))
+        return g_strdup ("it does not hold a JSON object");
+
+    obj = json_node_get_object (root);
+    if (!member_is_object_or_absent (obj, "profiles"))
+        return g_strdup ("its \"profiles\" is not a JSON object");
+    if (!member_is_object_or_absent (obj, "defaults"))
+        return g_strdup ("its \"defaults\" is not a JSON object");
+    return NULL;
+}
+
 static void
 pn_vault_load_from_file (PnVault *self)
 {
     JsonParser *parser;
-    JsonNode   *root;
     JsonObject *obj;
+    GError     *error  = NULL;
+    gchar      *text   = NULL;
+    gsize       length = 0;
 
     if (self->config_path == NULL)
         return;
@@ -240,19 +392,31 @@ pn_vault_load_from_file (PnVault *self)
      * build, restored from backup, or edited by hand may be too open. */
     g_chmod (self->config_path, 0600);
 
+    if (!g_file_get_contents (self->config_path, &text, &length, &error))
+    {
+        self->load_error = g_strdup (error->message);
+        g_error_free (error);
+        warn_problem (self);
+        return;
+    }
+
+    /* An empty file has nothing in it to lose. */
+    if (length == 0)
+    {
+        g_free (text);
+        return;
+    }
+
     parser = json_parser_new ();
-    if (!json_parser_load_from_file (parser, self->config_path, NULL))
+    self->load_error = parse_store (parser, text, length);
+    g_free (text);
+    if (self->load_error != NULL)
     {
         g_object_unref (parser);
+        warn_problem (self);
         return;
     }
-    root = json_parser_get_root (parser);
-    if (root == NULL || !JSON_NODE_HOLDS_OBJECT (root))
-    {
-        g_object_unref (parser);
-        return;
-    }
-    obj = json_node_get_object (root);
+    obj = json_node_get_object (json_parser_get_root (parser));
 
     self->loading = TRUE;
 
@@ -335,6 +499,9 @@ pn_vault_finalize (GObject *object)
     PnVault *self = PN_VAULT (object);
 
     g_clear_pointer (&self->config_path, g_free);
+    g_clear_pointer (&self->load_error, g_free);
+    g_clear_pointer (&self->kept_path, g_free);
+    g_clear_pointer (&self->keep_error, g_free);
     g_clear_pointer (&self->profiles, g_hash_table_unref);
     g_clear_pointer (&self->defaults, g_hash_table_unref);
 
@@ -395,6 +562,43 @@ pn_vault_get_default (void)
         pn_vault_load_from_file (singleton);
     }
     return singleton;
+}
+
+gchar *
+pn_vault_dup_problem (PnVault *self)
+{
+    gchar   *path;
+    gchar   *kept;
+    GString *text;
+
+    g_return_val_if_fail (PN_IS_VAULT (self), NULL);
+
+    if (self->load_error == NULL)
+        return NULL;
+
+    path = g_filename_display_name (self->config_path);
+    text = g_string_new (NULL);
+    g_string_append_printf (text,
+            "The credentials in %s could not be loaded: %s.  ",
+            path, self->load_error);
+
+    if (self->kept_path != NULL)
+    {
+        kept = g_filename_display_name (self->kept_path);
+        g_string_append_printf (text, "The file was kept as %s.", kept);
+        g_free (kept);
+    }
+    else if (self->keep_error != NULL)
+        g_string_append_printf (text,
+                "It could not be moved aside (%s), so changes to the "
+                "credentials are not saved.", self->keep_error);
+    else
+        g_string_append (text,
+                "Repair the file and restart Pipnode; if the credentials are "
+                "changed before that, the file is kept under another name.");
+
+    g_free (path);
+    return g_string_free (text, FALSE);
 }
 
 /* ------------------------------------------------------------------ */
