@@ -2901,6 +2901,61 @@ test_reorder_sheet_keeps_nodes (void)
     g_object_unref (flow);
 }
 
+/* A list of the sheets kept with the signals alone, as the tabs are. */
+static void
+on_sheet_added (PnFlow *flow G_GNUC_UNUSED, const gchar *name, GPtrArray *tabs)
+{
+    g_ptr_array_add (tabs, g_strdup (name));
+}
+
+static void
+on_sheet_removed (PnFlow      *flow G_GNUC_UNUSED,
+                  const gchar *name,
+                  GPtrArray   *tabs)
+{
+    guint index;
+
+    PN_CHECK (g_ptr_array_find_with_equal_func (tabs, name, g_str_equal,
+                                                &index));
+    g_ptr_array_remove_index (tabs, index);
+}
+
+/* The default sheet comes back, whether or not a sheet has its name, and is
+ * announced only if there was none. */
+static void
+test_clear_sheets (void)
+{
+    static const gchar *const first[] = { "Main", "Worksheet" };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (first); i++)
+    {
+        PnFlow    *flow = pn_flow_new ();
+        GPtrArray *tabs = g_ptr_array_new_with_free_func (g_free);
+        guint      n;
+
+        pn_flow_rename_sheet (flow, "Worksheet", first[i]);
+        g_ptr_array_add (tabs, g_strdup (first[i]));
+        g_signal_connect (flow, "sheet-added",
+                          G_CALLBACK (on_sheet_added), tabs);
+        g_signal_connect (flow, "sheet-removed",
+                          G_CALLBACK (on_sheet_removed), tabs);
+        pn_flow_add_sheet (flow, "Second");
+
+        pn_flow_clear (flow);
+        PN_CHECK_CMPSTR (pn_flow_get_sheets (flow, &n)[0], ==, "Worksheet");
+        PN_CHECK_CMPINT (n, ==, 1u);
+        PN_CHECK_CMPSTR (pn_flow_get_active_sheet (flow), ==, "Worksheet");
+        PN_CHECK_FALSE (pn_flow_is_modified (flow));
+        PN_CHECK_CMPINT (tabs->len, ==, 1u);
+        PN_CHECK (tabs->len == 1
+                  && g_str_equal (tabs->pdata[0], "Worksheet"));
+
+        g_object_unref (flow);
+        g_ptr_array_unref (tabs);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2965,6 +3020,7 @@ main (int argc, char **argv)
     pn_test_add ("save_keeps_mode",       test_save_keeps_mode);
     pn_test_add ("save_through_links",    test_save_through_links);
     pn_test_add ("save_link_loop",        test_save_link_loop);
+    pn_test_add ("clear_sheets",          test_clear_sheets);
     pn_test_add ("remove_sheet_wires",    test_remove_sheet_drops_wires);
     pn_test_add ("remove_sheet_active",   test_remove_sheet_active);
     pn_test_add ("rename_sheet_nodes",    test_rename_sheet_keeps_nodes);

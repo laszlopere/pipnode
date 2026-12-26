@@ -23,7 +23,8 @@
  * Pinned here: renaming, moving and deleting act on the tab clicked, not
  * on the one shown; the tabs, the document and the nodes agree afterwards;
  * renaming and deleting are one step each for undo; nothing changes when
- * cancelled or refused; and the last sheet cannot be deleted. */
+ * cancelled or refused; the last sheet cannot be deleted; and a new
+ * document has the one default sheet. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -562,6 +563,29 @@ test_rename_refused (void)
     teardown (&f);
 }
 
+/* ---- a new document ---- */
+
+/* File -> New, with and without a sheet that has the default name. */
+static void
+test_new (void)
+{
+    static const gchar *const names[] = { "A", "Worksheet" };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (names); i++)
+    {
+        Fixture f;
+
+        setup (&f);
+        pn_flow_rename_sheet (f.flow, "A", names[i]);
+        forget_changes (&f);
+        choose_item (&f, "_New");
+        check_sheets (&f, "Worksheet:", "Worksheet");
+        PN_CHECK_FALSE (pn_flow_is_modified (f.flow));
+        teardown (&f);
+    }
+}
+
 /* ---- moving ---- */
 
 static void
@@ -931,6 +955,7 @@ main (int argc, char **argv)
 
     pn_test_add ("rename",           test_rename);
     pn_test_add ("rename_refused",   test_rename_refused);
+    pn_test_add ("new",              test_new);
     pn_test_add ("move",             test_move);
     pn_test_add ("move_ends",        test_move_ends);
     pn_test_add ("drag",             test_drag);

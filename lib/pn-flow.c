@@ -2717,10 +2717,15 @@ pn_flow_clear (PnFlow *self)
     flow_reset_layouts (self);
 
     /* Tell every host that all but the canonical default sheet just
-     * went away.  Walk a copy so emitting "sheet-removed" in the loop
-     * cannot trip over the live array. */
+     * went away, and that the default one is new if no sheet had its
+     * name: a host that only drops the others is left without a tab.
+     * Walk a copy so emitting "sheet-removed" in the loop cannot trip
+     * over the live array. */
     {
-        GPtrArray *removed = g_ptr_array_new_with_free_func (g_free);
+        GPtrArray *removed     = g_ptr_array_new_with_free_func (g_free);
+        gboolean   had_default =
+                sheet_find_index (self, PN_FLOW_DEFAULT_SHEET) >= 0;
+
         for (i = 0; i < self->sheets->len; i++)
         {
             const gchar *name = self->sheets->pdata[i];
@@ -2731,6 +2736,9 @@ pn_flow_clear (PnFlow *self)
         for (i = 0; i < removed->len; i++)
             g_signal_emit (self, signals[SIG_SHEET_REMOVED], 0,
                            (const gchar *) removed->pdata[i]);
+        if (!had_default)
+            g_signal_emit (self, signals[SIG_SHEET_ADDED], 0,
+                           PN_FLOW_DEFAULT_SHEET);
         g_signal_emit (self, signals[SIG_ACTIVE_SHEET_CHANGED], 0,
                        self->active_sheet);
         g_ptr_array_unref (removed);

@@ -389,6 +389,24 @@ def run_test() -> None:
         if sheets(bus) != ["Main", "Second"]:
             fail(f"adding nodes changed the sheets: {sheets(bus)}")
 
+        # No sheet has the default name now.  New brings that sheet back,
+        # and so does Open for a file that has it.
+        ed(bus, "New")
+        if sheets(bus) != [first]:
+            fail(f"New left the sheets {sheets(bus)}, want {[first]}")
+        check_added_nodes(bus, first)
+
+        ed(bus, "RenameSheet", GLib.Variant("(ss)", (first, "Main")))
+        ed(bus, "Open", GLib.Variant("(s)", (path,)))
+        if sheets(bus) != [first] or active_sheet(bus) != first:
+            fail(f"Open left the sheets {sheets(bus)}, want {[first]}")
+        if node_count(bus) != 3:
+            fail(f"Open should have loaded 3 nodes, got {node_count(bus)}")
+        added = add_node(bus, "PnKnob", 100.0, 500.0)
+        if node_sheet(bus, added) != first:
+            fail(f"after Open the node went to {node_sheet(bus, added)!r}, "
+                 f"want {first!r}")
+
         ed(bus, "New")
 
         # --- 3. Document globals (40.11) -----------------------------
