@@ -490,6 +490,8 @@ check_failed (PnNode *node, const gchar *reason)
     PN_CHECK_NEAR (pn_test_num (cap.last, "value"), 6.0, 1e-12);
     PN_CHECK      (pn_test_bool (cap.last, "deprecated"));
 
+    /* The node outlives the capture on this stack. */
+    g_signal_handlers_disconnect_by_data (node, &cap);
     g_clear_object (&cap.last);
     g_object_unref (msg);
     g_free (want);
