@@ -655,9 +655,11 @@ tm_set_line_limit (PnTmuxMonitor *self, guint n)
 /*  largest k where the previous tick's last k lines exactly match     */
 /*  the new tick's first k lines — that's the overlap the user has     */
 /*  already seen.  Everything after that k is the genuinely-new tail   */
-/*  and is what the message carries.  If there is no overlap (the      */
-/*  pane was cleared, the session was switched in tmux, etc.) the      */
-/*  whole new capture is emitted verbatim.                             */
+/*  and is what the message carries.  The last of the k lines may have */
+/*  grown since, which is what typing does; it then counts as new and  */
+/*  is sent as a whole line, not only the characters added to it.      */
+/*  If there is no overlap (the pane was cleared, the session was      */
+/*  switched in tmux, etc.) the whole new capture is emitted verbatim. */
 /*                                                                     */
 /*  Complexity is O(min(M,N)·L) where M,N are the line counts and L    */
 /*  the average line length.  M,N are bounded by :line-limit (50 by    */
@@ -687,19 +689,16 @@ tm_compute_delta (const gchar *prev, const gchar *curr)
     best = 0;
     for (k = kmax; k > 0; k--)
     {
-        gboolean match = TRUE;
-        guint    i;
-        for (i = 0; i < k; i++)
-        {
-            if (g_strcmp0 (prev_lines[m - k + i], curr_lines[i]) != 0)
-            {
-                match = FALSE;
+        guint i;
+
+        for (i = 0; i < k - 1; i++)
+            if (strcmp (prev_lines[m - k + i], curr_lines[i]) != 0)
                 break;
-            }
-        }
-        if (match)
+
+        /* The last line of the previous capture may be a longer one now. */
+        if (i == k - 1 && g_str_has_prefix (curr_lines[i], prev_lines[m - 1]))
         {
-            best = k;
+            best = strcmp (curr_lines[i], prev_lines[m - 1]) == 0 ? k : k - 1;
             break;
         }
     }

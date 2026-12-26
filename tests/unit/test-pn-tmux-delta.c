@@ -147,6 +147,46 @@ test_repeated_lines (void)
 }
 
 static void
+test_grown_line (void)
+{
+    PnTmuxMonitor *tm = new_monitor ();
+
+    /* Typing sends the line it is done in, and none of those above. */
+    check_pane (tm, "a\nb\n$ \n",              "a\nb\n$");
+    check_pane (tm, "a\nb\n$ l\n",             "$ l");
+    check_pane (tm, "a\nb\n$ ls\n",            "$ ls");
+    check_pane (tm, "a\nb\n$ ls\n",            NULL);
+
+    /* So does a line that grew and got others below it. */
+    check_pane (tm, "a\nb\n$ ls -l\nx\n$ \n", "$ ls -l\nx\n$");
+
+    /* The oldest lines may leave the window at the same time. */
+    check_pane (tm, "$ ls -l\nx\n$ id\ny\n",   "$ id\ny");
+
+    /* Only the last line can grow: a change above it is another pane. */
+    check_pane (tm, "$ ls -l\nxx\n$ id\nyy\n",
+                "$ ls -l\nxx\n$ id\nyy");
+
+    g_object_unref (tm);
+}
+
+static void
+test_grown_single_line (void)
+{
+    PnTmuxMonitor *tm = new_monitor ();
+
+    check_pane (tm, "$ \n",       "$");
+    check_pane (tm, "$ l\n",      "$ l");
+    check_pane (tm, "$ ls\nx\n", "$ ls\nx");
+
+    /* A new pane whose first line happens to begin like the old last one
+     * is sent complete. */
+    check_pane (tm, "xyz\nq\n",  "xyz\nq");
+
+    g_object_unref (tm);
+}
+
+static void
 test_other_content (void)
 {
     PnTmuxMonitor *tm = new_monitor ();
@@ -242,6 +282,8 @@ main (int argc, char **argv)
     pn_test_add ("new_lines",      test_new_lines);
     pn_test_add ("blank_lines",    test_blank_lines);
     pn_test_add ("repeated_lines", test_repeated_lines);
+    pn_test_add ("grown_line",     test_grown_line);
+    pn_test_add ("grown_single",   test_grown_single_line);
     pn_test_add ("other_content",  test_other_content);
     pn_test_add ("other_session",  test_other_session);
     pn_test_add ("failure",        test_failure);

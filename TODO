@@ -1413,7 +1413,7 @@
     [x] 104.6.  The remote script of the temperature and ambient nodes is not
                quoted for ssh; it runs by luck, and the remote environment
                gets into its output.
-    [ ] 104.7.  tmux monitor sends the whole pane again when the last line grew,
+    [x] 104.7.  tmux monitor sends the whole pane again when the last line grew,
                which is what typing does.
     [ ] 104.8.  Disk I/O "all" counts dm-* and md* devices on top of the disks
                below them, about 3 times the real figure.

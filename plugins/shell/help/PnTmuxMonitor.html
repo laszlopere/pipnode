@@ -42,7 +42,9 @@ The emitted message (topic <code>tmux</code>) carries:
       run, so the node keeps the previous tick's text and computes
       the longest line-wise overlap between the two; whatever lies
       past that overlap is the genuine new tail and is what the
-      message carries.  When the panes share no overlap (the user
+      message carries.  A last line that has grown since, as while
+      somebody types, counts as new and is sent again as a whole line,
+      without the lines above it.  When the panes share no overlap (the user
       cleared the screen, the session was switched in tmux, etc.)
       the full new capture is emitted instead, so a downstream
       consumer never has to re-derive the missing history itself.
