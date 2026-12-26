@@ -1072,6 +1072,31 @@ test_format_rejects_unsafe (void)
     split_free (&s);
 }
 
+/* The error shows the whole character that is no conversion, so it stays
+ * valid UTF-8. */
+static void
+test_format_rejects_non_ascii (void)
+{
+    Split s = literals ("text 0, 0, \"%\xc3\xa9\", a\n"
+                        "text 0, 0, \"%.1\xe2\x82\xac!\", a\n"
+                        "text 0, 0, \"\xc3\xa9 %5\xf0\x9f\x98\x80\xc3\xa9\", a\n"
+                        "text 0, 0, \"%.1f \xc3\xa9\", a");
+    guint i;
+
+    PN_CHECK_CMPINT (s.statements->len, ==, 1);
+    PN_CHECK_CMPINT (s.errors->len, ==, 3);
+    PN_CHECK_CMPSTR (error_text (&s, 0), ==,
+                     "unsupported conversion \"%\xc3\xa9\"");
+    PN_CHECK_CMPSTR (error_text (&s, 1), ==,
+                     "unsupported conversion \"%.1\xe2\x82\xac\"");
+    PN_CHECK_CMPSTR (error_text (&s, 2), ==,
+                     "unsupported conversion \"%5\xf0\x9f\x98\x80\"");
+    for (i = 0; i < s.errors->len; i++)
+        PN_CHECK (g_utf8_validate (error_text (&s, i), -1, NULL));
+
+    split_free (&s);
+}
+
 static void
 test_format_value_count (void)
 {
@@ -6159,6 +6184,7 @@ main (int argc, char **argv)
     pn_test_add ("lit_align_axes",      test_alignment_words_are_per_axis);
     pn_test_add ("lit_format",          test_format_conversions);
     pn_test_add ("lit_format_unsafe",   test_format_rejects_unsafe);
+    pn_test_add ("lit_format_non_ascii", test_format_rejects_non_ascii);
     pn_test_add ("lit_format_count",    test_format_value_count);
     pn_test_add ("lit_keeps_going",     test_literals_keep_going);
     pn_test_add ("expr_folding",        test_constant_folding);

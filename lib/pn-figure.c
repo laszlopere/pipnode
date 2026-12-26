@@ -1891,12 +1891,16 @@ parse_format (
         if (format[i] == '\0' || strchr ("feEgGF", format[i]) == NULL)
         {
             /* Show it from the "%" to whatever went wrong, which is
-             * what the person has to go and look at. */
-            gsize end = format[i] == '\0' ? i : i + 1;
+             * what the person has to go and look at: the whole character,
+             * not its first byte. */
+            const gchar *stop = format + i;
+
+            if (*stop != '\0')
+                stop = g_utf8_find_next_char (stop, NULL);
 
             report_at (errors, statement->source, arg->offset,
                        "unsupported conversion \"%.*s\"",
-                       (int) (end - start), format + start);
+                       (int) (stop - (format + start)), format + start);
             return FALSE;
         }
 
