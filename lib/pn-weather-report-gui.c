@@ -235,6 +235,7 @@ format_press (gdouble v, PnWrPressUnit u)
 static const gchar *
 condition_glyph (gint code, gboolean is_day)
 {
+    if (code < 0)                   return ICON_CLOUD;          /* none  */
     if (code <= 1)                  return is_day ? ICON_SUN : ICON_MOON;
     if (code == 2 || code == 3)     return ICON_CLOUD;
     if (code == 45 || code == 48)   return ICON_CLOUD;          /* fog   */
@@ -477,7 +478,7 @@ paint_report (const PnWeatherReportPaintState *ps,
     const gchar *country = obj_str (data, "country");
     const gchar *desc    = obj_str (data, "description");
 
-    gdouble temp, app, hum, wind, wdir, cloud, press, precip, code_d;
+    gdouble temp, app, hum, wind, wdir, cloud, press, precip;
     gboolean have_temp = obj_num (data, "temperature", &temp) ||
                          obj_num (data, "value", &temp);
     gboolean have_app    = obj_num (cur, "apparent_temperature", &app);
@@ -490,8 +491,7 @@ paint_report (const PnWeatherReportPaintState *ps,
                            obj_num (cur,  "surface_pressure", &press) ||
                            obj_num (bsky, "pressure_msl", &press);
     gboolean have_precip = obj_num (cur, "precipitation", &precip);
-    gint     code        = obj_num (data, "weather_code", &code_d)
-                           ? (gint) code_d : -1;
+    gint     code        = pn_weather_report_read_code (data);
     gboolean is_day      = obj_bool (cur, "is_day", TRUE);
 
     const double padx = w * 0.05;

@@ -340,6 +340,18 @@ condition_glyph (gint code, gboolean is_day)
     return ICON_CLOUD;
 }
 
+/* The WMO codes for the present weather go from 0 to 99.  Any other number
+ * tells nothing about it, and need not even fit an integer. */
+gint
+pn_weather_report_read_code (JsonObject *data)
+{
+    gdouble code;
+
+    if (!obj_num (data, "weather_code", &code) || code < 0.0 || code >= 100.0)
+        return -1;
+    return (gint) code;
+}
+
 /* cardinal() and format_long_date() are painter-only and now live in the
  * gui tier (pn-weather-report-gui.c). */
 
@@ -364,13 +376,12 @@ pn_weather_report_receive (PnNode    *node,
      * at-rest node reflects the weather at a glance.  Falls back to the
      * stable cloud when the reading carries no usable code. */
     {
-        gdouble code_d;
-        if (obj_bool (self->data, "success", TRUE) &&
-            obj_num (self->data, "weather_code", &code_d))
+        gint code = pn_weather_report_read_code (self->data);
+        if (obj_bool (self->data, "success", TRUE) && code >= 0)
         {
             JsonObject  *cur = obj_obj (obj_obj (self->data, "raw"), "current");
             gboolean     day = obj_bool (cur, "is_day", TRUE);
-            pn_node_set_icon (node, condition_glyph ((gint) code_d, day));
+            pn_node_set_icon (node, condition_glyph (code, day));
         }
         else
         {

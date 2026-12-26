@@ -53,8 +53,9 @@ PnCountdown *pn_countdown_new (void);
  * Push a fresh "seconds remaining" reading into the display.  Identical
  * to what the built-in receiver does when a numeric data.value lands on
  * the input: stores the value and schedules a repaint when the displayed
- * digits would change.  Values of zero or below light all zeroes.  A
- * non-finite value is ignored.
+ * digits would change.  Values of zero or below light all zeroes; one too
+ * large for a #gint64 counts as the largest.  A non-finite value is
+ * ignored.
  */
 void pn_countdown_set_value (PnCountdown *self, gdouble seconds);
 

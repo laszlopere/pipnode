@@ -223,6 +223,47 @@ test_properties_round_trip (void)
     g_object_unref (cd);
 }
 
+/* A count too large for the integer is still a count that is far from over;
+ * a huge negative one has passed.  NaN and infinity change nothing. */
+static void
+test_huge_values (void)
+{
+    static const gdouble huge[] = {
+        9223372036854775808.0, 1e19, 1e300, G_MAXDOUBLE,
+    };
+    static const gdouble ignored[] = { NAN, INFINITY, -INFINITY };
+    PnCountdown          *cd = pn_countdown_new ();
+    PnCountdownPaintState st;
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (huge); i++)
+    {
+        feed (PN_NODE (cd), 5.0);
+        feed (PN_NODE (cd), huge[i]);
+        pn_countdown_get_paint_state (cd, &st);
+        PN_CHECK (st.days == G_MAXINT64 / 86400);
+        PN_CHECK (st.hours   >= 0 && st.hours   < 24);
+        PN_CHECK (st.minutes >= 0 && st.minutes < 60);
+        PN_CHECK (st.seconds >= 0 && st.seconds < 60);
+    }
+
+    feed (PN_NODE (cd), -1e300);
+    pn_countdown_get_paint_state (cd, &st);
+    PN_CHECK (st.days == 0);
+    PN_CHECK_CMPINT (st.seconds, ==, 0);
+
+    feed (PN_NODE (cd), 5.0);
+    for (i = 0; i < G_N_ELEMENTS (ignored); i++)
+    {
+        feed (PN_NODE (cd), ignored[i]);
+        pn_countdown_get_paint_state (cd, &st);
+        PN_CHECK (st.days == 0);
+        PN_CHECK_CMPINT (st.seconds, ==, 5);
+    }
+
+    g_object_unref (cd);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -234,6 +275,7 @@ main (int argc, char **argv)
     pn_test_add ("initial_is_zero",      test_initial_is_zero);
     pn_test_add ("value_types",          test_value_types);
     pn_test_add ("fractional_floors",    test_fractional_floors);
+    pn_test_add ("huge_values",          test_huge_values);
     pn_test_add ("properties_round_trip", test_properties_round_trip);
     return pn_test_run ();
 }

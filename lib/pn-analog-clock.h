@@ -55,7 +55,8 @@ PnAnalogClock *pn_analog_clock_new (void);
  * stores the value and schedules a repaint when the displayed hands
  * would change.  The value is taken modulo a day, so the readout reads
  * as a 24-hour clock face (the hour hand sweeps twice); zero or below
- * parks the hands at 12 o'clock.  A non-finite value is ignored.
+ * parks the hands at 12 o'clock.  A value that is not finite, or
+ * too large for a #gint64, is ignored.
  */
 void pn_analog_clock_set_value (PnAnalogClock *self, gdouble seconds);
 

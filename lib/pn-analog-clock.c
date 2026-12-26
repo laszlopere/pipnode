@@ -175,7 +175,8 @@ display_value (PnAnalogClock *self)
     off_min = has_fixed_timezone (self)
                 ? pn_tz_table_offset_minutes (self->timezone)
                 : self->offset_min;
-    shifted = self->value + (gint64) off_min * 60;
+    /* The day comes off first, so that the sum fits whatever the value. */
+    shifted = self->value % PN_ACK_SECS_PER_DAY + (gint64) off_min * 60;
 
     mod = shifted % PN_ACK_SECS_PER_DAY;
     if (mod < 0)
@@ -284,7 +285,9 @@ pn_analog_clock_receive (PnNode *node, PnMessage *message)
             {
                 gdouble off = json_node_get_double (tz_node);
 
-                if (isfinite (off))
+                /* What does not fit is no offset: GMT. */
+                if (off > (gdouble) G_MININT - 1.0 &&
+                    off < (gdouble) G_MAXINT + 1.0)
                     new_offset = (gint) off;   /* minutes east of UTC */
             }
         }
@@ -673,7 +676,10 @@ pn_analog_clock_set_value (PnAnalogClock *self, gdouble seconds)
     gint64 before, after;
 
     g_return_if_fail (PN_IS_ANALOG_CLOCK (self));
-    if (!isfinite (seconds))
+    /* From 2^63 on, which (gdouble) G_MAXINT64 rounds to, the count does
+     * not fit the integer: there is no time of day to show.  NaN fails the
+     * comparison too. */
+    if (!isfinite (seconds) || !(seconds < (gdouble) G_MAXINT64))
         return;
 
     /* Snapshot what the face currently shows, apply the new reading,
@@ -683,7 +689,9 @@ pn_analog_clock_set_value (PnAnalogClock *self, gdouble seconds)
     before = display_value (self);
 
     self->has_value = TRUE;
-    self->value     = (gint64) seconds;   /* floor toward zero */
+    /* Floor toward zero.  Every negative count shows as zero, so a huge one
+     * needs no more than its sign. */
+    self->value     = seconds < 0.0 ? -1 : (gint64) seconds;
 
     after = display_value (self);
 

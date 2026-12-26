@@ -443,6 +443,86 @@ test_configured_overrides_message (void)
     g_object_unref (dc);
 }
 
+/* A count of seconds that no integer holds is no time: the display keeps the
+ * one it has.  A huge negative one shows as zero, like any other. */
+static void
+test_huge_values (void)
+{
+    static const gdouble ignored[] = {
+        1e300, G_MAXDOUBLE, 9223372036854775808.0, 1e19,
+        NAN, INFINITY, -INFINITY,
+    };
+    PnDigitalClock          *dc = pn_digital_clock_new ();
+    PnDigitalClockPaintState st;
+    guint i;
+
+    feed (PN_NODE (dc), (gdouble) secs (0, 20, 42, 50));
+    for (i = 0; i < G_N_ELEMENTS (ignored); i++)
+    {
+        feed (PN_NODE (dc), ignored[i]);
+        pn_digital_clock_get_paint_state (dc, &st);
+        PN_CHECK_CMPINT (st.hours,   ==, 20);
+        PN_CHECK_CMPINT (st.minutes, ==, 42);
+        PN_CHECK_CMPINT (st.seconds, ==, 50);
+    }
+
+    /* The largest double below 2^63, 9223372036854774784, still fits, with
+     * the largest offset as well: 15:13:04 at GMT, and 2147483647 minutes
+     * are 1491308 days and 127 minutes. */
+    feed (PN_NODE (dc), 9223372036854774784.0);
+    pn_digital_clock_get_paint_state (dc, &st);
+    PN_CHECK_CMPINT (st.hours,   ==, 15);
+    PN_CHECK_CMPINT (st.minutes, ==, 13);
+    PN_CHECK_CMPINT (st.seconds, ==, 4);
+
+    feed_tz_min (PN_NODE (dc), 9223372036854774784.0, G_MAXINT);
+    pn_digital_clock_get_paint_state (dc, &st);
+    PN_CHECK_CMPINT (st.hours,   ==, 17);
+    PN_CHECK_CMPINT (st.minutes, ==, 20);
+    PN_CHECK_CMPINT (st.seconds, ==, 4);
+
+    feed (PN_NODE (dc), -1e300);
+    pn_digital_clock_get_paint_state (dc, &st);
+    PN_CHECK_CMPINT (st.hours,   ==, 0);
+    PN_CHECK_CMPINT (st.minutes, ==, 0);
+    PN_CHECK_CMPINT (st.seconds, ==, 0);
+
+    g_object_unref (dc);
+}
+
+/* A numeric "timezone" that no integer holds counts as missing: GMT. */
+static void
+test_huge_offsets (void)
+{
+    static const gdouble offsets[] = {
+        1e300, -1e300, 2147483648.0, -2147483649.0, 1e10,
+        NAN, INFINITY, -INFINITY,
+    };
+    PnDigitalClock          *dc = pn_digital_clock_new ();
+    PnDigitalClockPaintState st;
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (offsets); i++)
+    {
+        PnMessage *m = pn_message_new (NULL, NULL);
+
+        /* Another time first, so that the check sees this one arrive. */
+        feed_tz_min (PN_NODE (dc), 0.0, 60);
+
+        pn_message_set_double (m, "value", (gdouble) secs (0, 20, 42, 50));
+        pn_message_set_double (m, "timezone", offsets[i]);
+        pn_node_receive_message (PN_NODE (dc), m);
+        g_object_unref (m);
+
+        pn_digital_clock_get_paint_state (dc, &st);
+        PN_CHECK_CMPINT (st.hours,   ==, 20);
+        PN_CHECK_CMPINT (st.minutes, ==, 42);
+        PN_CHECK_CMPINT (st.seconds, ==, 50);
+    }
+
+    g_object_unref (dc);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -455,6 +535,8 @@ main (int argc, char **argv)
     pn_test_add ("initial_is_zero",       test_initial_is_zero);
     pn_test_add ("value_types",           test_value_types);
     pn_test_add ("fractional_floors",     test_fractional_floors);
+    pn_test_add ("huge_values",           test_huge_values);
+    pn_test_add ("huge_offsets",          test_huge_offsets);
     pn_test_add ("properties_round_trip", test_properties_round_trip);
     pn_test_add ("default_timezone_is_gmt",
                  test_default_timezone_is_gmt);

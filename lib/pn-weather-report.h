@@ -127,6 +127,10 @@ void pn_weather_report_get_paint_state (PnWeatherReport           *self,
  * before the first message.  Owned by the node. */
 JsonObject *pn_weather_report_peek_data (PnWeatherReport *self);
 
+/* The WMO weather code in the reading @data, 0 to 99, or -1 if it has none
+ * or a number that is not a weather code. */
+gint pn_weather_report_read_code (JsonObject *data);
+
 G_END_DECLS
 
 #endif /* PN_WEATHER_REPORT_H */

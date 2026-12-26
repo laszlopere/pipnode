@@ -32,8 +32,8 @@ node emits is the canonical feed); the node takes it modulo a day and
 sweeps the hands as a 24-hour clock (the hour hand makes two full
 turns per day). When <code>value</code> is zero or negative, or before
 any message has arrived, the hands park at 12 o'clock. Being a sink,
-the node never forwards a message; a non-numeric <code>value</code> is
-ignored and leaves the current reading untouched. The face repaints
+the node never forwards a message; a <code>value</code> that is not a
+number, or too large to be a time (2<sup>63</sup> or more), is ignored and leaves the current reading untouched. The face repaints
 only when the visible hands actually move.
 </p>
 <p>

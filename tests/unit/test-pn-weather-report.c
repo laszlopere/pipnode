@@ -207,6 +207,49 @@ test_icon_fallback (void)
     g_object_unref (node);
 }
 
+/* Only 0 to 99 are weather codes; any other number, however large, counts as
+ * none, for the header glyph and for the card. */
+static void
+test_odd_codes (void)
+{
+    static const struct { const gchar *json; gint code; } cases[] = {
+        { "0",                    0 },
+        { "99",                  99 },
+        { "61.0",                61 },
+        { "-1",                  -1 },
+        { "100",                 -1 },
+        { "4294967296",          -1 },   /* 0 in 32 bits */
+        { "4294967391",          -1 },   /* 95 in 32 bits */
+        { "9223372036854775807", -1 },
+        { "1e300",               -1 },
+        { "-1e300",              -1 },
+        { "\"61\"",              -1 },
+        { "null",                -1 },
+    };
+    PnNode *node = PN_NODE (pn_weather_report_new ());
+    guint   i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        gchar     *json = g_strdup_printf ("{\"success\":true,"
+                                           "\"weather_code\":%s}",
+                                           cases[i].json);
+        PnMessage *msg  = message_from_data (json);
+
+        pn_node_receive_message (node, msg);
+        PN_CHECK_CMPINT (pn_weather_report_read_code (
+            pn_weather_report_peek_data (PN_WEATHER_REPORT (node))),
+            ==, cases[i].code);
+        if (cases[i].code < 0)
+            PN_CHECK_CMPSTR (pn_node_get_icon (node), ==, WR_ICON);
+
+        g_object_unref (msg);
+        g_free (json);
+    }
+
+    g_object_unref (node);
+}
+
 static void
 test_empty_data_is_safe (void)
 {
@@ -320,6 +363,7 @@ main (int argc, char **argv)
     pn_test_add ("icon_clear_day_night",   test_icon_clear_day_night);
     pn_test_add ("icon_by_code",           test_icon_by_code);
     pn_test_add ("icon_fallback",          test_icon_fallback);
+    pn_test_add ("odd_codes",              test_odd_codes);
     pn_test_add ("empty_data_is_safe",     test_empty_data_is_safe);
     pn_test_add ("unit_props_round_trip",  test_unit_props_default_round_trip);
     pn_test_add ("color_props_round_trip", test_color_props_round_trip);

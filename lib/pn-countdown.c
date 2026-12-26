@@ -454,7 +454,15 @@ pn_countdown_set_value (PnCountdown *self, gdouble seconds)
     before = display_remaining (self);
 
     self->has_value = TRUE;
-    self->remaining = (gint64) seconds;   /* floor toward zero */
+    /* Floor toward zero.  A count too large for the integer, which starts at
+     * the 2^63 that (gdouble) G_MAXINT64 rounds to, shows as the largest one;
+     * a negative one shows as zero and needs no more than its sign. */
+    if (seconds < 0.0)
+        self->remaining = -1;
+    else if (seconds < (gdouble) G_MAXINT64)
+        self->remaining = (gint64) seconds;
+    else
+        self->remaining = G_MAXINT64;
 
     after = display_remaining (self);
 

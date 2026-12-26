@@ -55,8 +55,8 @@ PnDigitalClock *pn_digital_clock_new (void);
  * built-in receiver does when a numeric data.value lands on the input:
  * stores the value and schedules a repaint when the displayed digits would
  * change.  The value is taken modulo a day, so the readout reads as a
- * 24-hour clock face; zero or below lights all zeroes.  A non-finite value
- * is ignored.
+ * 24-hour clock face; zero or below lights all zeroes.  A value that is
+ * not finite, or too large for a #gint64, is ignored.
  */
 void pn_digital_clock_set_value (PnDigitalClock *self, gdouble seconds);
 
