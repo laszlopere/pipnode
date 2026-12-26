@@ -210,6 +210,46 @@ test_errors (void)
     check_error ("bogus(a)",     "{\"a\":1}");   /* unknown function       */
 }
 
+/* The message names the whole character that does not belong there, not its
+ * first byte, and is valid UTF-8 even when the expression is not. */
+static void
+test_error_non_ascii (void)
+{
+    static const struct
+    {
+        const gchar *expression;
+        const gchar *message;
+    } cases[] = {
+        { "\xc3\xa9",            "unexpected character '\xc3\xa9'" },
+        { "a.b\xc3\xa9",         "unexpected character '\xc3\xa9'" },
+        { "a[\xe2\x82\xac]",     "unexpected character '\xe2\x82\xac'" },
+        { "\xf0\x9f\x98\x80",    "unexpected character '\xf0\x9f\x98\x80'" },
+        { "a#",                  "unexpected character '#'" },
+        { "a.\xc3",              "invalid UTF-8 in the expression" },
+        { "\xe2\x82.a",          "invalid UTF-8 in the expression" },
+        { "\xff",                "invalid UTF-8 in the expression" },
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        JsonNode *input = parse_input ("{\"a\":1}");
+        GError   *err   = NULL;
+        JsonNode *res   = pn_jmespath_search (cases[i].expression, input,
+                                              &err);
+
+        PN_CHECK (res == NULL);
+        PN_CHECK (g_error_matches (err, PN_JMESPATH_ERROR,
+                                   PN_JMESPATH_ERROR_PARSE));
+        PN_CHECK_CMPSTR (err != NULL ? err->message : NULL, ==,
+                         cases[i].message);
+
+        g_clear_error (&err);
+        g_clear_pointer (&res, json_node_unref);
+        json_node_unref (input);
+    }
+}
+
 /* A `[]` ends the projections to the left of it and flattens the whole
  * result.  Expected values from the specification and from the reference
  * implementation. */
@@ -448,6 +488,7 @@ main (int argc, char **argv)
     pn_test_add ("functions",        test_functions);
     pn_test_add ("no_match_is_null", test_no_match_is_null);
     pn_test_add ("errors",           test_errors);
+    pn_test_add ("error_non_ascii",  test_error_non_ascii);
     pn_test_add ("flatten_ends_projection", test_flatten_ends_projection);
     pn_test_add ("not_precedence",   test_not_precedence);
     pn_test_add ("to_string_numbers", test_to_string_numbers);

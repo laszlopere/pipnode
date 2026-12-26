@@ -460,8 +460,15 @@ lex (const gchar *expr, Lexer *out, GError **error)
             continue;
         }
 
-        g_set_error (error, PN_JMESPATH_ERROR, PN_JMESPATH_ERROR_PARSE,
-                     "unexpected character '%c'", *p);
+        /* Name the whole character, not its first byte: the message goes
+         * into JSON and onto the screen, so it must be valid UTF-8. */
+        if (g_utf8_validate (p, g_utf8_skip[(guchar) *p], NULL))
+            g_set_error (error, PN_JMESPATH_ERROR, PN_JMESPATH_ERROR_PARSE,
+                         "unexpected character '%.*s'",
+                         (gint) g_utf8_skip[(guchar) *p], p);
+        else
+            g_set_error (error, PN_JMESPATH_ERROR, PN_JMESPATH_ERROR_PARSE,
+                         "invalid UTF-8 in the expression");
         return FALSE;
     }
 

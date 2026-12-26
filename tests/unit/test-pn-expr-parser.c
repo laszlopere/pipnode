@@ -869,6 +869,45 @@ test_parse_errors (void)
     g_object_unref (p);
 }
 
+/* The message names the whole character that does not belong there, not its
+ * first byte, and is valid UTF-8 even when the expression is not. */
+static void
+test_parse_error_non_ascii (void)
+{
+    static const struct
+    {
+        const gchar *expression;
+        const gchar *message;
+    } cases[] = {
+        { "1 + \xc3\xa9",            "unexpected character '\xc3\xa9' at position 5" },
+        { "a\xc3\xa9 + 1",            "unexpected character '\xc3\xa9' at position 2" },
+        { "2 \xe2\x82\xac",          "unexpected character '\xe2\x82\xac' at position 3" },
+        { "\xf0\x9f\x98\x80 * 2",    "unexpected character '\xf0\x9f\x98\x80' at position 1" },
+        { "1 @ 2",                   "unexpected character '@' at position 3" },
+        { "1 + \xc3",                "invalid UTF-8 at position 5" },
+        { "1 + \xe2\x82 2",          "invalid UTF-8 at position 5" },
+        { "\xa9",                    "invalid UTF-8 at position 1" },
+        { "\xff",                    "invalid UTF-8 at position 1" },
+    };
+    guint i;
+    PnExprParser *p = pn_expr_parser_new ();
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        GError     *err = NULL;
+        PnExprNode *ast = pn_expr_parser_parse (p, cases[i].expression, &err);
+
+        PN_CHECK (ast == NULL);
+        PN_CHECK (g_error_matches (err, PN_EXPR_PARSER_ERROR,
+                                   PN_EXPR_PARSER_ERROR_SYNTAX));
+        PN_CHECK_CMPSTR (err != NULL ? err->message : NULL, ==,
+                         cases[i].message);
+        g_clear_error (&err);
+    }
+
+    g_object_unref (p);
+}
+
 /* Pathological nesting must fail with a clean SYNTAX error rather than
  * overflowing the C stack.  Both unbounded recursion paths are exercised:
  * a deep parenthesis stack and a long unary-minus chain.  A moderately
@@ -1025,6 +1064,7 @@ main (int argc, char **argv)
     pn_test_add ("eval_semantics",        test_eval_semantics);
     pn_test_add ("parse_error_codes",     test_parse_error_codes);
     pn_test_add ("parse_errors",          test_parse_errors);
+    pn_test_add ("parse_error_non_ascii", test_parse_error_non_ascii);
     pn_test_add ("recursion_depth_limit", test_recursion_depth_limit);
     pn_test_add ("length_limit",          test_length_limit);
     return pn_test_run ();

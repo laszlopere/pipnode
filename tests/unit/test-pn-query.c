@@ -323,6 +323,28 @@ test_table_replaces_bag (void)
     check_all_cases ("");
 }
 
+/* A letter that no expression can have, as in an accented name: data.error
+ * shows it whole, so the message stays valid UTF-8. */
+static void
+test_error_shows_whole_letter (void)
+{
+    guint        emits;
+    PnNode      *node = make_node ("data.\xc3\xa9", "answer", "", &emits);
+    PnMessage   *msg  = pn_message_new (NULL, NULL);
+    const gchar *why;
+
+    pn_message_set_double (msg, "value", 7.0);
+    pn_node_receive_message (node, msg);
+
+    PN_CHECK_CMPINT (emits, ==, 1);
+    why = pn_test_str (msg, "error");
+    PN_CHECK (why != NULL && g_utf8_validate (why, -1, NULL));
+    PN_CHECK (why != NULL && strstr (why, "'\xc3\xa9'") != NULL);
+
+    g_object_unref (msg);
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -335,5 +357,6 @@ main (int argc, char **argv)
     pn_test_add ("result_is_independent", test_result_is_independent);
     pn_test_add ("table_into_member",     test_table_into_member);
     pn_test_add ("table_replaces_bag",    test_table_replaces_bag);
+    pn_test_add ("error_shows_whole_letter", test_error_shows_whole_letter);
     return pn_test_run ();
 }

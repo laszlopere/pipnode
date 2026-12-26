@@ -178,6 +178,28 @@ test_eval_failure_preserves_value (void)
     g_object_unref (node);
 }
 
+/* A letter that no expression can have, as in an accented name: data.error
+ * shows it whole, so the message stays valid UTF-8. */
+static void
+test_error_shows_whole_letter (void)
+{
+    guint        emits;
+    PnNode      *node = make_node ("value * \xc3\xa9", &emits);
+    PnMessage   *msg  = pn_message_new (NULL, NULL);
+    const gchar *why;
+
+    pn_message_set_double (msg, "value", 7.0);
+    pn_node_receive_message (node, msg);
+
+    PN_CHECK_CMPINT (emits, ==, 1);
+    why = pn_test_str (msg, "error");
+    PN_CHECK (why != NULL && g_utf8_validate (why, -1, NULL));
+    PN_CHECK (why != NULL && strstr (why, "'\xc3\xa9'") != NULL);
+
+    g_object_unref (msg);
+    g_object_unref (node);
+}
+
 /* A `$pnvector` input is read back as a vector variable, the expression
  * broadcasts a scalar over it, and the result is written to data.value as
  * a new `$pnvector` marker — the full read/evaluate/write wiring (TODO
@@ -276,6 +298,7 @@ main (int argc, char **argv)
     pn_test_add ("eval_comparison_boolean",    test_eval_comparison_boolean);
     pn_test_add ("multi_statement_surfaces",   test_multi_statement_surfaces_assignments);
     pn_test_add ("eval_failure_keeps_value",   test_eval_failure_preserves_value);
+    pn_test_add ("error_shows_whole_letter",   test_error_shows_whole_letter);
     pn_test_add ("eval_vector_broadcast",      test_eval_vector_broadcast);
     pn_test_add ("eval_vector_comparison",     test_eval_vector_comparison_scalar);
     pn_test_add ("no_expression_forwards",     test_no_expression_forwards_failure);

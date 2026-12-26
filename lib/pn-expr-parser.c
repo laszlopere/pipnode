@@ -312,9 +312,17 @@ lex_advance (Ctx *c)
         return;
 
     default:
-        ctx_set_error (c, PN_EXPR_PARSER_ERROR_SYNTAX,
-                       "unexpected character '%c' at position %d",
-                       *p, (gint) (p - c->input) + 1);
+        /* Name the whole character, not its first byte: the message goes
+         * into JSON and onto the screen, so it must be valid UTF-8. */
+        if (g_utf8_validate (p, g_utf8_skip[(guchar) *p], NULL))
+            ctx_set_error (c, PN_EXPR_PARSER_ERROR_SYNTAX,
+                           "unexpected character '%.*s' at position %d",
+                           (gint) g_utf8_skip[(guchar) *p], p,
+                           (gint) (p - c->input) + 1);
+        else
+            ctx_set_error (c, PN_EXPR_PARSER_ERROR_SYNTAX,
+                           "invalid UTF-8 at position %d",
+                           (gint) (p - c->input) + 1);
         c->tok = TOK_ERROR;
         return;
     }

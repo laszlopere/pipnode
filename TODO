@@ -1355,7 +1355,7 @@
                Auckland and Los Angeles 4 daylight hours fall outside them.
     [x] 103.5.  Very deep or long expressions overflow the stack: 60,000 "(" in
                JMESPath, 100,000 terms of 1+1+... in the Calculator.
-    [ ] 103.6.  A non-ASCII letter in a faulty expression puts half a character
+    [x] 103.6.  A non-ASCII letter in a faulty expression puts half a character
                into data.error (Calculator and Query).
     [ ] 103.7.  NaN: Deadline sends a meaningless value, the maximum in Reduce
                depends on the order, Plot loses the range of a whole bucket.
