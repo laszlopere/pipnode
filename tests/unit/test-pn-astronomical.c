@@ -17,7 +17,7 @@
  * pn_astronomical_compute().  The node's city -> coordinates step does
  * network I/O and is exercised live in the app; the maths below is the
  * part with a deterministic contract, so it is pinned here against
- * known mid-latitude and polar cases with fixed inputs. */
+ * published values and polar cases with fixed inputs. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -213,6 +213,164 @@ test_zone_keeps_position (void)
     g_clear_pointer (&tz, g_time_zone_unref);
 }
 
+/* Places the published values below are for; @utc_offset is the standard
+ * time there, in hours, without daylight saving. */
+enum { PLACE_BERLIN, PLACE_AUCKLAND, PLACE_LOS_ANGELES, PLACE_USHUAIA };
+
+static const struct
+{
+    const gchar *name;
+    gdouble      lat, lon;
+    gint         utc_offset;
+} published_places[] = {
+    { "Berlin", BERLIN_LAT, BERLIN_LON, 1 },
+    { "Auckland", -36.8485, 174.7633, 12 },
+    { "Los Angeles", 34.0522, -118.2437, -8 },
+    { "Ushuaia", -54.8019, -68.3030, -3 },
+};
+
+/* Sunrise, solar noon and sunset as the US Naval Observatory publishes them
+ * (aa.usno.navy.mil, "Rise, Set, and Twilight for One Day"), in standard
+ * time, rounded to the minute.  The days include the four extremes of the
+ * equation of time, -14, +4, -7 and +16 minutes, in February, May, July and
+ * November: without it the solar noon is wrong by that much. */
+static void
+test_published_times (void)
+{
+    static const struct
+    {
+        guint place;
+        gint  month, day;
+        gint  rise[2], noon[2], set[2];
+    } rows[] = {
+        { PLACE_BERLIN,  2, 11, {  7, 31 }, { 12, 21 }, { 17, 11 } },
+        { PLACE_BERLIN,  3, 20, {  6,  9 }, { 12, 14 }, { 18, 19 } },
+        { PLACE_BERLIN,  5, 14, {  4, 12 }, { 12,  3 }, { 19, 54 } },
+        { PLACE_BERLIN,  6, 21, {  3, 43 }, { 12,  8 }, { 20, 33 } },
+        { PLACE_BERLIN,  7, 26, {  4, 17 }, { 12, 13 }, { 20,  8 } },
+        { PLACE_BERLIN,  9, 23, {  5, 54 }, { 11, 59 }, { 18,  3 } },
+        { PLACE_BERLIN, 11,  3, {  7,  6 }, { 11, 50 }, { 16, 33 } },
+        { PLACE_BERLIN, 12, 21, {  8, 15 }, { 12,  4 }, { 15, 54 } },
+        { PLACE_AUCKLAND,  2, 11, {  5, 47 }, { 12, 35 }, { 19, 23 } },
+        { PLACE_AUCKLAND,  3, 20, {  6, 23 }, { 12, 29 }, { 18, 33 } },
+        { PLACE_AUCKLAND,  5, 14, {  7, 11 }, { 12, 17 }, { 17, 23 } },
+        { PLACE_AUCKLAND,  6, 21, {  7, 34 }, { 12, 23 }, { 17, 12 } },
+        { PLACE_AUCKLAND,  7, 26, {  7, 25 }, { 12, 28 }, { 17, 31 } },
+        { PLACE_AUCKLAND,  9, 23, {  6, 10 }, { 12, 13 }, { 18, 18 } },
+        { PLACE_AUCKLAND, 11,  3, {  5, 14 }, { 12,  5 }, { 18, 56 } },
+        { PLACE_AUCKLAND, 12, 21, {  4, 58 }, { 12, 19 }, { 19, 40 } },
+        { PLACE_LOS_ANGELES,  2, 11, {  6, 41 }, { 12,  7 }, { 17, 33 } },
+        { PLACE_LOS_ANGELES,  3, 20, {  5, 56 }, { 12,  0 }, { 18,  5 } },
+        { PLACE_LOS_ANGELES,  5, 14, {  4, 52 }, { 11, 49 }, { 18, 47 } },
+        { PLACE_LOS_ANGELES,  6, 21, {  4, 42 }, { 11, 55 }, { 19,  8 } },
+        { PLACE_LOS_ANGELES,  7, 26, {  5,  0 }, { 12,  0 }, { 18, 58 } },
+        { PLACE_LOS_ANGELES,  9, 23, {  5, 42 }, { 11, 45 }, { 17, 48 } },
+        { PLACE_LOS_ANGELES, 11,  3, {  6, 15 }, { 11, 37 }, { 16, 58 } },
+        { PLACE_LOS_ANGELES, 12, 21, {  6, 55 }, { 11, 51 }, { 16, 48 } },
+        { PLACE_USHUAIA,  2, 11, {  6, 18 }, { 13, 47 }, { 21, 15 } },
+        { PLACE_USHUAIA,  3, 20, {  7, 35 }, { 13, 41 }, { 19, 46 } },
+        { PLACE_USHUAIA,  5, 14, {  9, 17 }, { 13, 30 }, { 17, 41 } },
+        { PLACE_USHUAIA,  6, 21, {  9, 59 }, { 13, 35 }, { 17, 11 } },
+        { PLACE_USHUAIA,  7, 26, {  9, 32 }, { 13, 40 }, { 17, 48 } },
+        { PLACE_USHUAIA,  9, 23, {  7, 19 }, { 13, 26 }, { 19, 33 } },
+        { PLACE_USHUAIA, 11,  3, {  5, 40 }, { 13, 17 }, { 20, 55 } },
+        { PLACE_USHUAIA, 12, 21, {  4, 51 }, { 13, 31 }, { 22, 11 } },
+    };
+    /* Half a minute is the rounding of the published time.  Sunrise and
+     * sunset are computed with the declination of the instant asked for,
+     * here 12:00, though it changes until then: up to 3/4 of a minute on a
+     * long spring day in Ushuaia. */
+    const gdouble noon_tolerance  = 60.0;
+    const gdouble event_tolerance = 90.0;
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (rows); i++)
+    {
+        guint                p   = rows[i].place;
+        gint                 off = published_places[p].utc_offset * 3600;
+        GTimeZone           *tz  = g_time_zone_new_offset (off);
+        gint64               t0  = utc (2026, rows[i].month, rows[i].day,
+                                        0, 0, 0) - off;
+        PnAstronomicalResult r   = { 0 };
+        gdouble              rise, noon, set;
+
+        pn_astronomical_compute (published_places[p].lat,
+                                 published_places[p].lon,
+                                 t0 + 12 * 3600, tz, &r);
+
+        rise = r.sunrise    - (t0 + rows[i].rise[0] * 3600 + rows[i].rise[1] * 60);
+        noon = r.solar_noon - (t0 + rows[i].noon[0] * 3600 + rows[i].noon[1] * 60);
+        set  = r.sunset     - (t0 + rows[i].set[0]  * 3600 + rows[i].set[1]  * 60);
+
+        if (fabs (rise) > event_tolerance || fabs (noon) > noon_tolerance ||
+            fabs (set) > event_tolerance)
+            g_printerr ("%s, 2026-%02d-%02d: sunrise %+.0f s, noon %+.0f s, "
+                        "sunset %+.0f s\n", published_places[p].name,
+                        rows[i].month, rows[i].day, rise, noon, set);
+
+        PN_CHECK      (r.has_sunrise && r.has_sunset);
+        PN_CHECK_NEAR (rise, 0.0, event_tolerance);
+        PN_CHECK_NEAR (noon, 0.0, noon_tolerance);
+        PN_CHECK_NEAR (set,  0.0, event_tolerance);
+
+        g_time_zone_unref (tz);
+    }
+}
+
+/* Altitude and azimuth of the centre of the Sun, without refraction, as the
+ * US Naval Observatory publishes them ("Celestial Navigation Data"), at a
+ * full hour of UTC. */
+static void
+test_published_positions (void)
+{
+    static const struct
+    {
+        guint   place;
+        gint    month, day, hour;
+        gdouble altitude, azimuth;
+    } rows[] = {
+        { PLACE_BERLIN,  2, 11,  8,  10.7602, 130.6953 },
+        { PLACE_BERLIN,  2, 11, 14,  15.2340, 220.1522 },
+        { PLACE_BERLIN,  6, 21,  8,  44.1152, 110.7323 },
+        { PLACE_BERLIN,  6, 21, 14,  46.4108, 245.0417 },
+        { PLACE_BERLIN, 11,  3,  8,  13.0931, 137.9743 },
+        { PLACE_BERLIN, 11,  3, 14,  10.8867, 226.4519 },
+        { PLACE_AUCKLAND,  2, 10, 21,  37.2259,  79.2707 },
+        { PLACE_AUCKLAND,  2, 11,  3,  50.5220, 295.6346 },
+        { PLACE_AUCKLAND,  6, 20, 21,  13.1164,  46.7664 },
+        { PLACE_AUCKLAND,  6, 21,  3,  19.2313, 321.9861 },
+        { PLACE_AUCKLAND, 11,  2, 21,  43.6776,  74.3544 },
+        { PLACE_AUCKLAND, 11,  3,  3,  45.4517, 287.4127 },
+        { PLACE_LOS_ANGELES,  2, 11, 17,  24.6242, 128.8867 },
+        { PLACE_LOS_ANGELES,  2, 11, 23,  26.9453, 228.2453 },
+        { PLACE_LOS_ANGELES,  6, 21, 17,  50.5527,  93.7739 },
+        { PLACE_LOS_ANGELES,  6, 21, 23,  48.4281, 267.7926 },
+        { PLACE_LOS_ANGELES, 11,  3, 17,  28.2417, 136.2686 },
+        { PLACE_LOS_ANGELES, 11,  3, 23,  20.8972, 233.2162 },
+        { PLACE_USHUAIA,  2, 11, 12,  21.7765,  83.2981 },
+        { PLACE_USHUAIA,  2, 11, 18,  46.6640, 333.8451 },
+        { PLACE_USHUAIA,  6, 21, 12,  -7.6673,  59.6401 },
+        { PLACE_USHUAIA,  6, 21, 18,   9.6680, 340.3054 },
+        { PLACE_USHUAIA, 11,  3, 12,  27.1165,  77.4934 },
+        { PLACE_USHUAIA, 11,  3, 18,  45.6707, 323.0474 },
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (rows); i++)
+    {
+        guint                p = rows[i].place;
+        PnAstronomicalResult r = { 0 };
+
+        pn_astronomical_compute (published_places[p].lat,
+                                 published_places[p].lon,
+                                 utc (2026, rows[i].month, rows[i].day,
+                                      rows[i].hour, 0, 0), NULL, &r);
+
+        PN_CHECK_NEAR (r.altitude, rows[i].altitude, 0.02);
+        PN_CHECK_NEAR (r.azimuth,  rows[i].azimuth,  0.02);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -224,5 +382,7 @@ main (int argc, char **argv)
     pn_test_add ("solar_noon_is_peak",  test_solar_noon_is_peak);
     pn_test_add ("local_day",           test_local_day);
     pn_test_add ("zone_keeps_position", test_zone_keeps_position);
+    pn_test_add ("published_times",     test_published_times);
+    pn_test_add ("published_positions", test_published_positions);
     return pn_test_run ();
 }
