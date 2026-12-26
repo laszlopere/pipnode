@@ -123,6 +123,7 @@ check_PROGRAMS = \
 	test-pn-analog-meter \
 	test-pn-countdown \
 	test-pn-numeric \
+	test-pn-tz-table \
 	test-pn-digital-clock \
 	test-pn-analog-clock \
 	test-pn-label \
@@ -398,7 +399,8 @@ test_pn_pipe_reader_SOURCES   = test-pn-pipe-reader.c   pntest.c pntest.h
 test_pn_pipe_writer_SOURCES   = test-pn-pipe-writer.c   pntest.c pntest.h
 test_pn_placeholder_SOURCES   = test-pn-placeholder.c   pntest.c pntest.h
 test_pn_text_view_SOURCES     = test-pn-text-view.c     pntest.c pntest.h
-test_pn_rate_SOURCES          = test-pn-rate.c          pntest.c pntest.h
+test_pn_rate_SOURCES          = test-pn-rate.c          pntest.c pntest.h \
+	pncannedsoup.c pncannedsoup.h
 test_pn_fiat_SOURCES          = test-pn-fiat.c          pntest.c pntest.h
 test_pn_bridge_converter_SOURCES = test-pn-bridge-converter.c pntest.c pntest.h
 test_pn_bridge_quote_SOURCES  = test-pn-bridge-quote.c  pntest.c pntest.h
@@ -416,6 +418,7 @@ test_pn_chat_SOURCES          = test-pn-chat.c          pntest.c pntest.h
 test_pn_analog_meter_SOURCES  = test-pn-analog-meter.c  pntest.c pntest.h
 test_pn_countdown_SOURCES     = test-pn-countdown.c     pntest.c pntest.h
 test_pn_numeric_SOURCES       = test-pn-numeric.c       pntest.c pntest.h
+test_pn_tz_table_SOURCES      = test-pn-tz-table.c      pntest.c pntest.h
 test_pn_digital_clock_SOURCES = test-pn-digital-clock.c pntest.c pntest.h
 test_pn_analog_clock_SOURCES  = test-pn-analog-clock.c  pntest.c pntest.h
 test_pn_label_SOURCES         = test-pn-label.c         pntest.c pntest.h

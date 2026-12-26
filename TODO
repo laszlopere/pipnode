@@ -1375,7 +1375,7 @@
                Throttle reopening, Dedup expiry, Stats windows, LED flash,
                Dial spring, Daily Timer over a DST change. Breaking the first
                three on purpose fails no test today.
-    [ ] 103.13. Smaller tests: Rate with GeckoTerminal and with HTTP errors, the
+    [x] 103.13. Smaller tests: Rate with GeckoTerminal and with HTTP errors, the
                distributions of Auto Random, the operators of Filter, the
                time zone table.
     [ ] 103.14. JMESPath: the remaining differences from the official compliance

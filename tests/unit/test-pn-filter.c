@@ -230,6 +230,129 @@ test_corrected_rules_clear_error (void)
     g_object_unref (node);
 }
 
+/* Every operator with every type of literal, on both sides of the limit. */
+static void
+test_operators (void)
+{
+    static const struct
+    {
+        const gchar *path;
+        const gchar *op;
+        const gchar *literal;        /* JSON */
+        const gchar *data;           /* JSON, the data of the message */
+        gboolean     passes;
+    } cases[] = {
+        /* Numbers. */
+        { "value", "<",  "10",   "{\"value\":9.99}",   TRUE  },
+        { "value", "<",  "10",   "{\"value\":10}",     FALSE },
+        { "value", "<",  "10",   "{\"value\":10.01}",  FALSE },
+        { "value", "<=", "10",   "{\"value\":9.99}",   TRUE  },
+        { "value", "<=", "10",   "{\"value\":10}",     TRUE  },
+        { "value", "<=", "10",   "{\"value\":10.01}",  FALSE },
+        { "value", "==", "10",   "{\"value\":9.99}",   FALSE },
+        { "value", "==", "10",   "{\"value\":10}",     TRUE  },
+        { "value", "==", "10",   "{\"value\":10.0}",   TRUE  },
+        { "value", "==", "10",   "{\"value\":10.01}",  FALSE },
+        { "value", "!=", "10",   "{\"value\":9.99}",   TRUE  },
+        { "value", "!=", "10",   "{\"value\":10}",     FALSE },
+        { "value", "!=", "10",   "{\"value\":10.01}",  TRUE  },
+        { "value", ">=", "10",   "{\"value\":9.99}",   FALSE },
+        { "value", ">=", "10",   "{\"value\":10}",     TRUE  },
+        { "value", ">=", "10",   "{\"value\":10.01}",  TRUE  },
+        { "value", ">",  "10",   "{\"value\":9.99}",   FALSE },
+        { "value", ">",  "10",   "{\"value\":10}",     FALSE },
+        { "value", ">",  "10",   "{\"value\":10.01}",  TRUE  },
+        { "value", ">",  "-2.5", "{\"value\":-2}",     TRUE  },
+        { "value", "<",  "-2.5", "{\"value\":-2}",     FALSE },
+        { "value", "contains", "1", "{\"value\":10}",  FALSE },
+
+        /* Booleans. */
+        { "ok", "==", "true",  "{\"ok\":true}",   TRUE  },
+        { "ok", "==", "true",  "{\"ok\":false}",  FALSE },
+        { "ok", "==", "false", "{\"ok\":false}",  TRUE  },
+        { "ok", "!=", "true",  "{\"ok\":true}",   FALSE },
+        { "ok", "!=", "true",  "{\"ok\":false}",  TRUE  },
+        { "ok", ">=", "true",  "{\"ok\":true}",   FALSE },
+        { "ok", "contains", "true", "{\"ok\":true}", FALSE },
+
+        /* Texts. */
+        { "name", "==", "\"pump\"", "{\"name\":\"pump\"}",    TRUE  },
+        { "name", "==", "\"pump\"", "{\"name\":\"pump 2\"}",  FALSE },
+        { "name", "==", "\"pump\"", "{\"name\":\"Pump\"}",    FALSE },
+        { "name", "!=", "\"pump\"", "{\"name\":\"pump\"}",    FALSE },
+        { "name", "!=", "\"pump\"", "{\"name\":\"pump 2\"}",  TRUE  },
+        { "name", "==", "\"\"",     "{\"name\":\"\"}",        TRUE  },
+        { "name", "contains", "\"um\"", "{\"name\":\"pump\"}", TRUE  },
+        { "name", "contains", "\"mu\"", "{\"name\":\"pump\"}", FALSE },
+        { "name", "contains", "\"\"",   "{\"name\":\"pump\"}", TRUE  },
+        { "name", "<",  "\"b\"",    "{\"name\":\"a\"}",       FALSE },
+        { "name", ">=", "\"a\"",    "{\"name\":\"a\"}",       FALSE },
+
+        /* Texts with * and ?, which "contains" takes as they are. */
+        { "name", "==", "\"p*p\"",  "{\"name\":\"pump\"}",    TRUE  },
+        { "name", "==", "\"p*p\"",  "{\"name\":\"pumps\"}",   FALSE },
+        { "name", "!=", "\"p*p\"",  "{\"name\":\"pump\"}",    FALSE },
+        { "name", "!=", "\"p*p\"",  "{\"name\":\"pumps\"}",   TRUE  },
+        { "name", "==", "\"pum?\"", "{\"name\":\"pump\"}",    TRUE  },
+        { "name", "==", "\"pum?\"", "{\"name\":\"pum\"}",     FALSE },
+        { "name", "contains", "\"p*p\"", "{\"name\":\"pump\"}",  FALSE },
+        { "name", "contains", "\"p*p\"", "{\"name\":\"ap*pb\"}", TRUE  },
+
+        /* A value of another type, or none, fails, with != too. */
+        { "value", "==", "10",     "{\"value\":\"10\"}",  FALSE },
+        { "value", "!=", "10",     "{\"value\":\"11\"}",  FALSE },
+        { "value", "==", "\"10\"", "{\"value\":10}",      FALSE },
+        { "value", "!=", "\"10\"", "{\"value\":11}",      FALSE },
+        { "value", "==", "true",   "{\"value\":1}",       FALSE },
+        { "value", "==", "1",      "{\"value\":true}",    FALSE },
+        { "value", "!=", "10",     "{\"value\":null}",    FALSE },
+        { "value", "!=", "10",     "{\"value\":[11]}",    FALSE },
+        { "value", "!=", "10",     "{\"other\":11}",      FALSE },
+        { "value", "!=", "null",   "{\"value\":11}",      FALSE },
+
+        /* A path into an object, and the topic of the message. */
+        { "a.b", ">", "1",         "{\"a\":{\"b\":2}}",   TRUE  },
+        { "a.b", ">", "1",         "{\"a\":{\"b\":1}}",   FALSE },
+        { "a.b", ">", "1",         "{\"a\":2}",           FALSE },
+        { "/topic", "==", "\"stat/plug/POWER\"", "{}",    TRUE  },
+        { "/topic", "==", "\"stat/*\"",          "{}",    TRUE  },
+        { "/topic", "!=", "\"stat/*\"",          "{}",    FALSE },
+        { "/topic", "contains", "\"plug\"",      "{}",    TRUE  },
+        { "/topic", "contains", "\"tele/\"",     "{}",    FALSE },
+    };
+
+    for (guint i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        guint      emits;
+        gchar     *rules = g_strdup_printf (
+                "[{\"path\":\"%s\",\"op\":\"%s\",\"literal\":%s}]",
+                cases[i].path, cases[i].op, cases[i].literal);
+        PnNode    *node = make_node (rules, &emits);
+        JsonNode  *data = json_from_string (cases[i].data, NULL);
+        PnMessage *msg  = pn_message_new (NULL, "stat/plug/POWER");
+        JsonObjectIter iter;
+        const gchar   *name;
+        JsonNode      *member;
+
+        json_object_iter_init (&iter, json_node_get_object (data));
+        while (json_object_iter_next (&iter, &name, &member))
+            json_object_set_member (pn_message_get_data (msg), name,
+                                    json_node_copy (member));
+        pn_node_receive_message (node, msg);
+
+        PN_CHECK (!pn_node_get_has_error (node));
+        if ((emits == 1) != cases[i].passes)
+            g_printerr ("%s %s %s with %s\n", cases[i].path, cases[i].op,
+                        cases[i].literal, cases[i].data);
+        PN_CHECK_CMPINT (emits, ==, cases[i].passes ? 1 : 0);
+
+        g_object_unref (msg);
+        json_node_unref (data);
+        g_object_unref (node);
+        g_free (rules);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -241,5 +364,6 @@ main (int argc, char **argv)
     pn_test_add ("broken_rules_block",     test_broken_rules_block);
     pn_test_add ("unusable_rule_blocks",   test_unusable_rule_blocks);
     pn_test_add ("corrected_rules",        test_corrected_rules_clear_error);
+    pn_test_add ("operators",              test_operators);
     return pn_test_run ();
 }
