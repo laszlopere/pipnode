@@ -82,20 +82,23 @@ unsharp_mask_transform (GdkPixbuf *src, PnNode *node)
         return NULL;
     }
 
-    /* src, blur and dst share geometry and alpha-ness. */
-    const gint    w   = gdk_pixbuf_get_width      (src);
-    const gint    h   = gdk_pixbuf_get_height     (src);
-    const gint    nch = gdk_pixbuf_get_n_channels (src);
-    const gint    rs  = gdk_pixbuf_get_rowstride  (src);
-    const guchar *sp  = gdk_pixbuf_get_pixels     (src);
-    const guchar *bp  = gdk_pixbuf_get_pixels     (blur);
-    guchar       *dp  = gdk_pixbuf_get_pixels     (dst);
+    /* src, blur and dst share size and alpha-ness, but not the row size: a
+     * cropped src keeps the long rows of the image it was cut from. */
+    const gint    w    = gdk_pixbuf_get_width      (src);
+    const gint    h    = gdk_pixbuf_get_height     (src);
+    const gint    nch  = gdk_pixbuf_get_n_channels (src);
+    const gint    rs_s = gdk_pixbuf_get_rowstride  (src);
+    const gint    rs_b = gdk_pixbuf_get_rowstride  (blur);
+    const gint    rs_d = gdk_pixbuf_get_rowstride  (dst);
+    const guchar *sp   = gdk_pixbuf_get_pixels     (src);
+    const guchar *bp   = gdk_pixbuf_get_pixels     (blur);
+    guchar       *dp   = gdk_pixbuf_get_pixels     (dst);
 
     for (y = 0; y < h; y++)
     {
-        const guchar *srow = sp + (gsize) y * rs;
-        const guchar *brow = bp + (gsize) y * rs;
-        guchar       *drow = dp + (gsize) y * rs;
+        const guchar *srow = sp + (gsize) y * rs_s;
+        const guchar *brow = bp + (gsize) y * rs_b;
+        guchar       *drow = dp + (gsize) y * rs_d;
 
         for (x = 0; x < w; x++)
         {

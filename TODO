@@ -1406,7 +1406,7 @@
                process (100,000 levels). Limit the depth and the body size,
                which may be 64 MB today. A body of {"data": [1,2]} is
                accepted but its content is lost.
-    [ ] 104.4.  Unsharp Mask reads the blurred image with the row size of the
+    [x] 104.4.  Unsharp Mask reads the blurred image with the row size of the
                source: wrong picture and invalid memory reads after a Crop.
     [ ] 104.5.  Rotate adds a row or column at right angles: 640x480 by 90
                degrees gives 481x640.

@@ -16,6 +16,7 @@ AM_CPPFLAGS = \
 	-I$(top_srcdir)/plugins/network \
 	-I$(top_srcdir)/plugins/ollama \
 	-I$(top_srcdir)/plugins/sound-effects \
+	-I$(top_srcdir)/plugins/image \
 	$(GTK_CFLAGS) \
 	$(JSON_GLIB_CFLAGS) \
 	$(LIBSOUP_CFLAGS)
@@ -204,6 +205,7 @@ check_PROGRAMS = \
 	test-pn-shell-host \
 	test-pn-shell-remote \
 	test-pn-tmux-delta \
+	test-pn-image-unsharp-mask \
 	test-pn-shell-run \
 	test-pn-tmux-monitor \
 	test-pn-sci-fi-sound \
@@ -629,6 +631,14 @@ test_pn_tmux_monitor_SOURCES  = test-pn-tmux-monitor.c  pntest.c pntest.h \
 test_pn_sci_fi_sound_SOURCES  = test-pn-sci-fi-sound.c  pntest.c pntest.h \
 	$(top_srcdir)/plugins/sound-effects/pn-sci-fi-sound.c \
 	$(top_srcdir)/plugins/sound-effects/pn-sci-fi-clips.c
+
+# image: the nodes live in their own loadable module (pipnode_image.la), so
+# they and their shared pixel helpers are compiled in directly.
+test_pn_image_unsharp_mask_SOURCES = test-pn-image-unsharp-mask.c \
+	pntest.c pntest.h \
+	$(top_srcdir)/plugins/image/pn-image-unsharp-mask.c \
+	$(top_srcdir)/plugins/image/pn-image-crop.c \
+	$(top_srcdir)/plugins/image/pn-image-ops.c
 
 # core display / sink / source nodes (in libpipnode-core; no extra .c).
 test_pn_matrix57_SOURCES      = test-pn-matrix57.c      pntest.c pntest.h
