@@ -1388,6 +1388,9 @@
                that they fit, which gives a meaningless result: the value and
                the time zone in Digital Clock and Analog Clock, the value in
                Countdown and Deadline, the weather code in Weather Report.
+    [ ] 103.16. Figure: a number format with a non-ASCII letter, such as "%é",
+               puts half a character into the error text of the node
+               ("unsupported conversion").
 
 [ ] 104. Bundled plugins: wrong target host, an open receiver, image errors, and
          hardly any test of what the nodes do. From the unit test review of
