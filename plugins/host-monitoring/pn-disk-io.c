@@ -291,6 +291,16 @@ is_pseudo_device (const gchar *name)
         || g_str_has_prefix (name, "fd");
 }
 
+/* TRUE when @name is a volume built on top of other devices: device mapper
+ * (LVM, LUKS, multipath) or software RAID.  The disks below it have rows of
+ * their own that already count the same I/O. */
+static gboolean
+is_stacked_device (const gchar *name)
+{
+    return g_str_has_prefix (name, "dm-")
+        || g_str_has_prefix (name, "md");
+}
+
 /* TRUE when @name is a partition of another device that also appears
  * in /proc/diskstats.  Summing partitions on top of their parent disk
  * would double-count every byte, so the "all disks" path skips these.
@@ -456,8 +466,9 @@ pn_disk_io_parse_diskstats (
 
         if (want_all)
         {
-            if (is_pseudo_device (name)) continue;
-            if (is_partition (name))     continue;
+            if (is_pseudo_device (name))  continue;
+            if (is_stacked_device (name)) continue;
+            if (is_partition (name))      continue;
         }
         else
         {

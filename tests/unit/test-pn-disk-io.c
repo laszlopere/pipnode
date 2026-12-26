@@ -17,9 +17,9 @@
  * stands in for the live file (the "stub" for /proc).  Each row is
  * "major minor name ...", with sectors_read at field 3 after the name
  * and sectors_written at field 7.  An empty selector sums every
- * whole-disk row while skipping pseudo-devices (loop/ram/...) and
- * partitions (sda1) so their I/O is not double-counted; a named selector
- * matches exactly, partitions included. */
+ * whole-disk row while skipping pseudo-devices (loop/ram/...), partitions
+ * (sda1) and the volumes built on top of disks (dm-0, md0) so their I/O is
+ * not double-counted; a named selector matches exactly, those included. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -56,6 +56,53 @@ test_sum_skips_pseudo_and_partitions (void)
     PN_CHECK_CMPSTR (label, ==, "sda+nvme0n1");
 
     g_free (label);
+}
+
+/* Two disks in a mirror, with an encrypted volume and a logical volume on
+ * it: a write to the file system shows up in every one of these rows. */
+static const gchar STACKED[] =
+        "   8       0 sda 100 10 5000 200 50 5 3000 100 0 0 0\n"
+        "   8       1 sda1 100 10 5000 200 50 5 3000 100 0 0 0\n"
+        "   8      16 sdb 100 10 4000 200 50 5 3000 100 0 0 0\n"
+        "   8      17 sdb1 100 10 4000 200 50 5 3000 100 0 0 0\n"
+        "   9     127 md127 200 0 9000 0 50 0 3000 0 0 0 0\n"
+        " 259       0 md127p1 200 0 9000 0 50 0 3000 0 0 0 0\n"
+        " 252       0 dm-0 200 0 9000 400 50 0 3000 200 0 0 0\n"
+        " 252      10 dm-10 200 0 9000 400 50 0 3000 200 0 0 0\n";
+
+static void
+test_sum_skips_stacked (void)
+{
+    guint64  rd = 0, wr = 0;
+    gchar   *label = NULL;
+
+    PN_CHECK (pn_disk_io_parse_diskstats (STACKED, "", &rd, &wr, &label));
+    PN_CHECK_CMPINT (rd, ==, 5000 + 4000);
+    PN_CHECK_CMPINT (wr, ==, 3000 + 3000);
+    PN_CHECK_CMPSTR (label, ==, "sda+sdb");
+
+    g_free (label);
+}
+
+static void
+test_named_stacked_allowed (void)
+{
+    static const gchar *const names[] = { "md127", "dm-0", "dm-10" };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (names); i++)
+    {
+        guint64  rd = 0, wr = 0;
+        gchar   *label = NULL;
+
+        PN_CHECK (pn_disk_io_parse_diskstats (STACKED, names[i],
+                                              &rd, &wr, &label));
+        PN_CHECK_CMPINT (rd, ==, 9000);
+        PN_CHECK_CMPINT (wr, ==, 3000);
+        PN_CHECK_CMPSTR (label, ==, names[i]);
+
+        g_free (label);
+    }
 }
 
 static void
@@ -104,6 +151,8 @@ main (int argc, char **argv)
 {
     pn_test_init (&argc, &argv, "pn-disk-io");
     pn_test_add ("sum_skips_pseudo_part",  test_sum_skips_pseudo_and_partitions);
+    pn_test_add ("sum_skips_stacked",      test_sum_skips_stacked);
+    pn_test_add ("named_stacked_ok",       test_named_stacked_allowed);
     pn_test_add ("named_whole_disk",       test_named_whole_disk);
     pn_test_add ("named_partition_ok",     test_named_partition_allowed);
     pn_test_add ("unknown_fails",          test_unknown_device_fails);

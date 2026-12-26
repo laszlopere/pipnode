@@ -1415,7 +1415,7 @@
                gets into its output.
     [x] 104.7.  tmux monitor sends the whole pane again when the last line grew,
                which is what typing does.
-    [ ] 104.8.  Disk I/O "all" counts dm-* and md* devices on top of the disks
+    [x] 104.8.  Disk I/O "all" counts dm-* and md* devices on top of the disks
                below them, about 3 times the real figure.
     [ ] 104.9.  CPU reports a failure without a reason when the counters were
                reset or did not advance.

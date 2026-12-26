@@ -40,10 +40,12 @@ unreachable target cannot freeze the GUI.
 <code>device</code> picks which row to measure. An empty string
 (the default) sums across every whole-disk row in the file:
 partition rows (<code>sda1</code>, <code>nvme0n1p1</code>,
-<code>mmcblk0p1</code>, &hellip;) and pseudo-devices
+<code>mmcblk0p1</code>, &hellip;), LVM, encrypted and software RAID
+volumes (<code>dm-*</code>, <code>md*</code>) and pseudo-devices
 (<code>loop*</code>, <code>ram*</code>, <code>zram*</code>,
-<code>sr*</code>, <code>fd*</code>) are skipped so a parent disk is
-not double-counted through its partitions. A concrete value
+<code>sr*</code>, <code>fd*</code>) are skipped so a disk is
+not counted again through what is on top of it. A mirror writes to each of
+its disks, and all of that is counted. A concrete value
 (<code>"sda"</code>, <code>"nvme0n1"</code>, <code>"dm-0"</code>,
 &hellip;) restricts the reading to that row.
 </p>
@@ -96,10 +98,11 @@ the node keeps the original passwordless-SSH behaviour.
           <code>"nvme0n1"</code>, <code>"mmcblk0"</code>,
           <code>"dm-0"</code>, &hellip;). An empty string (the
           default) sums across every whole-disk row of
-          <code>/proc/diskstats</code>. Partition rows and the
+          <code>/proc/diskstats</code>. Partition rows,
+          <code>dm-*</code> and <code>md*</code> volumes and the
           <code>loop</code>/<code>ram</code>/<code>zram</code>/<code>sr</code>/<code>fd</code>
           pseudo-devices are skipped on the all-disks path so a
-          parent disk is not counted twice. Changing this property
+          disk is not counted twice. Changing this property
           mid-flight discards the previous sample (same reason as
           for <code>hostname</code>).</td></tr>
   <tr><td><code>unit</code></td>

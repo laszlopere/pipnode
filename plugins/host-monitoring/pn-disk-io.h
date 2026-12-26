@@ -65,8 +65,9 @@ GType pn_disk_io_unit_get_type (void) G_GNUC_CONST;
 /*                                                                     */
 /*  #PnDiskIo:device picks which row of /proc/diskstats to measure;    */
 /*  an empty string (the default) sums across every whole-disk row in  */
-/*  the file (partitions, loop, ram, sr, fd and dm-* are skipped so a  */
-/*  whole disk is not counted twice through its partitions).           */
+/*  the file (loop, ram, zram, sr and fd are skipped, and partitions,  */
+/*  dm-* and md* too, so a disk is not counted twice through what is   */
+/*  on top of it).                                                     */
 /*                                                                     */
 /*  #PnDiskIo:unit selects the byte multiple data.value is expressed   */
 /*  in (see #PnDiskIoUnit above for the four supported values).        */
