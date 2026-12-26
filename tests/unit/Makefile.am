@@ -333,7 +333,8 @@ test_pn_mux_SOURCES          = test-pn-mux.c          pntest.c pntest.h
 test_pn_comment_SOURCES      = test-pn-comment.c      pntest.c pntest.h
 test_pn_ramp_SOURCES         = test-pn-ramp.c         pntest.c pntest.h
 test_pn_reduce_SOURCES       = test-pn-reduce.c       pntest.c pntest.h
-test_pn_dedup_SOURCES        = test-pn-dedup.c        pntest.c pntest.h
+test_pn_dedup_SOURCES        = test-pn-dedup.c        pntest.c pntest.h \
+	pnmanualclock.c pnmanualclock.h
 test_pn_delay_SOURCES        = test-pn-delay.c        pntest.c pntest.h
 test_pn_threshold_SOURCES    = test-pn-threshold.c    pntest.c pntest.h
 test_pn_inverter_SOURCES     = test-pn-inverter.c     pntest.c pntest.h
@@ -341,7 +342,8 @@ test_pn_auto_switch_SOURCES  = test-pn-auto-switch.c  pntest.c pntest.h
 # Vector icons live in the gui library but need cairo only: compile them in.
 test_pn_icon_SOURCES         = test-pn-icon.c         pntest.c pntest.h \
 	$(top_srcdir)/lib/pn-icon.c
-test_pn_throttle_SOURCES     = test-pn-throttle.c     pntest.c pntest.h
+test_pn_throttle_SOURCES     = test-pn-throttle.c     pntest.c pntest.h \
+	pnmanualclock.c pnmanualclock.h
 test_pn_prom_SOURCES         = test-pn-prom.c         pntest.c pntest.h
 test_pn_parse_SOURCES        = test-pn-parse.c        pntest.c pntest.h
 test_pn_query_SOURCES        = test-pn-query.c        pntest.c pntest.h \
@@ -357,7 +359,8 @@ test_pn_set_SOURCES          = test-pn-set.c          pntest.c pntest.h
 test_pn_sheet_geometry_SOURCES = test-pn-sheet-geometry.c pntest.c pntest.h
 test_pn_shift_register_SOURCES = test-pn-shift-register.c pntest.c pntest.h
 test_pn_tapped_delay_SOURCES = test-pn-tapped-delay.c pntest.c pntest.h
-test_pn_daily_timer_SOURCES  = test-pn-daily-timer.c  pntest.c pntest.h
+test_pn_daily_timer_SOURCES  = test-pn-daily-timer.c  pntest.c pntest.h \
+	pnmanualclock.c pnmanualclock.h
 test_pn_text_SOURCES         = test-pn-text.c         pntest.c pntest.h
 test_pn_topic_SOURCES        = test-pn-topic.c        pntest.c pntest.h
 test_pn_topic_demux_SOURCES  = test-pn-topic-demux.c  pntest.c pntest.h
@@ -368,7 +371,8 @@ test_pn_value_SOURCES        = test-pn-value.c        pntest.c pntest.h
 test_pn_filter_SOURCES       = test-pn-filter.c       pntest.c pntest.h
 test_pn_rewrite_SOURCES      = test-pn-rewrite.c      pntest.c pntest.h
 test_pn_expression2_SOURCES  = test-pn-expression2.c  pntest.c pntest.h
-test_pn_stats_SOURCES        = test-pn-stats.c        pntest.c pntest.h
+test_pn_stats_SOURCES        = test-pn-stats.c        pntest.c pntest.h \
+	pnmanualclock.c pnmanualclock.h
 test_pn_inject_SOURCES       = test-pn-inject.c       pntest.c pntest.h
 test_pn_knob_SOURCES         = test-pn-knob.c         pntest.c pntest.h
 test_pn_keypad_SOURCES       = test-pn-keypad.c       pntest.c pntest.h
@@ -398,8 +402,10 @@ test_pn_rate_SOURCES          = test-pn-rate.c          pntest.c pntest.h
 test_pn_fiat_SOURCES          = test-pn-fiat.c          pntest.c pntest.h
 test_pn_bridge_converter_SOURCES = test-pn-bridge-converter.c pntest.c pntest.h
 test_pn_bridge_quote_SOURCES  = test-pn-bridge-quote.c  pntest.c pntest.h
-test_pn_led_SOURCES           = test-pn-led.c           pntest.c pntest.h
-test_pn_dial_SOURCES          = test-pn-dial.c          pntest.c pntest.h
+test_pn_led_SOURCES           = test-pn-led.c           pntest.c pntest.h \
+	pnmanualclock.c pnmanualclock.h
+test_pn_dial_SOURCES          = test-pn-dial.c          pntest.c pntest.h \
+	pnmanualclock.c pnmanualclock.h
 test_pn_graph_SOURCES         = test-pn-graph.c         pntest.c pntest.h
 test_pn_xy_graph_SOURCES      = test-pn-xy-graph.c      pntest.c pntest.h
 test_pn_oscilloscope_SOURCES  = test-pn-oscilloscope.c  pntest.c pntest.h

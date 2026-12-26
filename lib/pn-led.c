@@ -31,6 +31,7 @@
 #endif
 
 #include "pn-led.h"
+#include "pn-clock.h"
 #include "pn-message.h"
 #include "pn-settings-schema.h"
 
@@ -203,7 +204,7 @@ apply_latched_state (PnLed *self)
 
         self->lit = TRUE;
         self->blink_timeout_id =
-                g_timeout_add (half, on_blink_tick, self);
+                pn_clock_timeout_add (half, on_blink_tick, self);
     }
 
     if (self->lit != was_lit)
@@ -253,7 +254,7 @@ pn_led_receive (PnNode *node, PnMessage *message)
         self->off_timeout_id = 0;
     }
     self->off_timeout_id =
-            g_timeout_add (self->hold_ms, on_off_timeout, self);
+            pn_clock_timeout_add (self->hold_ms, on_off_timeout, self);
 
     self->lit = TRUE;
 

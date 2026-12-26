@@ -18,6 +18,7 @@
 #endif
 
 #include "pn-dedup.h"
+#include "pn-clock.h"
 #include "pn-json-path.h"
 #include "pn-message.h"
 
@@ -147,7 +148,7 @@ pn_dedup_receive (
     if (key == NULL)
         return;
 
-    now_us = g_get_monotonic_time ();
+    now_us = pn_clock_get_monotonic_time ();
     prune_expired (self->seen, self->timeout, now_us);
 
     if (g_hash_table_contains (self->seen, key))

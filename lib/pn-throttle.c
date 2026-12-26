@@ -18,6 +18,7 @@
 #endif
 
 #include "pn-throttle.h"
+#include "pn-clock.h"
 #include "pn-message.h"
 
 #define PN_THROTTLE_INTERVAL_MIN  1u
@@ -59,7 +60,7 @@ pn_throttle_receive (
         PnMessage *message)
 {
     PnThrottle *self = PN_THROTTLE (node);
-    gint64      now  = g_get_monotonic_time ();
+    gint64      now  = pn_clock_get_monotonic_time ();
 
     if (self->has_last)
     {

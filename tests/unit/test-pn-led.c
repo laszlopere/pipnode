@@ -25,6 +25,7 @@
 #endif
 
 #include "pntest.h"
+#include "pnmanualclock.h"
 #include "pn-led.h"
 
 static void
@@ -206,10 +207,115 @@ test_steady_reads_numeric_string (void)
     g_object_unref (node);
 }
 
+static void
+send_led (PnNode *node, gdouble value)
+{
+    PnMessage *msg = pn_message_new (NULL, NULL);
+
+    pn_message_set_double (msg, "value", value);
+    pn_node_receive_message (node, msg);
+    g_object_unref (msg);
+}
+
+static void
+advance_ms (gint64 ms)
+{
+    pn_manual_clock_advance (ms * G_TIME_SPAN_MILLISECOND);
+}
+
+static void
+test_flash_goes_out (void)
+{
+    PnNode *node = PN_NODE (pn_led_new ());
+    PnLed  *led  = PN_LED (node);
+
+    g_object_set (node, "hold-ms", 250u, NULL);
+    PN_CHECK_FALSE (pn_led_get_lit (led));
+
+    send_led (node, 0.0);            /* any message lights it */
+    PN_CHECK (pn_led_get_lit (led));
+    advance_ms (249);
+    PN_CHECK (pn_led_get_lit (led));
+    advance_ms (1);
+    PN_CHECK_FALSE (pn_led_get_lit (led));
+    PN_CHECK_CMPINT (pn_manual_clock_timers (), ==, 0);
+
+    /* The hold time counts from the last message, not from the first. */
+    send_led (node, 1.0);
+    advance_ms (200);
+    send_led (node, 1.0);
+    PN_CHECK_CMPINT (pn_manual_clock_timers (), ==, 1);
+    advance_ms (249);
+    PN_CHECK (pn_led_get_lit (led));
+    advance_ms (1);
+    PN_CHECK_FALSE (pn_led_get_lit (led));
+
+    /* A node that goes away while lit takes its timer along. */
+    send_led (node, 1.0);
+    g_object_unref (node);
+    PN_CHECK_CMPINT (pn_manual_clock_timers (), ==, 0);
+}
+
+static void
+test_blink_rate (void)
+{
+    static const struct
+    {
+        PnLedMode mode;
+        gint      half_ms;           /* time lit, and time dark */
+    } cases[] = {
+        { PN_LED_MODE_BLINK_SLOW, 500 },
+        { PN_LED_MODE_BLINK_FAST, 125 },
+    };
+    guint i, k;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        PnNode *node = PN_NODE (pn_led_new ());
+        PnLed  *led  = PN_LED (node);
+
+        g_object_set (node, "mode", cases[i].mode, NULL);
+        send_led (node, 1.0);
+
+        /* Look just before and at every change, over 3 full periods. */
+        for (k = 0; k < 6; k++)
+        {
+            gboolean lit = (k % 2 == 0);
+
+            PN_CHECK_CMPINT (pn_led_get_lit (led), ==, lit);
+            advance_ms (cases[i].half_ms - 1);
+            PN_CHECK_CMPINT (pn_led_get_lit (led), ==, lit);
+            advance_ms (1);
+        }
+
+        /* The same value again does not disturb the rhythm. */
+        advance_ms (cases[i].half_ms - 1);
+        send_led (node, 1.0);
+        PN_CHECK (pn_led_get_lit (led));
+        advance_ms (1);
+        PN_CHECK_FALSE (pn_led_get_lit (led));
+
+        /* Off stays off. */
+        send_led (node, 0.0);
+        PN_CHECK_CMPINT (pn_manual_clock_timers (), ==, 0);
+        advance_ms (cases[i].half_ms);
+        PN_CHECK_FALSE (pn_led_get_lit (led));
+
+        /* So does a lamp whose mode changes while it blinks. */
+        send_led (node, 1.0);
+        g_object_set (node, "mode", PN_LED_MODE_FLASH, NULL);
+        PN_CHECK_CMPINT (pn_manual_clock_timers (), ==, 0);
+        PN_CHECK_FALSE (pn_led_get_lit (led));
+
+        g_object_unref (node);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
     pn_test_init (&argc, &argv, "pn-led");
+    pn_manual_clock_install ();
     pn_test_add ("is_a_sink",                 test_is_a_sink);
     pn_test_add ("hold_ms_floor_default",     test_hold_ms_floor_and_default);
     pn_test_add ("color_round_trips",         test_color_round_trips);
@@ -217,5 +323,7 @@ main (int argc, char **argv)
     pn_test_add ("steady_is_still_a_sink",    test_steady_is_still_a_sink);
     pn_test_add ("blink_modes_are_sinks",     test_blink_modes_are_still_sinks);
     pn_test_add ("steady_numeric_string",     test_steady_reads_numeric_string);
+    pn_test_add ("flash_goes_out",            test_flash_goes_out);
+    pn_test_add ("blink_rate",                test_blink_rate);
     return pn_test_run ();
 }

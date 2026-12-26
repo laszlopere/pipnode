@@ -21,8 +21,9 @@
  * what makes the interval semantics (half-open bounds, midnight wrap,
  * "Every day" rows) assertable without waiting for real time to pass.
  *
- * The emission tests drive pn_auto_trigger_run_once_sync() against the
- * real clock, so they assert only the clock-independent contract: the
+ * The test of daylight saving puts a clock in place of the real one and
+ * moves it by hand.  The other emission tests drive
+ * pn_auto_trigger_run_once_sync() against the real clock, so they assert only the clock-independent contract: the
  * first poll always announces, an unchanged state stays silent, and the
  * announced value agrees with what state_at() reports for right now. */
 
@@ -31,7 +32,11 @@
 #endif
 
 #include "pntest.h"
+#include "pnmanualclock.h"
+#include "pn-clock.h"
 #include "pn-daily-timer.h"
+
+#include <stdlib.h>
 
 /* Weekday numbering matches g_date_time_get_day_of_week(). */
 #define MON 1
@@ -375,6 +380,113 @@ test_schedule_property_round_trips (void)
     g_object_unref (timer);
 }
 
+/* Notes every message with the time it came at, as "01:30+01 on". */
+static void
+note_switch (PnNode *node, PnMessage *message, gpointer user_data)
+{
+    GDateTime *now  = pn_clock_new_now_local ();
+    gchar     *time = g_date_time_format (now, "%H:%M%:::z");
+
+    (void) node;
+    g_string_append_printf (user_data, "%s%s %s",
+                            ((GString *) user_data)->len > 0 ? ", " : "",
+                            time, pn_test_str (message, "output"));
+    g_free (time);
+    g_date_time_unref (now);
+}
+
+/* Runs a timer with one interval, "HH:MM" to "HH:MM" every day, for the
+ * @hours after 00:00 on the day in Berlin, polling every minute.  Returns
+ * what it sent; caller frees. */
+static gchar *
+run_day (gint year, gint month, gint day, gint hours,
+         const gchar *on, const gchar *off)
+{
+    GTimeZone    *tz    = g_time_zone_new_identifier ("Europe/Berlin");
+    GDateTime    *start;
+    GString      *log   = g_string_new (NULL);
+    gchar        *rules = g_strdup_printf (
+            "[{\"day\":-1,\"on_hour\":%d,\"on_minute\":%d,"
+            "\"off_hour\":%d,\"off_minute\":%d}]",
+            atoi (on), atoi (on + 3), atoi (off), atoi (off + 3));
+    PnDailyTimer *timer = make_timer (rules);
+    gint          i;
+
+    PN_CHECK (tz != NULL);
+    if (tz == NULL)
+        tz = g_time_zone_new_utc ();
+    start = g_date_time_new (tz, year, month, day, 0, 0, 0.0);
+    pn_manual_clock_set_wall (g_date_time_to_unix (start), tz);
+
+    g_signal_connect (timer, "message", G_CALLBACK (note_switch), log);
+    for (i = 0; i < hours * 60; i++)
+    {
+        pn_auto_trigger_run_once_sync (PN_AUTO_TRIGGER (timer));
+        pn_manual_clock_advance (G_TIME_SPAN_MINUTE);
+    }
+
+    g_object_unref (timer);
+    g_date_time_unref (start);
+    g_time_zone_unref (tz);
+    g_free (rules);
+    return g_string_free (log, FALSE);
+}
+
+/* The schedule goes by the clock on the wall.  When that is put forward, at
+ * 02:00 to 03:00, or back, at 03:00 to 02:00, an interval gets shorter or
+ * longer, but the timer is on whenever the clock shows a time in it. */
+static void
+test_daylight_saving (void)
+{
+    static const struct
+    {
+        gint         month, day;
+        const gchar *on, *off;
+        const gchar *sent;
+    } cases[] = {
+        /* An ordinary day. */
+        {  6, 15, "07:00", "09:00",
+           "00:00+02 off, 07:00+02 on, 09:00+02 off" },
+
+        /* 29 March 2026: 01:59 is followed by 03:00. */
+        {  3, 29, "07:00", "09:00",
+           "00:00+01 off, 07:00+02 on, 09:00+02 off" },
+        {  3, 29, "01:30", "03:30",
+           "00:00+01 off, 01:30+01 on, 03:30+02 off" },
+        {  3, 29, "02:30", "04:00",
+           "00:00+01 off, 03:00+02 on, 04:00+02 off" },
+        {  3, 29, "01:00", "02:30",
+           "00:00+01 off, 01:00+01 on, 03:00+02 off" },
+        /* These times do not exist on that day. */
+        {  3, 29, "02:15", "02:45", "00:00+01 off" },
+
+        /* 25 October 2026: 02:59 is followed by 02:00. */
+        { 10, 25, "07:00", "09:00",
+           "00:00+02 off, 07:00+01 on, 09:00+01 off" },
+        { 10, 25, "01:30", "03:30",
+           "00:00+02 off, 01:30+02 on, 03:30+01 off" },
+        /* These times come twice. */
+        { 10, 25, "02:15", "02:45",
+           "00:00+02 off, 02:15+02 on, 02:45+02 off, "
+           "02:15+01 on, 02:45+01 off" },
+    };
+    guint i;
+
+    pn_manual_clock_install ();
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        gchar *sent = run_day (2026, cases[i].month, cases[i].day, 12,
+                               cases[i].on, cases[i].off);
+
+        if (g_strcmp0 (sent, cases[i].sent) != 0)
+            g_printerr ("%d-%02d, %s-%s: %s\n", cases[i].month, cases[i].day,
+                        cases[i].on, cases[i].off, sent);
+        PN_CHECK_CMPSTR (sent, ==, cases[i].sent);
+        g_free (sent);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -392,5 +504,6 @@ main (int argc, char **argv)
     pn_test_add ("payload_matches",      test_announced_payload_matches_schedule);
     pn_test_add ("edit_reannounces",     test_schedule_edit_forces_reannounce);
     pn_test_add ("property_round_trips", test_schedule_property_round_trips);
+    pn_test_add ("daylight_saving",      test_daylight_saving);
     return pn_test_run ();
 }

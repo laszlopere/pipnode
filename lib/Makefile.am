@@ -51,6 +51,8 @@ libpipnode_core_la_SOURCES = \
 	pn-calc-engine.h \
 	pn-chat.c \
 	pn-chat.h \
+	pn-clock.c \
+	pn-clock.h \
 	pn-clock-divider.c \
 	pn-clock-divider.h \
 	pn-color.c \

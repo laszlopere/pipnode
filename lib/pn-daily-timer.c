@@ -31,6 +31,7 @@
 #endif
 
 #include "pn-daily-timer.h"
+#include "pn-clock.h"
 #include "pn-message.h"
 
 #include <json-glib/json-glib.h>
@@ -313,7 +314,7 @@ static void
 pn_daily_timer_trigger (PnAutoTrigger *trigger)
 {
     PnDailyTimer *self = PN_DAILY_TIMER (trigger);
-    GDateTime    *now  = g_date_time_new_now_local ();
+    GDateTime    *now  = pn_clock_new_now_local ();
     PnMessage    *msg;
     gboolean      on;
     gboolean      changed;

@@ -14,14 +14,16 @@
  */
 
 /* Unit tests for PnDedup: forward a message only the first time the
- * value at its key path is seen; drop subsequent repeats.  The
- * timeout-based expiry (minutes) is never reached within a test run. */
+ * value at its key path is seen; drop subsequent repeats
+ * until the timeout.  The clock is moved by hand, so no real time
+ * passes. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
 
 #include "pntest.h"
+#include "pnmanualclock.h"
 #include "pn-dedup.h"
 
 static PnNode *
@@ -138,13 +140,52 @@ test_empty_key_forwards_nothing (void)
     g_object_unref (node);
 }
 
+static void
+test_forgets_after_timeout (void)
+{
+    guint   emits;
+    PnNode *node = make_node ("data/value", &emits);
+
+    g_object_set (node, "timeout", 15u, NULL);       /* minutes */
+
+    send_value (node, "a");
+    pn_manual_clock_advance (5 * G_TIME_SPAN_MINUTE);
+    send_value (node, "b");
+    PN_CHECK_CMPINT (emits, ==, 2);
+
+    pn_manual_clock_advance (10 * G_TIME_SPAN_MINUTE - 1);
+    send_value (node, "a");           /* a microsecond early -> dropped */
+    PN_CHECK_CMPINT (emits, ==, 2);
+
+    /* The time counts from the message that was forwarded: the repeat just
+     * dropped does not make the node remember "a" any longer. */
+    pn_manual_clock_advance (1);
+    send_value (node, "a");
+    PN_CHECK_CMPINT (emits, ==, 3);
+
+    /* Each value has a time of its own: "b" came 5 minutes later. */
+    send_value (node, "b");
+    PN_CHECK_CMPINT (emits, ==, 3);
+    pn_manual_clock_advance (5 * G_TIME_SPAN_MINUTE);
+    send_value (node, "b");
+    PN_CHECK_CMPINT (emits, ==, 4);
+
+    /* "a" is remembered anew since it was forwarded again. */
+    send_value (node, "a");
+    PN_CHECK_CMPINT (emits, ==, 4);
+
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
     pn_test_init (&argc, &argv, "pn-dedup");
+    pn_manual_clock_install ();
     pn_test_add ("drops_duplicates",       test_drops_consecutive_duplicates);
     pn_test_add ("custom_key_dedups",      test_custom_key_dedups_on_that_path);
     pn_test_add ("missing_value_dropped",  test_missing_value_is_dropped);
     pn_test_add ("empty_key_drops_all",    test_empty_key_forwards_nothing);
+    pn_test_add ("forgets_after_timeout",  test_forgets_after_timeout);
     return pn_test_run ();
 }

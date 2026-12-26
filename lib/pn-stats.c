@@ -18,6 +18,7 @@
 #endif
 
 #include "pn-stats.h"
+#include "pn-clock.h"
 #include "pn-message.h"
 
 #define PN_STATS_WINDOW_MIN  1u
@@ -185,7 +186,7 @@ pn_stats_receive (
 
     (void) message;
 
-    now       = g_get_monotonic_time ();
+    now       = pn_clock_get_monotonic_time ();
     width     = bin_width_us (self);
     cur_epoch = now / width;
     slot      = (guint) (cur_epoch % self->bins);

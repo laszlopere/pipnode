@@ -18,6 +18,7 @@
 #endif
 
 #include "pn-dial.h"
+#include "pn-clock.h"
 #include "pn-json-path.h"
 #include "pn-message.h"
 #include "pn-settings-schema.h"
@@ -260,7 +261,7 @@ on_pending_repaint (gpointer user_data)
     PnDial *self = user_data;
 
     self->pending_repaint_id = 0;
-    self->last_repaint_us    = g_get_monotonic_time ();
+    self->last_repaint_us    = pn_clock_get_monotonic_time ();
     pn_node_request_repaint (PN_NODE (self));
 
     return G_SOURCE_REMOVE;
@@ -269,7 +270,7 @@ on_pending_repaint (gpointer user_data)
 static void
 schedule_repaint (PnDial *self)
 {
-    gint64 now_us  = g_get_monotonic_time ();
+    gint64 now_us  = pn_clock_get_monotonic_time ();
     gint64 elapsed = now_us - self->last_repaint_us;
 
     if (self->pending_repaint_id != 0)
@@ -287,7 +288,7 @@ schedule_repaint (PnDial *self)
         guint  delay_ms     = (guint) ((remaining_us + 999) / 1000);
         if (delay_ms == 0) delay_ms = 1;
         self->pending_repaint_id =
-                g_timeout_add (delay_ms, on_pending_repaint, self);
+                pn_clock_timeout_add (delay_ms, on_pending_repaint, self);
     }
 }
 
@@ -307,7 +308,7 @@ static gboolean
 on_anim_tick (gpointer user_data)
 {
     PnDial *self  = user_data;
-    gint64  now   = g_get_monotonic_time ();
+    gint64  now   = pn_clock_get_monotonic_time ();
     gint64  dt_us = now - self->anim_last_us;
     gdouble dt;
     gdouble displ;
@@ -360,9 +361,9 @@ start_anim (PnDial *self)
 {
     if (self->anim_id != 0)
         return;
-    self->anim_last_us = g_get_monotonic_time ();
-    self->anim_id      = g_timeout_add (PN_DIAL_ANIM_TICK_MS,
-                                        on_anim_tick, self);
+    self->anim_last_us = pn_clock_get_monotonic_time ();
+    self->anim_id      = pn_clock_timeout_add (PN_DIAL_ANIM_TICK_MS,
+                                               on_anim_tick, self);
 }
 
 /* ------------------------------------------------------------------ */

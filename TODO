@@ -1371,7 +1371,7 @@
     [x] 103.11. Solar times: compare with published values for Berlin, Auckland,
                Los Angeles and one southern place. Today's test passes even
                without the equation of time.
-    [ ] 103.12. Time-driven behaviour, with a replaceable clock in the core:
+    [x] 103.12. Time-driven behaviour, with a replaceable clock in the core:
                Throttle reopening, Dedup expiry, Stats windows, LED flash,
                Dial spring, Daily Timer over a DST change. Breaking the first
                three on purpose fails no test today.
