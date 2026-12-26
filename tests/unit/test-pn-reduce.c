@@ -29,6 +29,8 @@
 #include "pn-message.h"
 #include "pn-vector.h"
 
+#include <math.h>
+
 typedef struct
 {
     guint   count;
@@ -175,6 +177,53 @@ test_non_numeric_ignored (void)
     g_object_unref (node);
 }
 
+static gdouble
+fold_vector (PnReduceMode mode, const gdouble *d, gsize n)
+{
+    Recorder rec;
+    PnNode  *node = make_node (mode, &rec);
+
+    rec.last = -1.0;
+    feed_vector (node, d, n);
+    PN_CHECK_CMPINT (rec.count, ==, 1);
+    g_object_unref (node);
+    return rec.last;
+}
+
+/* Wherever the NaN is, min, max and range are those of the other elements,
+ * and the folds that add or multiply are NaN. */
+static void
+test_nan_order (void)
+{
+    static const gdouble vectors[][4] = {
+        { NAN, 3.0, 1.0, 2.0 },
+        { 3.0, NAN, 1.0, 2.0 },
+        { 1.0, 3.0, NAN, 2.0 },
+        { 2.0, 1.0, 3.0, NAN },
+        { NAN, 1.0, 3.0, NAN },
+    };
+    static const gdouble only_nan[2] = { NAN, NAN };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (vectors); i++)
+    {
+        const gdouble *v = vectors[i];
+
+        PN_CHECK_NEAR (fold_vector (PN_REDUCE_MODE_MIN,   v, 4), 1.0, 1e-9);
+        PN_CHECK_NEAR (fold_vector (PN_REDUCE_MODE_MAX,   v, 4), 3.0, 1e-9);
+        PN_CHECK_NEAR (fold_vector (PN_REDUCE_MODE_RANGE, v, 4), 2.0, 1e-9);
+        PN_CHECK_NEAR (fold_vector (PN_REDUCE_MODE_COUNT, v, 4), 4.0, 1e-9);
+        PN_CHECK (isnan (fold_vector (PN_REDUCE_MODE_SUM,     v, 4)));
+        PN_CHECK (isnan (fold_vector (PN_REDUCE_MODE_MEAN,    v, 4)));
+        PN_CHECK (isnan (fold_vector (PN_REDUCE_MODE_PRODUCT, v, 4)));
+        PN_CHECK (isnan (fold_vector (PN_REDUCE_MODE_STDDEV,  v, 4)));
+    }
+
+    PN_CHECK (isnan (fold_vector (PN_REDUCE_MODE_MIN,   only_nan, 2)));
+    PN_CHECK (isnan (fold_vector (PN_REDUCE_MODE_MAX,   only_nan, 2)));
+    PN_CHECK (isnan (fold_vector (PN_REDUCE_MODE_RANGE, only_nan, 2)));
+}
+
 int
 main (int argc, char **argv)
 {
@@ -183,5 +232,6 @@ main (int argc, char **argv)
     pn_test_add ("scalar_passthrough",  test_scalar_passthrough);
     pn_test_add ("preserves_topic",     test_preserves_topic);
     pn_test_add ("non_numeric_ignored", test_non_numeric_ignored);
+    pn_test_add ("nan_order",           test_nan_order);
     return pn_test_run ();
 }

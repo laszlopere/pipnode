@@ -229,7 +229,7 @@ there is nothing time-based to configure.
 
 **Gotchas**
 - **Each message replaces the whole plot** — `rebucket` calls `series_reset` first (`:212`). There is no cross-message history.
-- Bucket *b* owns `[b·N/M, (b+1)·N/M)`; with M > N the trailing buckets stay unused and are skipped.
+- Bucket *b* owns `[b·N/M, (b+1)·N/M)`; with M > N the trailing buckets stay unused and are skipped. NaN/infinity elements are left out; a bucket with nothing else has count 0 and shows as a gap.
 - The vector is adopted **by reference**, so changing `x-buckets` re-bins immediately — but changing `value-key` does not (the next message applies it).
 - The Distribution view mirrors only the **leading 2048** elements into the sample ring, stamped `G_MAXINT64` so they never age out.
 - Single series only — no multi-topic, no 3D. 10 Hz repaint throttle. No error state.

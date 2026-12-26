@@ -81,7 +81,11 @@ pn_reduce_mode_get_type (void)
 /** Collapse the @n doubles at @d to a single scalar per @mode.  An empty
  *  buffer folds to the mode's identity: 0 for the additive folds, 1 for
  *  PRODUCT, and 0 for the order/spread folds that have no defined value
- *  without elements. */
+ *  without elements.
+ *
+ *  MIN, MAX and RANGE skip NaN, as min() and max() of the Calculator do,
+ *  and give NaN only when there is nothing else.  A plain comparison would
+ *  make the result depend on where in the vector the NaN is. */
 static gdouble
 fold (const gdouble *d, gsize n, PnReduceMode mode)
 {
@@ -103,15 +107,13 @@ fold (const gdouble *d, gsize n, PnReduceMode mode)
     case PN_REDUCE_MODE_MIN:
         acc = d[0];
         for (i = 1; i < n; i++)
-            if (d[i] < acc)
-                acc = d[i];
+            acc = fmin (acc, d[i]);
         return acc;
 
     case PN_REDUCE_MODE_MAX:
         acc = d[0];
         for (i = 1; i < n; i++)
-            if (d[i] > acc)
-                acc = d[i];
+            acc = fmax (acc, d[i]);
         return acc;
 
     case PN_REDUCE_MODE_RANGE:
@@ -119,8 +121,8 @@ fold (const gdouble *d, gsize n, PnReduceMode mode)
         gdouble lo = d[0], hi = d[0];
         for (i = 1; i < n; i++)
         {
-            if (d[i] < lo) lo = d[i];
-            if (d[i] > hi) hi = d[i];
+            lo = fmin (lo, d[i]);
+            hi = fmax (hi, d[i]);
         }
         return hi - lo;
     }

@@ -1357,7 +1357,7 @@
                JMESPath, 100,000 terms of 1+1+... in the Calculator.
     [x] 103.6.  A non-ASCII letter in a faulty expression puts half a character
                into data.error (Calculator and Query).
-    [ ] 103.7.  NaN: Deadline sends a meaningless value, the maximum in Reduce
+    [x] 103.7.  NaN: Deadline sends a meaningless value, the maximum in Reduce
                depends on the order, Plot loses the range of a whole bucket.
     [ ] 103.8.  Decide: a Filter rule with an unknown operator is skipped, so
                every message passes if it is the only one. Broken JSON in the

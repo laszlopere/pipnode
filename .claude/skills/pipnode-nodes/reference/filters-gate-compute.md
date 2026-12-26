@@ -454,7 +454,7 @@ The vector itself travels **out of band**: `data.value` holds a `$pnvector` mark
 
 **Reads** — `data.value` **only**. `pn_message_resolve_vector` turns a `$pnvector` marker into the buffer and the whole thing is folded; a plain int64/double folds as a **one-element** vector; anything else — string, boolean, object, missing — is **silently dropped with no emit** (`pn-reduce.c:172`).
 
-**Fold semantics** (`fold`, `pn-reduce.c:86`) — An empty buffer yields `1.0` for `product` and `0.0` for every other mode. `range` = max − min. `stddev` is the **population** standard deviation (÷ n, not n−1). `first` = `d[0]`, `last` = `d[n-1]`. For one element: sum = mean = min = max = first = last = the value, count = 1, range = 0, stddev = 0.
+**Fold semantics** (`fold`, `pn-reduce.c:86`) — An empty buffer yields `1.0` for `product` and `0.0` for every other mode. `range` = max − min. `stddev` is the **population** standard deviation (÷ n, not n−1). `first` = `d[0]`, `last` = `d[n-1]`. For one element: sum = mean = min = max = first = last = the value, count = 1, range = 0, stddev = 0. NaN elements: `min`/`max`/`range` skip them (NaN only if there is nothing else), `sum`/`mean`/`product`/`stddev` become NaN, `count` counts them.
 
 **Writes** — Overwrites `data.value` with the scalar (`pn_message_set_double`, `pn-reduce.c:201`) and forwards the **same** message, leaving topic, id and every other member intact. Does not touch `success` or `output`.
 

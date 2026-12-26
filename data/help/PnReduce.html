@@ -42,6 +42,13 @@ nor a vector under <code>value</code> is dropped.
         number of elements), <em>product</em>, <em>stddev</em> (population
         standard deviation), <em>first</em> or <em>last</em>.</td></tr>
 </table>
+<p>
+An element that is not a number (NaN) makes <em>sum</em>, <em>mean</em>,
+<em>product</em> and <em>stddev</em> NaN too. <em>min</em>, <em>max</em>
+and <em>range</em> skip it, as <code>min()</code> and <code>max()</code> of
+the <a href="PnExpression.html">Calculator</a> do, and give NaN only when
+the vector has nothing else.
+</p>
 
 </body>
 </html>

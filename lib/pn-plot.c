@@ -44,6 +44,8 @@
 #include "pn-settings-schema.h"
 #include "pn-vector.h"
 
+#include <math.h>
+
 /* ------------------------------------------------------------------ */
 /*  Geometry — identical to PnGraph so the two siblings read alike.     */
 /* ------------------------------------------------------------------ */
@@ -193,6 +195,10 @@ series_reset (PnGraphSeries *s)
  *  and stay marked unused (epoch == G_MININT64) so the painter skips them,
  *  exactly as a never-touched PnGraph time slot is skipped.
  *
+ *  NaN and infinity cannot be drawn and are left out, as in PnGraph.  A
+ *  bucket whose run has nothing else keeps its epoch with a count of 0: the
+ *  painter draws nothing for it but leaves its place on the X axis empty.
+ *
  *  The bucket index doubles as the bin "epoch": bucket b is stored in
  *  slot b with epoch b, so the painter — handed cur_epoch = M-1 and
  *  oldest_valid = 0 — reads them back through PnGraph's ring walker
@@ -207,7 +213,8 @@ rebucket (PnPlot *self)
     gsize          n;
     guint          m = self->n_bins;
     guint          b;
-    guint          fill;
+    guint          fill = 0;
+    gsize          i;
 
     series_reset (self->series);
     self->have_data = FALSE;
@@ -236,15 +243,17 @@ rebucket (PnPlot *self)
         bin->count  = 0;
         bin->sum    = 0.0;
         bin->sum_sq = 0.0;
-        bin->min    = data[lo];
-        bin->max    = data[lo];
+        bin->min    = 0.0;
+        bin->max    = 0.0;
 
         for (k = lo; k < hi; k++)
         {
             gdouble v = data[k];
 
-            if (v < bin->min) bin->min = v;
-            if (v > bin->max) bin->max = v;
+            if (!isfinite (v))
+                continue;
+            if (bin->count == 0 || v < bin->min) bin->min = v;
+            if (bin->count == 0 || v > bin->max) bin->max = v;
             bin->sum    += v;
             bin->sum_sq += v * v;
             bin->count  += 1;
@@ -253,20 +262,22 @@ rebucket (PnPlot *self)
 
     /* Mirror the raw elements into the sample ring for the Distribution
      * view.  A vector longer than the ring keeps its leading
-     * PN_GRAPH_SAMPLES values (the same cap PnGraph's live feed hits).
+     * PN_GRAPH_SAMPLES finite values (the same cap PnGraph's live feed hits).
      * The sentinel timestamp is never older than any paint-time cutoff,
      * so every retained element is always counted — the distribution is
      * of the whole vector, not a time slice. */
-    fill = (guint) MIN (n, (gsize) PN_GRAPH_SAMPLES);
-    for (b = 0; b < fill; b++)
+    for (i = 0; i < n && fill < PN_GRAPH_SAMPLES; i++)
     {
-        self->series->samples[b].time_us = G_MAXINT64;
-        self->series->samples[b].value   = data[b];
+        if (!isfinite (data[i]))
+            continue;
+        self->series->samples[fill].time_us = G_MAXINT64;
+        self->series->samples[fill].value   = data[i];
+        fill++;
     }
     self->series->sample_count = fill;
     self->series->sample_head  = (fill < PN_GRAPH_SAMPLES) ? fill : 0;
 
-    self->have_data = TRUE;
+    self->have_data = (fill > 0);
 }
 
 /* ------------------------------------------------------------------ */

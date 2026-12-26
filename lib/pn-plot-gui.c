@@ -112,7 +112,7 @@ plot_label_format (
 /* ------------------------------------------------------------------ */
 
 /** Draw the binned series as the active draw-style, with the buckets
- *  anchored at fixed X indices 0..n-1.  This is the bucket-X counterpart
+ *  anchored at fixed X indices from 0.  This is the bucket-X counterpart
  *  of PnGraph's paint_timeseries_2d: it reuses the exact same ring
  *  extractors and draw-style renderers (pn-graph-draw.h), only the X
  *  framing differs. */
@@ -135,6 +135,8 @@ paint_buckets_2d (
     guint     n_bins     = ps->n_bins;
     guint     n;
     guint     i;
+    guint     b;
+    guint     n_places = 0;
     /* Buckets are stored in slots 0..M-1 with epoch == slot, so handing
      * the ring walker cur_epoch = M-1 and oldest_valid = 0 reads them all
      * back in order.  The bin width only scales the seconds-ago X that the
@@ -159,10 +161,18 @@ paint_buckets_2d (
     if (n < 1 || !have_range)
         return;
 
-    /* Re-anchor X at the bucket index (0..n-1): one world unit per bucket,
-     * so the bar/box half-width below is a fixed 0.4 units. */
-    for (i = 0; i < n; i++)
-        xs[i] = (PLFLT) i;
+    /* Re-anchor X at the index of the bucket among those that own elements
+     * of the vector: one world unit per bucket, so the bar/box half-width
+     * below is a fixed 0.4 units.  A bucket without a value to draw (count
+     * 0) was not collected above but takes its place on the axis. */
+    for (i = 0, b = 0; b < n_bins; b++)
+    {
+        if (s->ring[b].epoch != (gint64) b)
+            continue;
+        if (s->ring[b].count > 0)
+            xs[i++] = (PLFLT) n_places;
+        n_places++;
+    }
 
     if (ymax - ymin < 1e-9)
     {
@@ -186,7 +196,7 @@ paint_buckets_2d (
     pn_graph_paint_setup_page (plstream, ps, cr, w, h);
 
     plvpor (0.10, 0.97, 0.18, 0.93);
-    plwind (-0.5f, (PLFLT) n - 0.5f, (PLFLT) ymin, (PLFLT) ymax);
+    plwind (-0.5f, (PLFLT) n_places - 0.5f, (PLFLT) ymin, (PLFLT) ymax);
 
     plslabelfunc (plot_label_format, NULL);
     plcol0  (2);

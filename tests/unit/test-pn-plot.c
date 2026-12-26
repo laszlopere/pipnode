@@ -323,6 +323,65 @@ test_distribution_sample_mirror (void)
     g_object_unref (node);
 }
 
+/* NaN and infinity are left out wherever they stand in the run of a bucket:
+ * its totals are those of the other elements.  A bucket with nothing else
+ * stays empty but keeps its place. */
+static void
+test_not_finite_left_out (void)
+{
+    PnPlot              *plot = pn_plot_new ();
+    PnNode              *node = PN_NODE (plot);
+    const PnGraphSeries *s;
+    gdouble              vec[15] = {
+        NAN, 1.0, 3.0,
+        4.0, NAN, 6.0,
+        9.0, 7.0, NAN,
+        NAN, INFINITY, NAN,
+        INFINITY, 10.0, -INFINITY,
+    };
+    static const struct { gint count; gdouble min, max; } want[] = {
+        { 2, 1.0, 3.0 }, { 2, 4.0, 6.0 }, { 2, 7.0, 9.0 },
+        { 0, 0.0, 0.0 }, { 1, 10.0, 10.0 },
+    };
+    static const gdouble finite[] = { 1.0, 3.0, 4.0, 6.0, 9.0, 7.0, 10.0 };
+    guint                b;
+
+    g_object_set (plot, "x-buckets", 5u, NULL);
+    feed_vec (node, vec, 15);
+
+    s = pn_plot_peek_series (plot);
+    PN_CHECK (s != NULL);
+    for (b = 0; s != NULL && b < 5; b++)
+    {
+        const PnGraphBin *bin = &s->ring[b];
+
+        PN_CHECK (bin->epoch == (gint64) b);
+        PN_CHECK_CMPINT ((gint) bin->count, ==, want[b].count);
+        if (want[b].count == 0)
+            continue;
+        PN_CHECK_NEAR (bin->min, want[b].min, 1e-9);
+        PN_CHECK_NEAR (bin->max, want[b].max, 1e-9);
+        PN_CHECK_NEAR (bin_mean (bin), (want[b].min + want[b].max) / 2.0,
+                       1e-9);
+        PN_CHECK_NEAR (bin_sd (bin), (want[b].max - want[b].min) / 2.0,
+                       1e-9);
+    }
+
+    /* The distribution is that of the finite elements. */
+    PN_CHECK_CMPINT (s != NULL ? s->sample_count : 0, ==,
+                     G_N_ELEMENTS (finite));
+    for (b = 0; s != NULL && b < G_N_ELEMENTS (finite); b++)
+        PN_CHECK_NEAR (s->samples[b].value, finite[b], 1e-9);
+
+    /* Nothing to draw at all. */
+    vec[0] = NAN;
+    vec[1] = INFINITY;
+    feed_vec (node, vec, 2);
+    PN_CHECK (pn_plot_peek_series (plot) == NULL);
+
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -336,5 +395,6 @@ main (int argc, char **argv)
     pn_test_add ("rebucket_on_change",     test_rebucket_on_count_change);
     pn_test_add ("more_buckets_than_n",    test_more_buckets_than_samples);
     pn_test_add ("distribution_mirror",    test_distribution_sample_mirror);
+    pn_test_add ("not_finite_left_out",    test_not_finite_left_out);
     return pn_test_run ();
 }

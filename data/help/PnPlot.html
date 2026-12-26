@@ -47,6 +47,10 @@ single-sample buckets still trace a continuous band rather than a row of
 disconnected dashes.
 </p>
 <p>
+Elements that cannot be drawn, NaN and infinity, are left out. A bucket
+with no other element stays empty but keeps its place on the X axis.
+</p>
+<p>
 The most recent vector is retained, so changing <code>x-buckets</code>
 re-bins the same data live without waiting for a fresh message. A bare
 scalar value carries no spread to bucket, so scalars are ignored &mdash;
