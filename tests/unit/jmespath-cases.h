@@ -224,6 +224,11 @@ static const JmespathCase jmespath_function_cases[] = {
     { "sort(s)",               TYPES,                   FAILS (TYPE) },
     { "sort(n)",               TYPES,                   FAILS (TYPE) },
     { "sort(l, l)",            TYPES,                   FAILS (ARITY) },
+    { "sort(@)",               "[1,\"a\"]",             FAILS (TYPE) },
+    { "sort(@)",               "[\"a\",1]",             FAILS (TYPE) },
+    { "sort(@)",               "[1,null]",              FAILS (TYPE) },
+    { "sort(@)",               "[true,false]",          FAILS (TYPE) },
+    { "sort(@)",               "[[1]]",                 FAILS (TYPE) },
 
     /* sort_by: equal keys keep their order */
     { "sort_by(p, &a)[].n",    PEOPLE,
@@ -402,6 +407,13 @@ static const JmespathCase jmespath_precedence_cases[] = {
     { "missing == n",          TYPES,                   "true", 0 },
     { "f == n",                TYPES,                   "false", 0 },
     { "s != 'text'",           TYPES,                   "false", 0 },
+    /* An order is defined for numbers only. */
+    { "[s < 'z', s <= s, s > 'a', s >= s]", TYPES,
+                               "[null,null,null,null]", 0 },
+    { "[i < s, s < i, i > n, t > f, l < l, o < o, i > missing]", TYPES,
+                               "[null,null,null,null,null,null,null]", 0 },
+    { "s < 'z' || i",          TYPES,                   "5", 0 },
+    { "!(s < 'z')",            TYPES,                   "true", 0 },
 };
 
 static const JmespathCase jmespath_projection_cases[] = {
@@ -411,11 +423,23 @@ static const JmespathCase jmespath_projection_cases[] = {
     { "s.k",                   TYPES,                   "null", 0 },
     { "\"a b\".\"c.d\"",       "{\"a b\":{\"c.d\":1}}", "1", 0 },
     { "\"q\\\"\"",             "{\"q\\\"\":1}",         "1", 0 },
+    /* A quoted name is a JSON string. */
+    { "\"\\\\ \\/ \\b\\f\\n\\r\\t\"",
+                "{\"\\\\ / \\b\\f\\n\\r\\t\":1}",    "1", 0 },
+    { "\"caf\\u00e9\"",        "{\"caf\xc3\xa9\":1}",   "1", 0 },
+    { "\"\\u20AC\".a",         "{\"\xe2\x82\xac\":{\"a\":1}}", "1", 0 },
+    { "\"\\ud83d\\uDE00!\"",   "{\"\xf0\x9f\x98\x80!\":1}", "1", 0 },
+    { "{\"\\u0061\": `1`}",    "{}",                    "{\"a\":1}", 0 },
     { "[-2]",                  "[1,2,3]",               "2", 0 },
     { "[3]",                   "[1,2,3]",               "null", 0 },
     { "[-4]",                  "[1,2,3]",               "null", 0 },
     { "o[0]",                  TYPES,                   "null", 0 },
     { "'it\\'s'",              "{}",                    "\"it's\"", 0 },
+    /* In a raw string only the quote is escaped. */
+    { "'\\\\'",                "{}",                    "\"\\\\\\\\\"", 0 },
+    { "'\\\\\\''",             "{}",                    "\"\\\\\\\\'\"", 0 },
+    { "'a\\nb'",               "{}",                    "\"a\\\\nb\"", 0 },
+    { "length('\\\\')",        "{}",                    "2", 0 },
     { "`\"a\\`b\"`",           "{}",                    "\"a`b\"", 0 },
     { "`{\"a\":[1,null]}`",    "{}",                    "{\"a\":[1,null]}", 0 },
 
@@ -523,6 +547,33 @@ static const JmespathCase jmespath_parse_error_cases[] = {
     { "'a",                    "{}",                    FAILS (PARSE) },
     { "`1",                    "{}",                    FAILS (PARSE) },
     { " ",                     "{}",                    FAILS (PARSE) },
+    /* A list and an object have at least one element. */
+    { "{}",                    "{}",                    FAILS (PARSE) },
+    { "a.{}",                  "{}",                    FAILS (PARSE) },
+    { "[ ]",                   "{}",                    FAILS (PARSE) },
+    { "a.[]",                  "{}",                    FAILS (PARSE) },
+    { "a.[ ]",                 "{}",                    FAILS (PARSE) },
+    /* A number in brackets is an index, which does not follow a dot. */
+    { "a.[0]",                 "{}",                    FAILS (PARSE) },
+    { "*.[0]",                 "{}",                    FAILS (PARSE) },
+    { "a.[0, 1]",              "{}",                    FAILS (PARSE) },
+    { "a.[b, 1]",              "{}",                    FAILS (PARSE) },
+    { "[b, 1]",                "{}",                    FAILS (PARSE) },
+    /* The name of a function is not quoted. */
+    { "\"to_string\"(@)",      "{}",                    FAILS (PARSE) },
+    { "a.\"abs\"(@)",          "{}",                    FAILS (PARSE) },
+    { "\"foo\"(bar)",          "{}",                    FAILS (PARSE) },
+    /* Escapes that JSON does not have, or that give no character. */
+    { "\"\\x\"",               "{}",                    FAILS (PARSE) },
+    { "\"\\'\"",               "{}",                    FAILS (PARSE) },
+    { "\"\\u\"",               "{}",                    FAILS (PARSE) },
+    { "\"\\u00e\"",            "{}",                    FAILS (PARSE) },
+    { "\"\\u00eg\"",           "{}",                    FAILS (PARSE) },
+    { "\"\\u0000\"",           "{}",                    FAILS (PARSE) },
+    { "\"\\ud83d\"",           "{}",                    FAILS (PARSE) },
+    { "\"\\ud83d\\u0041\"",    "{}",                    FAILS (PARSE) },
+    { "\"\\ude00\"",           "{}",                    FAILS (PARSE) },
+    { "\"a\\",                 "{}",                    FAILS (PARSE) },
 };
 
 /* All the tables, for a test that treats every case alike. */

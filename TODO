@@ -1378,7 +1378,7 @@
     [x] 103.13. Smaller tests: Rate with GeckoTerminal and with HTTP errors, the
                distributions of Auto Random, the operators of Filter, the
                time zone table.
-    [ ] 103.14. JMESPath: the remaining differences from the official compliance
+    [x] 103.14. JMESPath: the remaining differences from the official compliance
                suite (35 of 892 cases): escapes in a quoted name, as "\b" or
                "\u00e9", are not decoded; sort() accepts an array of mixed
                types; < and > on values that are not numbers give false, not

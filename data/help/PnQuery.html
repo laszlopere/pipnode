@@ -68,6 +68,14 @@ Built-in functions: <code>length</code>, <code>type</code>,
 <code>map</code>.
 </p>
 <p>
+<code>&lt; &lt;= &gt; &gt;=</code> compare numbers; with any other value
+the result is null, which counts as false in a filter.
+<code>sort</code> takes a list of numbers or a list of strings; a mixed
+list is an error. A quoted name takes the escapes of JSON
+(<code>"caf\u00e9"</code>). In a single-quoted string only
+<code>\'</code> is an escape; any other backslash stands for itself.
+</p>
+<p>
 An expression may nest at most 256 levels deep and consist of at most
 5000 names, operators and brackets; beyond that it is a parse error.
 </p>

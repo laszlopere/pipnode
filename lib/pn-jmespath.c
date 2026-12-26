@@ -74,6 +74,7 @@ typedef struct
     gchar    *text;
     gint64    num;
     JsonNode *node;
+    gboolean  quoted;    /* an IDENT written as "name"              */
 } Tok;
 
 /* The parser, the evaluator and ast_free() recurse, so two limits keep
@@ -115,13 +116,70 @@ is_ident_cont (gunichar c)
     return is_ident_start (c) || (c >= '0' && c <= '9');
 }
 
+/** Read the four hexadecimal digits at @p into @out. */
+static gboolean
+parse_hex4 (const gchar *p, gunichar *out)
+{
+    gint i;
+
+    *out = 0;
+    for (i = 0; i < 4; i++)
+    {
+        gint digit = g_ascii_xdigit_value (p[i]);
+        if (digit < 0)
+            return FALSE;
+        *out = *out << 4 | (gunichar) digit;
+    }
+    return TRUE;
+}
+
+/** Decode the escape sequence of a JSON string at *@pp, which points to its
+ *  backslash, into @out, and step over it.  %FALSE if it is not a valid one.
+ *  "\u0000" is not: a name is a C string.  Nor is half a surrogate pair. */
+static gboolean
+decode_json_escape (const gchar **pp, GString *out)
+{
+    const gchar *p = *pp + 1;
+    gunichar     c, low;
+
+    switch (*p)
+    {
+    case '"':
+    case '\\':
+    case '/':  c = (gunichar) *p; break;
+    case 'b':  c = '\b'; break;
+    case 'f':  c = '\f'; break;
+    case 'n':  c = '\n'; break;
+    case 'r':  c = '\r'; break;
+    case 't':  c = '\t'; break;
+    case 'u':
+        if (!parse_hex4 (p + 1, &c))
+            return FALSE;
+        p += 4;
+        if (c >= 0xD800 && c <= 0xDBFF)
+        {
+            if (p[1] != '\\' || p[2] != 'u' || !parse_hex4 (p + 3, &low) ||
+                low < 0xDC00 || low > 0xDFFF)
+                return FALSE;
+            c = 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);
+            p += 6;
+        }
+        else if (c == 0 || (c >= 0xDC00 && c <= 0xDFFF))
+            return FALSE;
+        break;
+    default:
+        return FALSE;
+    }
+
+    g_string_append_unichar (out, c);
+    *pp = p + 1;
+    return TRUE;
+}
+
+/** A quoted identifier is a JSON string: "a b", "caf\u00e9". */
 static gboolean
 parse_quoted_identifier (const gchar **pp, gchar **out, GError **error)
 {
-    /* JMESPath quoted identifiers are JSON strings: "...".  We
-     * support the common subset (\\, \", \n, \t, \/, \uXXXX is left
-     * as-is — pipnode doesn't need full JSON-string escapes for
-     * field names). */
     const gchar *p = *pp + 1;
     GString     *out_str = g_string_new (NULL);
 
@@ -129,19 +187,14 @@ parse_quoted_identifier (const gchar **pp, gchar **out, GError **error)
     {
         if (*p == '\\' && p[1] != '\0')
         {
-            switch (p[1])
+            if (!decode_json_escape (&p, out_str))
             {
-            case '"':  g_string_append_c (out_str, '"');  break;
-            case '\\': g_string_append_c (out_str, '\\'); break;
-            case '/':  g_string_append_c (out_str, '/');  break;
-            case 'n':  g_string_append_c (out_str, '\n'); break;
-            case 't':  g_string_append_c (out_str, '\t'); break;
-            case 'r':  g_string_append_c (out_str, '\r'); break;
-            default:
-                g_string_append_c (out_str, p[1]);
-                break;
+                g_string_free (out_str, TRUE);
+                g_set_error (error, PN_JMESPATH_ERROR,
+                             PN_JMESPATH_ERROR_PARSE,
+                             "invalid escape sequence in a quoted identifier");
+                return FALSE;
             }
-            p += 2;
         }
         else
         {
@@ -163,6 +216,8 @@ parse_quoted_identifier (const gchar **pp, gchar **out, GError **error)
     return TRUE;
 }
 
+/** A raw string: \' is a quote; every other backslash stands for itself, so
+ *  '\\' is two of them, of which the second does not escape the quote. */
 static gboolean
 parse_single_quoted (const gchar **pp, gchar **out, GError **error)
 {
@@ -173,6 +228,8 @@ parse_single_quoted (const gchar **pp, gchar **out, GError **error)
     {
         if (*p == '\\' && (p[1] == '\'' || p[1] == '\\'))
         {
+            if (p[1] == '\\')
+                g_string_append_c (out_str, '\\');
             g_string_append_c (out_str, p[1]);
             p += 2;
         }
@@ -393,8 +450,9 @@ lex (const gchar *expr, Lexer *out, GError **error)
             gchar *str = NULL;
             if (!parse_quoted_identifier (&p, &str, error))
                 return FALSE;
-            t.kind = TOK_IDENT;
-            t.text = str;
+            t.kind   = TOK_IDENT;
+            t.text   = str;
+            t.quoted = TRUE;
             g_array_append_val (out->toks, t);
             continue;
         }
@@ -618,6 +676,18 @@ static Ast *parse_primary     (Lexer *l, GError **error);
 static Ast *parse_dot_rhs     (Lexer *l, Ast *base, GError **error);
 static Ast *parse_multi_list  (Lexer *l, GError **error);
 static Ast *parse_multi_hash  (Lexer *l, GError **error);
+
+/** Whether the name @t, just consumed, may be followed by what follows it:
+ *  the name of a function cannot be quoted. */
+static gboolean
+check_function_name (Lexer *l, const Tok *t, GError **error)
+{
+    if (!t->quoted || peek (l)->kind != TOK_LPAREN)
+        return TRUE;
+    g_set_error (error, PN_JMESPATH_ERROR, PN_JMESPATH_ERROR_PARSE,
+                 "the name of a function cannot be quoted");
+    return FALSE;
+}
 
 /** Enter one level of recursion of the parser; leave it with l->depth--.
  *  %FALSE with @error set, and nothing to leave, beyond the limit. */
@@ -1012,8 +1082,14 @@ parse_dot_rhs (Lexer *l, Ast *base, GError **error)
     }
     if (t->kind == TOK_IDENT)
     {
-        gchar *name = g_strdup (t->text);
+        gchar *name;
         advance (l);
+        if (!check_function_name (l, t, error))
+        {
+            ast_free (base);
+            return NULL;
+        }
+        name = g_strdup (t->text);
         if (peek (l)->kind == TOK_LPAREN)
         {
             /* dotted function call (e.g. inside multi-hash); rare,
@@ -1061,6 +1137,9 @@ parse_dot_rhs (Lexer *l, Ast *base, GError **error)
     return NULL;
 }
 
+/** `[a, b]`, with at least one expression.  A number is an index there, not
+ *  a value, so `a.[0]` and `[a, 1]` are errors; the value is `1` in
+ *  backquotes. */
 static Ast *
 parse_multi_list (Lexer *l, GError **error)
 {
@@ -1068,21 +1147,30 @@ parse_multi_list (Lexer *l, GError **error)
     if (!expect (l, TOK_LBRACKET, error)) return NULL;
     list = ast_new (AST_MULTI_LIST);
     list->args = g_ptr_array_new_with_free_func ((GDestroyNotify) ast_free);
-    if (peek (l)->kind != TOK_RBRACKET)
+    for (;;)
     {
-        for (;;)
+        Ast     *e;
+        TokKind  next = peek_at (l, 1)->kind;
+        if (peek (l)->kind == TOK_NUMBER &&
+            (next == TOK_COMMA || next == TOK_RBRACKET))
         {
-            Ast *e = parse_expression (l, error);
-            if (e == NULL) { ast_free (list); return NULL; }
-            g_ptr_array_add (list->args, e);
-            if (peek (l)->kind == TOK_COMMA) { advance (l); continue; }
-            break;
+            g_set_error (error, PN_JMESPATH_ERROR, PN_JMESPATH_ERROR_PARSE,
+                         "a number in a list of expressions must be in "
+                         "backquotes");
+            ast_free (list);
+            return NULL;
         }
+        e = parse_expression (l, error);
+        if (e == NULL) { ast_free (list); return NULL; }
+        g_ptr_array_add (list->args, e);
+        if (peek (l)->kind == TOK_COMMA) { advance (l); continue; }
+        break;
     }
     if (!expect (l, TOK_RBRACKET, error)) { ast_free (list); return NULL; }
     return list;
 }
 
+/** `{k: a, l: b}`, with at least one member. */
 static Ast *
 parse_multi_hash (Lexer *l, GError **error)
 {
@@ -1091,29 +1179,26 @@ parse_multi_hash (Lexer *l, GError **error)
     hash = ast_new (AST_MULTI_HASH);
     hash->args = g_ptr_array_new_with_free_func ((GDestroyNotify) ast_free);
     hash->keys = g_ptr_array_new_with_free_func (g_free);
-    if (peek (l)->kind != TOK_RBRACE)
+    for (;;)
     {
-        for (;;)
+        Tok *kt = peek (l);
+        Ast *e;
+        if (kt->kind != TOK_IDENT && kt->kind != TOK_STRING)
         {
-            Tok *kt = peek (l);
-            Ast *e;
-            if (kt->kind != TOK_IDENT && kt->kind != TOK_STRING)
-            {
-                g_set_error (error, PN_JMESPATH_ERROR,
-                             PN_JMESPATH_ERROR_PARSE,
-                             "multi-hash key must be identifier or string");
-                ast_free (hash);
-                return NULL;
-            }
-            g_ptr_array_add (hash->keys, g_strdup (kt->text));
-            advance (l);
-            if (!expect (l, TOK_COLON, error)) { ast_free (hash); return NULL; }
-            e = parse_expression (l, error);
-            if (e == NULL) { ast_free (hash); return NULL; }
-            g_ptr_array_add (hash->args, e);
-            if (peek (l)->kind == TOK_COMMA) { advance (l); continue; }
-            break;
+            g_set_error (error, PN_JMESPATH_ERROR,
+                         PN_JMESPATH_ERROR_PARSE,
+                         "multi-hash key must be identifier or string");
+            ast_free (hash);
+            return NULL;
         }
+        g_ptr_array_add (hash->keys, g_strdup (kt->text));
+        advance (l);
+        if (!expect (l, TOK_COLON, error)) { ast_free (hash); return NULL; }
+        e = parse_expression (l, error);
+        if (e == NULL) { ast_free (hash); return NULL; }
+        g_ptr_array_add (hash->args, e);
+        if (peek (l)->kind == TOK_COMMA) { advance (l); continue; }
+        break;
     }
     if (!expect (l, TOK_RBRACE, error)) { ast_free (hash); return NULL; }
     return hash;
@@ -1126,8 +1211,11 @@ parse_primary (Lexer *l, GError **error)
 
     if (t->kind == TOK_IDENT)
     {
-        gchar *name = g_strdup (t->text);
+        gchar *name;
         advance (l);
+        if (!check_function_name (l, t, error))
+            return NULL;
+        name = g_strdup (t->text);
         if (peek (l)->kind == TOK_LPAREN)
         {
             Ast *fn = ast_new (AST_FUNCTION);
@@ -1817,9 +1905,14 @@ eval (Ast *a, JsonNode *input, GError **error)
         case TOK_LT: case TOK_LTE: case TOK_GT: case TOK_GTE:
         {
             gint cmp;
+            /* An order is defined for numbers only. */
             if (!nodes_compare_numeric (l, r, &cmp))
-                v = FALSE;
-            else if (a->op == TOK_LT)  v = (cmp <  0);
+            {
+                json_node_unref (l);
+                json_node_unref (r);
+                return json_null_node ();
+            }
+            if (a->op == TOK_LT)       v = (cmp <  0);
             else if (a->op == TOK_LTE) v = (cmp <= 0);
             else if (a->op == TOK_GT)  v = (cmp >  0);
             else                       v = (cmp >= 0);
@@ -2493,6 +2586,7 @@ fn_sort (FnArg *a, GError **error)
     JsonNode  *v = a[0].value;
     JsonArray *arr;
     guint      i, n;
+    guint      n_strings = 0, n_numbers = 0;
     GPtrArray *items;
     JsonArray *out;
     JsonNode  *r;
@@ -2504,6 +2598,23 @@ fn_sort (FnArg *a, GError **error)
     }
     arr = json_node_get_array (v);
     n   = json_array_get_length (arr);
+    for (i = 0; i < n; i++)
+    {
+        JsonNode *e  = json_array_get_element (arr, i);
+        GType     vt = JSON_NODE_HOLDS_VALUE (e)
+                     ? json_node_get_value_type (e) : G_TYPE_INVALID;
+
+        if (vt == G_TYPE_STRING)
+            n_strings++;
+        else if (vt == G_TYPE_INT64 || vt == G_TYPE_DOUBLE)
+            n_numbers++;
+    }
+    if (n_strings != n && n_numbers != n)
+    {
+        g_set_error (error, PN_JMESPATH_ERROR, PN_JMESPATH_ERROR_TYPE,
+                     "sort(): expected an array of numbers or of strings");
+        return NULL;
+    }
     items = g_ptr_array_new_full (n, (GDestroyNotify) json_node_unref);
     for (i = 0; i < n; i++)
         g_ptr_array_add (items,
