@@ -71,7 +71,11 @@ two non-busy buckets), <code>data.unit</code>
 probe fails the remote stderr or the spawn error message is folded
 into <code>data.output</code>; when the file was read but no row
 matched the configured <code>core</code>, <code>data.output</code>
-explains that explicitly.
+explains that explicitly. When the counters were reset (the host was
+restarted) or did not advance since the previous sample there is no
+percentage to compute: that message has <code>success&nbsp;=&nbsp;false</code>
+and says which of the two it was, and the next sample is compared with the
+new counters.
 </p>
 <p>
 The remote login defaults to your ambient SSH setup: the local desktop

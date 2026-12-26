@@ -465,7 +465,13 @@ pn_cpu_trigger (PnAutoTrigger *trigger)
         const gchar *reason = NULL;
         gchar       *summary;
 
-        if (errbuf != NULL && *errbuf != '\0')
+        /* Read without a problem, but there is no difference to take a
+         * percentage of.  What ssh may have said is not the reason. */
+        if (success && total < prev_total)
+            reason = "the counters were reset since the previous sample";
+        else if (success)
+            reason = "the counters did not advance since the previous sample";
+        else if (errbuf != NULL && *errbuf != '\0')
             reason = g_strchomp (errbuf);
         else if (error != NULL)
             reason = error->message;

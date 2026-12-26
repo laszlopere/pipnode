@@ -21,13 +21,32 @@
  *   idle  = idle + iowait
  *   total = busy + idle
  * guest / guest_nice are intentionally ignored (already folded into
- * user / nice by the kernel). */
+ * user / nice by the kernel).
+ *
+ * The node itself is tested with a stand-in for "ssh" at the front of PATH,
+ * which prints a file the tests write the counters into. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
 
+#include <glib/gstdio.h>
+
 #include "pntest.h"
+#include "pn-auto-trigger.h"
+#include "pn-cpu.h"
+#include "pn-message.h"
+#include "pn-node-factory.h"
+#include "pn-ssh-profile.h"
+#include "pn-vault.h"
+
+/* Says something on stderr too, as ssh does about a new host key. */
+#define FAKE_SSH \
+    "#!/bin/sh\n" \
+    "echo 'Warning: new host key' >&2\n" \
+    "cat \"$PN_TEST_DIR/stat\"\n"
+
+static gchar *stat_file;
 
 /* Defined (non-static) in lib/pn-cpu.c — see the note there. */
 gboolean pn_cpu_parse_proc_stat (const gchar *text,
@@ -104,13 +123,107 @@ test_garbage_fails (void)
     g_free (label);
 }
 
+static void
+on_message (PnNode *node, PnMessage *message, gpointer user_data)
+{
+    PnMessage **got = user_data;
+
+    (void) node;
+    g_set_object (got, message);
+}
+
+/* What @node sends when the first row of /proc/stat is @row. */
+static PnMessage *
+sample (PnCpu *node, const gchar *row)
+{
+    PnMessage *got = NULL;
+    gulong     id  = g_signal_connect (node, "message",
+                                       G_CALLBACK (on_message), &got);
+
+    PN_CHECK (g_file_set_contents (stat_file, row, -1, NULL));
+    pn_auto_trigger_run_once_sync (PN_AUTO_TRIGGER (node));
+    g_signal_handler_disconnect (node, id);
+    PN_CHECK (got != NULL);
+    return got;
+}
+
+static void
+check_value (PnCpu *node, const gchar *row, gdouble value)
+{
+    PnMessage *msg = sample (node, row);
+
+    PN_CHECK (pn_test_bool (msg, "success"));
+    PN_CHECK (pn_test_has (msg, "value"));
+    if (pn_test_has (msg, "value"))
+        PN_CHECK_NEAR (pn_test_num (msg, "value"), value, 1e-9);
+    g_clear_object (&msg);
+}
+
+static void
+check_failure (PnCpu *node, const gchar *row, const gchar *output)
+{
+    PnMessage *msg = sample (node, row);
+
+    PN_CHECK_FALSE (pn_test_bool (msg, "success"));
+    PN_CHECK_FALSE (pn_test_has (msg, "value"));
+    PN_CHECK_CMPSTR (pn_test_str (msg, "output"), ==, output);
+    g_clear_object (&msg);
+}
+
+/* Without a difference to the previous sample there is no percentage, and
+ * the message tells why.  The next sample is compared with this one. */
+static void
+test_counters_stand_or_reset (void)
+{
+    PnCpu *node = g_object_new (PN_TYPE_CPU, "autostart", FALSE,
+                                "hostname", "node.host",
+                                "auth-profile", PN_PROFILE_REF_NONE, NULL);
+
+    check_value   (node, "cpu  100 0 0 900 0 0 0 0\n",   0.0);
+    check_value   (node, "cpu  125 0 0 975 0 0 0 0\n",  25.0);
+    check_failure (node, "cpu  125 0 0 975 0 0 0 0\n",
+                   "Failed to read CPU from node.host: "
+                   "the counters did not advance since the previous sample");
+    check_value   (node, "cpu  175 0 0 1025 0 0 0 0\n", 50.0);
+    check_failure (node, "cpu  10 0 0 90 0 0 0 0\n",
+                   "Failed to read CPU from node.host: "
+                   "the counters were reset since the previous sample");
+    check_value   (node, "cpu  20 0 0 180 0 0 0 0\n",   10.0);
+
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
+    gchar *dir  = g_dir_make_tmp ("pn-cpu-XXXXXX", NULL);
+    gchar *ssh  = g_build_filename (dir, "ssh", NULL);
+    gchar *cred = g_build_filename (dir, "credentials.json", NULL);
+    gchar *path = g_strconcat (dir, ":", g_getenv ("PATH"), NULL);
+    int    rc;
+
+    stat_file = g_build_filename (dir, "stat", NULL);
+    g_setenv ("PIPNODE_CREDENTIALS_FILE", cred, TRUE);
+    g_setenv ("PN_TEST_DIR", dir, TRUE);
+    g_setenv ("PATH", path, TRUE);
+    g_file_set_contents (ssh, FAKE_SSH, -1, NULL);
+    g_chmod (ssh, 0700);
+
     pn_test_init (&argc, &argv, "pn-cpu");
+    pn_ssh_register_profile_type (pn_node_factory_get_default ());
+
     pn_test_add ("aggregate_row",          test_aggregate_row);
     pn_test_add ("per_core_anchored",      test_per_core_anchored);
     pn_test_add ("missing_core_fails",     test_missing_core_fails);
     pn_test_add ("garbage_fails",          test_garbage_fails);
-    return pn_test_run ();
+    pn_test_add ("stand_or_reset",         test_counters_stand_or_reset);
+    rc = pn_test_run ();
+
+    pn_test_remove_dir (dir);
+    g_free (stat_file);
+    g_free (path);
+    g_free (cred);
+    g_free (ssh);
+    g_free (dir);
+    return rc;
 }

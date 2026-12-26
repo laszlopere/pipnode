@@ -1417,7 +1417,7 @@
                which is what typing does.
     [x] 104.8.  Disk I/O "all" counts dm-* and md* devices on top of the disks
                below them, about 3 times the real figure.
-    [ ] 104.9.  CPU reports a failure without a reason when the counters were
+    [x] 104.9.  CPU reports a failure without a reason when the counters were
                reset or did not advance.
     [ ] 104.10. One unit test for all 55 image filters, looping over the
                registered types: tiny sizes, with and without alpha, padded
