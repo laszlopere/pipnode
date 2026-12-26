@@ -21,7 +21,8 @@
 /*  equations (the same maths behind NOAA's published spreadsheet),    */
 /*  accurate to well under a minute for any year near the present —     */
 /*  more than enough for a "is the Sun up?" signal.  Sunrise/sunset     */
-/*  are reported for the UTC calendar day of the queried instant.      */
+/*  are reported for the calendar day of the queried instant in the    */
+/*  time zone of the place.                                            */
 /* ------------------------------------------------------------------ */
 
 #ifdef HAVE_CONFIG_H
@@ -51,16 +52,47 @@
 /*  Pure solar computation                                             */
 /* ------------------------------------------------------------------ */
 
+/** Unix seconds of 12:00 on the clock in @tz (%NULL for UTC), on the
+ *  calendar day that @unix_time falls on there. */
+static gdouble
+civil_noon (gint64 unix_time, GTimeZone *tz)
+{
+    GDateTime *utc   = g_date_time_new_from_unix_utc (unix_time);
+    GDateTime *local = NULL;
+    GDateTime *noon  = NULL;
+    gdouble    ret;
+
+    if (utc != NULL)
+        local = (tz != NULL) ? g_date_time_to_timezone (utc, tz)
+                             : g_date_time_ref (utc);
+    if (local != NULL)
+        noon = g_date_time_new (g_date_time_get_timezone (local),
+                                g_date_time_get_year (local),
+                                g_date_time_get_month (local),
+                                g_date_time_get_day_of_month (local),
+                                12, 0, 0.0);
+
+    /* Beyond the years GDateTime knows, take the instant itself. */
+    ret = (noon != NULL) ? (gdouble) g_date_time_to_unix (noon)
+                         : (gdouble) unix_time;
+
+    g_clear_pointer (&noon,  g_date_time_unref);
+    g_clear_pointer (&local, g_date_time_unref);
+    g_clear_pointer (&utc,   g_date_time_unref);
+    return ret;
+}
+
 void
 pn_astronomical_compute (gdouble               lat_deg,
                          gdouble               lon_deg,
                          gint64                unix_time,
+                         GTimeZone            *tz,
                          PnAstronomicalResult *out)
 {
     gdouble jd, T, L0, M, e, Mrad, C, true_long, omega, lambda;
     gdouble seconds, eps0, eps, eps_rad, lambda_rad, decl, y, L0rad, eot;
     gdouble lat_rad, minutes_utc, tst, ha, ha_rad, cos_zen, zenith, sin_zen;
-    gdouble altitude, azimuth, cosH, noon_min;
+    gdouble altitude, azimuth, cosH, noon;
     gint64  secs_into_day, day_start;
 
     g_return_if_fail (out != NULL);
@@ -155,8 +187,13 @@ pn_astronomical_compute (gdouble               lat_deg,
                  / (cos (lat_rad) * cos (decl))
          - tan (lat_rad) * tan (decl);
 
-    noon_min        = 720.0 - 4.0 * lon_deg - eot;   /* minutes past UTC midnight */
-    out->solar_noon = (gdouble) day_start + noon_min * 60.0;
+    /* The solar noon of the UTC day, moved by whole days to the one that is
+     * nearest to 12:00 on the local clock.  The longitude alone does not
+     * tell the local day: near the date line a place can keep the date of
+     * the other side. */
+    noon  = (gdouble) day_start + (720.0 - 4.0 * lon_deg - eot) * 60.0;
+    noon += 86400.0 * round ((civil_noon (unix_time, tz) - noon) / 86400.0);
+    out->solar_noon = noon;
 
     if (cosH > 1.0)
     {
@@ -178,8 +215,8 @@ pn_astronomical_compute (gdouble               lat_deg,
 
         out->has_sunrise = TRUE;
         out->has_sunset  = TRUE;
-        out->sunrise     = (gdouble) day_start + (noon_min - 4.0 * H) * 60.0;
-        out->sunset      = (gdouble) day_start + (noon_min + 4.0 * H) * 60.0;
+        out->sunrise     = noon - 4.0 * H * 60.0;
+        out->sunset      = noon + 4.0 * H * 60.0;
         out->day_length  = (8.0 * H) / 60.0; /* hours */
     }
 }
@@ -411,7 +448,7 @@ pn_astronomical_trigger (PnAutoTrigger *trigger)
         tz = g_time_zone_new_utc ();
 
     pn_astronomical_compute (lat, lon,
-                             g_get_real_time () / G_USEC_PER_SEC, &r);
+                             g_get_real_time () / G_USEC_PER_SEC, tz, &r);
 
     switch (datum)
     {

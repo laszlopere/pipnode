@@ -54,7 +54,12 @@ typedef enum
 /* Result of pn_astronomical_compute().  Times are Unix epoch seconds
  * (UTC).  has_sunrise / has_sunset are FALSE in the polar day/night
  * cases where the Sun does not cross the horizon on the given day; the
- * matching time members are then undefined and the node omits them. */
+ * matching time members are then undefined and the node omits them.
+ *
+ * The events belong to the calendar day of the queried instant in the
+ * requested time zone: solar_noon is the one on that day, sunrise the one
+ * before it and sunset the one after it.  At high latitudes in summer the
+ * sunset can therefore fall shortly after midnight. */
 typedef struct
 {
     gboolean sun_up;       /* Sun above the (refraction-corrected) horizon */
@@ -73,6 +78,9 @@ typedef struct
  * @latitude:  geographic latitude in degrees, +N
  * @longitude: geographic longitude in degrees, +E
  * @unix_time: the instant to evaluate, Unix epoch seconds (UTC)
+ * @tz:        (nullable): time zone whose calendar day the sunrise, the
+ *             sunset and the solar noon belong to; %NULL for UTC.  The
+ *             position of the Sun does not depend on it.
  * @out:       (out): filled with the solar position + day events
  *
  * Pure function (no I/O, no node state): evaluates the Sun's position
@@ -83,6 +91,7 @@ typedef struct
 void pn_astronomical_compute (gdouble               latitude,
                               gdouble               longitude,
                               gint64                unix_time,
+                              GTimeZone            *tz,
                               PnAstronomicalResult *out);
 
 #define PN_TYPE_ASTRONOMICAL (pn_astronomical_get_type ())

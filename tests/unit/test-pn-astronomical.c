@@ -49,7 +49,7 @@ test_berlin_summer_noon (void)
     PnAstronomicalResult r = { 0 };
 
     pn_astronomical_compute (BERLIN_LAT, BERLIN_LON,
-                             utc (2024, 6, 21, 12, 0, 0), &r);
+                             utc (2024, 6, 21, 12, 0, 0), NULL, &r);
 
     PN_CHECK       (r.sun_up);
     PN_CHECK       (r.altitude > 50.0);
@@ -69,7 +69,7 @@ test_berlin_winter_night (void)
     PnAstronomicalResult r = { 0 };
 
     pn_astronomical_compute (BERLIN_LAT, BERLIN_LON,
-                             utc (2024, 12, 21, 2, 0, 0), &r);
+                             utc (2024, 12, 21, 2, 0, 0), NULL, &r);
 
     PN_CHECK_FALSE (r.sun_up);
     PN_CHECK       (r.altitude < 0.0);
@@ -84,7 +84,7 @@ test_polar_day (void)
     PnAstronomicalResult r = { 0 };
 
     pn_astronomical_compute (80.0, 0.0,
-                             utc (2024, 6, 21, 12, 0, 0), &r);
+                             utc (2024, 6, 21, 12, 0, 0), NULL, &r);
 
     PN_CHECK       (r.sun_up);
     PN_CHECK       (r.altitude > 0.0);
@@ -100,7 +100,7 @@ test_polar_night (void)
     PnAstronomicalResult r = { 0 };
 
     pn_astronomical_compute (80.0, 0.0,
-                             utc (2024, 12, 21, 12, 0, 0), &r);
+                             utc (2024, 12, 21, 12, 0, 0), NULL, &r);
 
     PN_CHECK_FALSE (r.sun_up);
     PN_CHECK       (r.altitude < 0.0);
@@ -118,16 +118,99 @@ test_solar_noon_is_peak (void)
     PnAstronomicalResult noon = { 0 }, before = { 0 }, after = { 0 };
     gint64               t = utc (2024, 3, 20, 9, 0, 0);  /* equinox-ish */
 
-    pn_astronomical_compute (BERLIN_LAT, BERLIN_LON, t, &noon);
+    pn_astronomical_compute (BERLIN_LAT, BERLIN_LON, t, NULL, &noon);
     pn_astronomical_compute (BERLIN_LAT, BERLIN_LON,
-                             (gint64) noon.solar_noon, &noon);
+                             (gint64) noon.solar_noon, NULL, &noon);
     pn_astronomical_compute (BERLIN_LAT, BERLIN_LON,
-                             (gint64) noon.solar_noon - 3600, &before);
+                             (gint64) noon.solar_noon - 3600, NULL, &before);
     pn_astronomical_compute (BERLIN_LAT, BERLIN_LON,
-                             (gint64) noon.solar_noon + 3600, &after);
+                             (gint64) noon.solar_noon + 3600, NULL, &after);
 
     PN_CHECK (noon.altitude > before.altitude);
     PN_CHECK (noon.altitude > after.altitude);
+}
+
+/* The events are those of the calendar day at the place, at every hour of
+ * that day, and the Sun is up exactly between its sunrise and its sunset.
+ * In these zones the UTC day changes while the Sun is up, or, at Kiritimati
+ * and Apia, the date is that of the other side of the date line. */
+static void
+test_local_day (void)
+{
+    static const struct
+    {
+        const gchar *zone;
+        gdouble      lat, lon;
+    } places[] = {
+        { "Europe/Berlin",        BERLIN_LAT,  BERLIN_LON },
+        { "Pacific/Auckland",       -36.8485,    174.7633 },
+        { "America/Los_Angeles",     34.0522,   -118.2437 },
+        { "Pacific/Kiritimati",       1.8721,   -157.4278 },
+        { "Pacific/Apia",           -13.8333,   -171.7667 },
+        { "Pacific/Pago_Pago",      -14.2756,   -170.7020 },
+        { "Asia/Kolkata",            22.5726,     88.3639 },
+    };
+    static const gint months[] = { 3, 6, 9, 12 };
+    guint i, m, q;
+
+    for (i = 0; i < G_N_ELEMENTS (places); i++)
+    {
+        GTimeZone *tz = g_time_zone_new_identifier (places[i].zone);
+
+        PN_CHECK (tz != NULL);
+        if (tz == NULL)
+            continue;
+
+        for (m = 0; m < G_N_ELEMENTS (months); m++)
+        {
+            GDateTime *start = g_date_time_new (tz, 2026, months[m], 15,
+                                                0, 0, 0.0);
+            gint64     t0    = g_date_time_to_unix (start);
+            guint      bad   = 0;
+
+            /* Every quarter of an hour, from 00:00 to 23:45. */
+            for (q = 0; q < 96; q++)
+            {
+                PnAstronomicalResult r = { 0 };
+                gint64               t = t0 + q * 900;
+
+                pn_astronomical_compute (places[i].lat, places[i].lon,
+                                         t, tz, &r);
+                if (!r.has_sunrise || !r.has_sunset ||
+                    r.sunrise < t0 || r.sunset >= t0 + 86400 ||
+                    r.solar_noon <= r.sunrise || r.solar_noon >= r.sunset ||
+                    r.sun_up != (t > r.sunrise && t < r.sunset))
+                    bad++;
+            }
+            if (bad > 0)
+                g_printerr ("%s, month %d: wrong at %u of 96 times\n",
+                            places[i].zone, months[m], bad);
+            PN_CHECK_CMPINT (bad, ==, 0);
+            g_date_time_unref (start);
+        }
+        g_time_zone_unref (tz);
+    }
+}
+
+/* The time zone picks the day of the events and nothing else. */
+static void
+test_zone_keeps_position (void)
+{
+    PnAstronomicalResult a = { 0 }, b = { 0 };
+    GTimeZone           *tz = g_time_zone_new_identifier ("Pacific/Auckland");
+    gint64               t  = utc (2026, 6, 14, 20, 0, 0);  /* 08:00 there */
+
+    PN_CHECK (tz != NULL);
+    pn_astronomical_compute (-36.8485, 174.7633, t, NULL, &a);
+    pn_astronomical_compute (-36.8485, 174.7633, t, tz,   &b);
+
+    PN_CHECK_NEAR (a.altitude,   b.altitude,   1e-12);
+    PN_CHECK_NEAR (a.azimuth,    b.azimuth,    1e-12);
+    PN_CHECK_NEAR (a.day_length, b.day_length, 1e-12);
+    PN_CHECK_NEAR (b.sunrise - a.sunrise, 86400.0, 1e-3);
+    PN_CHECK_NEAR (b.sunset  - a.sunset,  86400.0, 1e-3);
+
+    g_clear_pointer (&tz, g_time_zone_unref);
 }
 
 int
@@ -139,5 +222,7 @@ main (int argc, char **argv)
     pn_test_add ("polar_day",           test_polar_day);
     pn_test_add ("polar_night",         test_polar_night);
     pn_test_add ("solar_noon_is_peak",  test_solar_noon_is_peak);
+    pn_test_add ("local_day",           test_local_day);
+    pn_test_add ("zone_keeps_position", test_zone_keeps_position);
     return pn_test_run ();
 }

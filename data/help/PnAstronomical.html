@@ -90,10 +90,12 @@ any of them regardless of the combobox.
           drifts slowly, so a short period is rarely needed.</td></tr>
 </table>
 <p>
-Sunrise, sunset and solar noon are reported for the UTC calendar day of
-the current instant, as ISO 8601 timestamps carrying the location's own
-UTC offset &mdash; so the wall-clock part already reads in local time for
-the place, and a <em>Format</em> node can restyle them as needed.
+Sunrise, sunset and solar noon are those of the current calendar day at
+the location, as ISO 8601 timestamps carrying the location's own UTC
+offset &mdash; so the wall-clock part already reads in local time for
+the place, and a <em>Format</em> node can restyle them as needed. Far
+from the equator the Sun can set shortly after midnight in summer; the
+sunset is then dated the next day.
 </p>
 
 </body>

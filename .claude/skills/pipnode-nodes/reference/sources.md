@@ -420,8 +420,8 @@ up/down"). On a geocode failure it emits `city`, `success`=FALSE and an
 was resolved from); a failed lookup nulls `geo_key` to force a retry next tick.
 Changing `city` or `datum` calls `pn_auto_trigger_kick()` to re-emit promptly
 (`pn-astronomical.c:554`). Times are formatted in the location's own IANA time
-zone (falls back to UTC if the geocoder didn't supply one); sunrise/sunset are
-for the UTC calendar day of the queried instant. `sun_up` uses the −0.833°
+zone (falls back to UTC if the geocoder didn't supply one); sunrise/sunset/noon
+are for the calendar day of the queried instant in that zone. `sun_up` uses the −0.833°
 refraction-corrected horizon so it agrees with the reported times. `fa-sun-o`
 icon.
 

@@ -1351,7 +1351,7 @@
                without argument and unknown functions give null without an
                error; a huge slice step overflows; [::0] is accepted. Check
                each against the specification.
-    [ ] 103.4.  Sunrise and sunset belong to the UTC day, not the local one: in
+    [x] 103.4.  Sunrise and sunset belong to the UTC day, not the local one: in
                Auckland and Los Angeles 4 daylight hours fall outside them.
     [x] 103.5.  Very deep or long expressions overflow the stack: 60,000 "(" in
                JMESPath, 100,000 terms of 1+1+... in the Calculator.

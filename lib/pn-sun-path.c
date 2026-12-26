@@ -226,7 +226,7 @@ pn_sun_path_recompute_path (PnSunPath *self, gint64 anchor)
         gint64 t = anchor - PN_SP_PATH_SPAN_S / 2
                           + (gint64) i * PN_SP_PATH_STEP_S;
 
-        pn_astronomical_compute (self->latitude, self->longitude, t, &r);
+        pn_astronomical_compute (self->latitude, self->longitude, t, NULL, &r);
         pts[i].azimuth  = r.azimuth;
         pts[i].altitude = r.altitude;
     }
