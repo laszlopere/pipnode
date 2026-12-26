@@ -1467,3 +1467,13 @@
                again, so that the nodes get the default look and dialog.
     [ ] 117.2.  Test it with small companion modules that are refused, one for
                each reason.
+
+[ ] 118. After New over D-Bus the editor can be left without an active
+         worksheet: AddNodeReturningUuid fails with NoActiveSheet, though
+         GetActiveSheet answers "Worksheet". Seen in a run: a document with
+         two sheets, the first one selected and renamed, then New, then add a
+         node. The cause is not known yet.
+    [ ] 118.1.  Find the cause and fix it. Check whether File -> New in the
+               editor and Open leave the same state.
+    [ ] 118.2.  Test it in test_dbus_document.py: the steps above, and that
+               the node is on the sheet GetActiveSheet names.
