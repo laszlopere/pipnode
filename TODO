@@ -1359,7 +1359,7 @@
                into data.error (Calculator and Query).
     [x] 103.7.  NaN: Deadline sends a meaningless value, the maximum in Reduce
                depends on the order, Plot loses the range of a whole bucket.
-    [ ] 103.8.  Decide: a Filter rule with an unknown operator is skipped, so
+    [x] 103.8.  Decide: a Filter rule with an unknown operator is skipped, so
                every message passes if it is the only one. Broken JSON in the
                rules blocks messages. Better to report an error?
     [x] 103.9.  Unit tests of JMESPath and Query: a table of expression, input

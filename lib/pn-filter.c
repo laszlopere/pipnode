@@ -79,7 +79,7 @@ struct _PnFilter
 
     gchar  *rules_json;     /* canonical string property */
     GArray *compiled;       /* CompiledRule, parsed cache; %NULL while
-                             * @rules_json is not a JSON array */
+                             * @rules_json holds no usable rules */
 };
 
 G_DEFINE_TYPE (PnFilter, pn_filter, PN_TYPE_NODE)
@@ -126,9 +126,53 @@ free_compiled (GArray *arr)
     g_array_set_size (arr, 0);
 }
 
-/** Parse the "rules" string.  Returns %NULL when it is not a JSON array:
- *  an empty list lets every message through, so a broken one must stay
- *  distinguishable from it.  A blank string counts as an empty list. */
+/** The text of member @name of @obj, or %NULL when it is not a text. */
+static const gchar *
+get_text_member (JsonObject *obj, const gchar *name)
+{
+    JsonNode *member = json_object_get_member (obj, name);
+
+    if (member == NULL || !JSON_NODE_HOLDS_VALUE (member) ||
+        json_node_get_value_type (member) != G_TYPE_STRING)
+        return NULL;
+    return json_node_get_string (member);
+}
+
+/** What is wrong with @item, the rule with the 0-based @index, as a text
+ *  for the user; caller frees.  %NULL when it is a usable rule. */
+static gchar *
+check_rule (JsonNode *item, guint index)
+{
+    JsonObject  *obj;
+    const gchar *path;
+    const gchar *op;
+
+    if (item == NULL || !JSON_NODE_HOLDS_OBJECT (item))
+        return g_strdup_printf ("Filter rule %u is not a JSON object.",
+                                index + 1);
+
+    obj  = json_node_get_object (item);
+    path = get_text_member (obj, "path");
+    op   = get_text_member (obj, "op");
+
+    if (path == NULL || *path == '\0')
+        return g_strdup_printf ("Filter rule %u has no path.", index + 1);
+    if (op == NULL)
+        return g_strdup_printf ("Filter rule %u has no operator.", index + 1);
+    if (parse_op (op) == OP_INVALID)
+        return g_strdup_printf ("Filter rule %u has an unknown operator: "
+                                "\"%s\".", index + 1, op);
+    if (!json_object_has_member (obj, "literal"))
+        return g_strdup_printf ("Filter rule %u has no value to compare "
+                                "with.", index + 1);
+    return NULL;
+}
+
+/** Parse the "rules" string.  Returns %NULL, with the error of @node set,
+ *  when it is not a JSON array or when a rule in it is not usable: an empty
+ *  list lets every message through and a missing rule lets through more than
+ *  the user wants, so a broken list must stay distinguishable from both.  A
+ *  blank string counts as an empty list. */
 static GArray *
 compile_rules (PnNode *node, const gchar *json_string)
 {
@@ -177,33 +221,25 @@ compile_rules (PnNode *node, const gchar *json_string)
     {
         JsonNode     *item = json_array_get_element (array, i);
         JsonObject   *obj;
-        const gchar  *path;
-        const gchar  *op_s;
-        JsonNode     *lit;
+        gchar        *problem = check_rule (item, i);
         CompiledRule  rule = { 0 };
 
-        if (item == NULL || !JSON_NODE_HOLDS_OBJECT (item))
-            continue;
+        if (problem != NULL)
+        {
+            pn_node_log_error (node, "%s", problem);
+            pn_node_set_error (node, problem);
+            g_free (problem);
+            g_object_unref (parser);
+            free_compiled (out);
+            g_array_unref (out);
+            return NULL;
+        }
 
-        obj = json_node_get_object (item);
-        if (!json_object_has_member (obj, "path") ||
-            !json_object_has_member (obj, "op")   ||
-            !json_object_has_member (obj, "literal"))
-            continue;
-
-        path = json_object_get_string_member (obj, "path");
-        op_s = json_object_get_string_member (obj, "op");
-        lit  = json_object_get_member        (obj, "literal");
-
-        if (path == NULL || *path == '\0' || lit == NULL)
-            continue;
-
-        rule.op = parse_op (op_s);
-        if (rule.op == OP_INVALID)
-            continue;
-
-        rule.path    = g_strdup (path);
-        rule.literal = json_node_copy (lit);
+        obj          = json_node_get_object (item);
+        rule.op      = parse_op (get_text_member (obj, "op"));
+        rule.path    = g_strdup (get_text_member (obj, "path"));
+        rule.literal = json_node_copy (json_object_get_member (obj,
+                                                               "literal"));
         rule.pattern = NULL;
 
         /* If the literal is a string containing a glob metacharacter

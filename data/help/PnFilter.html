@@ -67,9 +67,10 @@ the message is dropped.
 The rule list is persisted as a single string property
 (<code>rules</code>) holding the JSON array form so it round-trips
 through the worksheet save/load path unchanged. If the string is not a
-valid JSON array (after editing the worksheet file by hand, for example),
-the node is shown in error and lets nothing through until the rules are
-corrected.
+valid JSON array, or a rule in it has an unknown operator or lacks its
+path, operator or literal (after editing the worksheet file by hand, for
+example), the node is shown in error, with the reason in its tooltip, and
+lets nothing through until the rules are corrected.
 </p>
 
 </body>

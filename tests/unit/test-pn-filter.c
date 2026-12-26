@@ -15,8 +15,8 @@
 
 /* Unit tests for PnFilter: forward a message only when every compiled
  * {path, op, literal} rule passes.  An empty rule set forwards
- * everything, rules that are not a JSON array forward nothing and put
- * the node in error; a string literal with a glob metacharacter switches the
+ * everything, rules that are not a JSON array or that hold an unusable
+ * rule forward nothing and put the node in error; a string literal with a glob metacharacter switches the
  * equality operators to pattern matching. */
 
 #ifdef HAVE_CONFIG_H
@@ -150,6 +150,59 @@ test_broken_rules_block (void)
     }
 }
 
+/* A rule that cannot be used is not skipped: alone, that would let every
+ * message through, and next to a good rule more than the user wants. */
+static void
+test_unusable_rule_blocks (void)
+{
+#define GOOD "{\"path\":\"value\",\"op\":\">\",\"literal\":10}"
+    static const struct
+    {
+        const gchar *rules;
+        const gchar *error;
+    } cases[] = {
+        { "[{\"path\":\"value\",\"op\":\"=>\",\"literal\":10}]",
+          "Filter rule 1 has an unknown operator: \"=>\"." },
+        { "[" GOOD ",{\"path\":\"value\",\"op\":\"\",\"literal\":10}]",
+          "Filter rule 2 has an unknown operator: \"\"." },
+        { "[{\"path\":\"value\",\"op\":5,\"literal\":10}," GOOD "]",
+          "Filter rule 1 has no operator." },
+        { "[{\"path\":\"value\",\"op\":{},\"literal\":10}]",
+          "Filter rule 1 has no operator." },
+        { "[{\"path\":\"value\",\"literal\":10}]",
+          "Filter rule 1 has no operator." },
+        { "[{\"op\":\">\",\"literal\":10}]",
+          "Filter rule 1 has no path." },
+        { "[{\"path\":\"\",\"op\":\">\",\"literal\":10}]",
+          "Filter rule 1 has no path." },
+        { "[{\"path\":\"value\",\"op\":\">\"}]",
+          "Filter rule 1 has no value to compare with." },
+        { "[" GOOD "," GOOD ",7]",
+          "Filter rule 3 is not a JSON object." },
+    };
+
+    for (guint i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        guint   emits;
+        PnNode *node = make_node (cases[i].rules, &emits);
+
+        send_value (node, 50.0);
+        PN_CHECK_CMPINT (emits, ==, 0);
+        PN_CHECK (pn_node_get_has_error (node));
+        PN_CHECK_CMPSTR (pn_node_get_error (node), ==, cases[i].error);
+
+        /* The corrected rule works and takes the error away. */
+        g_object_set (node, "rules", "[" GOOD "]", NULL);
+        PN_CHECK (!pn_node_get_has_error (node));
+        send_value (node, 50.0);
+        send_value (node, 5.0);
+        PN_CHECK_CMPINT (emits, ==, 1);
+
+        g_object_unref (node);
+    }
+#undef GOOD
+}
+
 static void
 test_corrected_rules_clear_error (void)
 {
@@ -186,6 +239,7 @@ main (int argc, char **argv)
     pn_test_add ("string_glob_match",      test_string_glob_match);
     pn_test_add ("rules_anded",            test_rules_are_anded);
     pn_test_add ("broken_rules_block",     test_broken_rules_block);
+    pn_test_add ("unusable_rule_blocks",   test_unusable_rule_blocks);
     pn_test_add ("corrected_rules",        test_corrected_rules_clear_error);
     return pn_test_run ();
 }

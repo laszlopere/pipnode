@@ -68,7 +68,7 @@ Filters are `PnNode` subclasses that sit *inline* on a wire: they all set both `
 **Ports** — `has_input` + `has_output`, single each.
 
 **Settings**
-- `rules` (string, default **`"[]"`**): canonical JSON array of `{path, op, literal}` objects, ANDed. Persisted as one string property so it round-trips. The GUI (`pn_filter_build_class_tab`) renders one widget-row per rule + an "Add rule" button; an empty list passes everything. A string that is not a JSON array blocks everything and sets `has-error`.
+- `rules` (string, default **`"[]"`**): canonical JSON array of `{path, op, literal}` objects, ANDed. Persisted as one string property so it round-trips. The GUI (`pn_filter_build_class_tab`) renders one widget-row per rule + an "Add rule" button; an empty list passes everything. A string that is not a JSON array, or one with a rule that has an unknown `op` or lacks `path`/`op`/`literal`, blocks everything and sets `has-error` with the reason.
   - **path**: a bare data-bag member (`value`, `success`, `output`, `endpoint`, preloaded) or **Custom…** for any key, including dotted nested paths (`foo.bar`, descends objects). A path starting with `/` addresses the **envelope** — only `/topic` is supported.
   - **op** by literal type: number → `< <= == != >= >`; boolean → `== !=`; string → `== != contains`.
   - **literal** type combo number/string/boolean drives valid ops and comparison kind.
