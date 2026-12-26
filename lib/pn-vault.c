@@ -25,6 +25,7 @@
 #include <fcntl.h>
 #include <glib/gstdio.h>
 #include <json-glib/json-glib.h>
+#include <string.h>
 
 /* On-disk format version of the credentials file. */
 #define PN_VAULT_FILE_VERSION 1
@@ -87,11 +88,13 @@ struct _PnVault
      * it calls do not write the file back out under us. */
     gboolean    loading;
 
-    /* Why the file could not be loaded, or %NULL.  While @load_error is set
+    /* Why the file could not be loaded, or, when @partial is set, which
+     * parts of it were left out; %NULL when all is well.  While @load_error is set
      * and @kept_path is not, the file still holds credentials that are not
      * in memory, so it must not be written over.  @kept_path is where it
      * went, @keep_error why it could not be moved there. */
     gchar      *load_error;
+    gboolean    partial;
     gchar      *kept_path;
     gchar      *keep_error;
 };
@@ -165,7 +168,7 @@ reserve_kept_path (const gchar *path)
     return NULL;
 }
 
-/* Move a file that could not be loaded out of the way of the next save.
+/* Move a file that could not be loaded, or not all of it, out of the way of the next save.
  * Returns %FALSE when it is still there, and must not be written over. */
 static gboolean
 keep_broken_file (PnVault *self)
@@ -374,11 +377,132 @@ parse_store (JsonParser *parser, const gchar *text, gsize length)
     return NULL;
 }
 
+/* Whether @number is the value of some member in the JSON @text, written
+ * just like that. */
+static gboolean
+number_is_written (const gchar *text, const gchar *number)
+{
+    gsize        length = strlen (number);
+    const gchar *s;
+
+    for (s = strchr (text, ':'); s != NULL; s = strchr (s, ':'))
+    {
+        s++;
+        s += strspn (s, " \t\r\n");
+        if (strncmp (s, number, length) == 0
+            && strchr (" \t\r\n,}", s[length]) != NULL)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* The text of a string, a boolean or a plain number; %NULL for the rest.
+ * The parser takes 0123 for 83 and wraps a number that is too large, so one
+ * that does not read as it does in the @source is refused: it may be a
+ * password. */
+static gchar *
+scalar_to_text (JsonNode *node, const gchar *source)
+{
+    GType  type = json_node_get_value_type (node);
+    gchar *text;
+
+    if (type == G_TYPE_STRING)
+        return json_node_dup_string (node);
+    if (type == G_TYPE_BOOLEAN)
+        return g_strdup (json_node_get_boolean (node) ? "true" : "false");
+
+    if (type == G_TYPE_INT64)
+        text = g_strdup_printf ("%" G_GINT64_FORMAT, json_node_get_int (node));
+    else if (type == G_TYPE_DOUBLE)
+    {
+        text = g_malloc (G_ASCII_DTOSTR_BUF_SIZE);
+        g_ascii_formatd (text, G_ASCII_DTOSTR_BUF_SIZE, "%.15g",
+                         json_node_get_double (node));
+    }
+    else
+        return NULL;
+
+    if (!number_is_written (source, text))
+        g_clear_pointer (&text, g_free);
+    return text;
+}
+
+/* Add the profile @id, stored as @node, to the vault.  Names what is
+ * malformed in it, but never the value, in @left_out. */
+static void
+load_profile (PnVault     *self,
+              const gchar *id,
+              JsonNode    *node,
+              const gchar *source,
+              GPtrArray   *left_out)
+{
+    JsonObject *obj;
+    JsonNode   *member;
+    PnProfile  *p;
+    gchar      *type = NULL;
+    gchar      *name = NULL;
+
+    if (!JSON_NODE_HOLDS_OBJECT (node))
+    {
+        g_ptr_array_add (left_out,
+                         g_strdup_printf ("the profile \"%s\"", id));
+        return;
+    }
+    obj = json_node_get_object (node);
+
+    /* A profile without a type is saved with a null. */
+    member = json_object_get_member (obj, "type");
+    if (member != NULL && !JSON_NODE_HOLDS_NULL (member))
+    {
+        if (json_node_get_value_type (member) == G_TYPE_STRING)
+            type = json_node_dup_string (member);
+        else
+            g_ptr_array_add (left_out, g_strdup_printf (
+                    "the type of the profile \"%s\"", id));
+    }
+
+    member = json_object_get_member (obj, "name");
+    if (member != NULL && (name = scalar_to_text (member, source)) == NULL)
+        g_ptr_array_add (left_out, g_strdup_printf (
+                "the name of the profile \"%s\"", id));
+
+    p = profile_new (self, id, type, name);
+    g_hash_table_insert (self->profiles, g_strdup (id), p);
+    g_free (type);
+    g_free (name);
+
+    member = json_object_get_member (obj, "fields");
+    if (member != NULL && !JSON_NODE_HOLDS_OBJECT (member))
+        g_ptr_array_add (left_out, g_strdup_printf (
+                "the fields of the profile \"%s\"", id));
+    else if (member != NULL)
+    {
+        JsonObject *fields = json_node_get_object (member);
+        GList      *keys   = json_object_get_members (fields);
+        GList      *l;
+
+        for (l = keys; l != NULL; l = l->next)
+        {
+            const gchar *key   = l->data;
+            gchar       *value = scalar_to_text (
+                    json_object_get_member (fields, key), source);
+
+            if (value != NULL)
+                g_hash_table_insert (p->fields, g_strdup (key), value);
+            else
+                g_ptr_array_add (left_out, g_strdup_printf (
+                        "the field \"%s\" of the profile \"%s\"", key, id));
+        }
+        g_list_free (keys);
+    }
+}
+
 static void
 pn_vault_load_from_file (PnVault *self)
 {
     JsonParser *parser;
     JsonObject *obj;
+    GPtrArray  *left_out;
     GError     *error  = NULL;
     gchar      *text   = NULL;
     gsize       length = 0;
@@ -409,9 +533,9 @@ pn_vault_load_from_file (PnVault *self)
 
     parser = json_parser_new ();
     self->load_error = parse_store (parser, text, length);
-    g_free (text);
     if (self->load_error != NULL)
     {
+        g_free (text);
         g_object_unref (parser);
         warn_problem (self);
         return;
@@ -420,6 +544,8 @@ pn_vault_load_from_file (PnVault *self)
 
     self->loading = TRUE;
 
+    left_out = g_ptr_array_new_with_free_func (g_free);
+
     if (json_object_has_member (obj, "profiles"))
     {
         JsonObject *profs = json_object_get_object_member (obj, "profiles");
@@ -427,43 +553,9 @@ pn_vault_load_from_file (PnVault *self)
         GList      *l;
 
         for (l = ids; l != NULL; l = l->next)
-        {
-            const gchar *id   = l->data;
-            JsonObject  *pobj = json_object_get_object_member (profs, id);
-            const gchar *type;
-            const gchar *name;
-            PnProfile   *p;
-
-            if (pobj == NULL)
-                continue;
-
-            type = json_object_has_member (pobj, "type")
-                 ? json_object_get_string_member (pobj, "type") : NULL;
-            name = json_object_has_member (pobj, "name")
-                 ? json_object_get_string_member (pobj, "name") : id;
-
-            p = profile_new (self, id, type, name);
-
-            if (json_object_has_member (pobj, "fields"))
-            {
-                JsonObject *fobj =
-                        json_object_get_object_member (pobj, "fields");
-                GList      *fkeys = json_object_get_members (fobj);
-                GList      *fl;
-
-                for (fl = fkeys; fl != NULL; fl = fl->next)
-                {
-                    const gchar *fk = fl->data;
-                    const gchar *fv =
-                            json_object_get_string_member (fobj, fk);
-                    g_hash_table_insert (p->fields, g_strdup (fk),
-                                         g_strdup (fv != NULL ? fv : ""));
-                }
-                g_list_free (fkeys);
-            }
-
-            g_hash_table_insert (self->profiles, g_strdup (id), p);
-        }
+            load_profile (self, l->data,
+                          json_object_get_member (profs, l->data),
+                          text, left_out);
         g_list_free (ids);
     }
 
@@ -475,18 +567,31 @@ pn_vault_load_from_file (PnVault *self)
 
         for (l = types; l != NULL; l = l->next)
         {
-            const gchar *type_id = l->data;
-            const gchar *pid =
-                    json_object_get_string_member (defs, type_id);
-            if (pid != NULL)
-                g_hash_table_insert (self->defaults, g_strdup (type_id),
-                                     g_strdup (pid));
+            JsonNode *node = json_object_get_member (defs, l->data);
+
+            if (json_node_get_value_type (node) == G_TYPE_STRING)
+                g_hash_table_insert (self->defaults, g_strdup (l->data),
+                                     json_node_dup_string (node));
+            else
+                g_ptr_array_add (left_out, g_strdup_printf (
+                        "the primary profile of \"%s\"",
+                        (const gchar *) l->data));
         }
         g_list_free (types);
     }
 
     self->loading = FALSE;
     g_object_unref (parser);
+    g_free (text);
+
+    if (left_out->len > 0)
+    {
+        g_ptr_array_add (left_out, NULL);
+        self->load_error = g_strjoinv (", ", (gchar **) left_out->pdata);
+        self->partial    = TRUE;
+        warn_problem (self);
+    }
+    g_ptr_array_unref (left_out);
 }
 
 /* ------------------------------------------------------------------ */
@@ -578,9 +683,14 @@ pn_vault_dup_problem (PnVault *self)
 
     path = g_filename_display_name (self->config_path);
     text = g_string_new (NULL);
-    g_string_append_printf (text,
-            "The credentials in %s could not be loaded: %s.  ",
-            path, self->load_error);
+    if (self->partial)
+        g_string_append_printf (text,
+                "Some of the credentials in %s are malformed and could not be "
+                "loaded: %s.  ", path, self->load_error);
+    else
+        g_string_append_printf (text,
+                "The credentials in %s could not be loaded: %s.  ",
+                path, self->load_error);
 
     if (self->kept_path != NULL)
     {

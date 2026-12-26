@@ -532,6 +532,163 @@ test_broken_file_stuck (void)
     g_free (path);
 }
 
+static void
+check_field (PnVault *v, const gchar *id, const gchar *field,
+             const gchar *expected)
+{
+    PnProfile *p = pn_vault_get_profile (v, id);
+    gchar     *s = p != NULL ? pn_profile_get_string (p, field) : NULL;
+
+    PN_CHECK_CMPSTR (s, ==, expected);
+    g_free (s);
+}
+
+/* One malformed part does not take the good profile with it.  It is named,
+ * without its value, and the first change keeps the file as it was. */
+static void
+test_malformed_part (void)
+{
+    static const struct { const gchar *profiles, *defaults, *part; } cases[] = {
+        { "\"bad\": \"s3cr3t\"", "", "the profile \"bad\"" },
+        { "\"bad\": [ \"s3cr3t\" ]", "", "the profile \"bad\"" },
+        { "\"bad\": null", "", "the profile \"bad\"" },
+        { "\"bad\": { \"type\": [ \"s3cr3t\" ] }", "",
+          "the type of the profile \"bad\"" },
+        { "\"bad\": { \"type\": \"test-broker\", \"name\": {} }", "",
+          "the name of the profile \"bad\"" },
+        { "\"bad\": { \"type\": \"other\", \"fields\": \"s3cr3t\" }", "",
+          "the fields of the profile \"bad\"" },
+        { "\"bad\": { \"type\": \"other\","
+          "  \"fields\": { \"password\": [ \"s3cr3t\" ] } }", "",
+          "the field \"password\" of the profile \"bad\"" },
+        { "\"bad\": { \"type\": \"other\","
+          "  \"fields\": { \"password\": null } }", "",
+          "the field \"password\" of the profile \"bad\"" },
+        /* Numbers the parser changes. */
+        { "\"bad\": { \"type\": \"other\","
+          "  \"fields\": { \"pin\": 0123 } }", "",
+          "the field \"pin\" of the profile \"bad\"" },
+        { "\"bad\": { \"type\": \"other\","
+          "  \"fields\": { \"pin\": 12345678901234567890 } }", "",
+          "the field \"pin\" of the profile \"bad\"" },
+        { "\"bad\": { \"type\": \"other\","
+          "  \"fields\": { \"pin\": 1e999 } }", "",
+          "the field \"pin\" of the profile \"bad\"" },
+        { "\"other\": {}", "\"test-broker\": [ \"s3cr3t\" ]",
+          "the primary profile of \"test-broker\"" },
+        { "\"other\": {}", "\"test-broker\": 7",
+          "the primary profile of \"test-broker\"" },
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        gchar   *name = g_strdup_printf ("malformed-%u.json", i);
+        gchar   *path = tmp_file (name);
+        gchar   *kept = g_strconcat (path, ".broken", NULL);
+        gchar   *text = g_strdup_printf (
+                "{ \"defaults\": { %s }, \"profiles\": { %s, \"home\": {"
+                " \"type\": \"test-broker\", \"name\": \"Home\","
+                " \"fields\": { \"url\": \"tcp://home\" } } } }",
+                cases[i].defaults, cases[i].profiles);
+        PnVault *v;
+        gchar   *s;
+
+        g_file_set_contents (path, text, -1, NULL);
+        v = pn_vault_new_for_path (path);
+        check_field (v, "home", "url", "tcp://home");
+        check_problem (v, cases[i].part);
+        check_content (path, text);
+        PN_CHECK_FALSE (g_file_test (kept, G_FILE_TEST_EXISTS));
+
+        pn_vault_create_profile (v, "test-broker", "New");
+        check_content (kept, text);
+        check_problem (v, cases[i].part);
+        check_problem (v, kept);
+        g_object_unref (v);
+
+        /* What was saved is a clean file with the good profile in it. */
+        v = pn_vault_new_for_path (path);
+        s = pn_vault_dup_problem (v);
+        PN_CHECK (s == NULL);
+        g_free (s);
+        check_field (v, "home", "url", "tcp://home");
+        PN_CHECK (pn_vault_get_profile (v, "new") != NULL);
+        g_object_unref (v);
+
+        g_free (text);
+        g_free (kept);
+        g_free (path);
+        g_free (name);
+    }
+}
+
+/* All the parts are named, not just the first one. */
+static void
+test_malformed_parts (void)
+{
+    gchar   *path = tmp_file ("parts.json");
+    PnVault *v;
+
+    g_file_set_contents (path,
+            "{ \"profiles\": { \"one\": 1, \"two\": { \"type\": \"other\","
+            " \"fields\": { \"a\": [], \"b\": \"good\" } } } }", -1, NULL);
+    v = pn_vault_new_for_path (path);
+    check_problem (v, "the profile \"one\", "
+                      "the field \"a\" of the profile \"two\".");
+    check_field (v, "two", "b", "good");
+    g_object_unref (v);
+    g_free (path);
+}
+
+/* A plain number or a boolean is as good as its text, also after a save. */
+static void
+test_scalar_fields (void)
+{
+    gchar   *path = tmp_file ("scalar.json");
+    gchar   *kept = tmp_file ("scalar.json.broken");
+    PnVault *v;
+    guint    i;
+
+    g_file_set_contents (path,
+            "{ \"profiles\": { \"home\": { \"type\": \"test-broker\","
+            " \"name\": 12, \"fields\": { \"port\": 8883, \"tls\": true,"
+            " \"retain\":false, \"below\": -5, \"ratio\": 0.1,"
+            " \"big\": 9223372036854775807 } } } }", -1, NULL);
+
+    for (i = 0; i < 2; i++)
+    {
+        PnProfile *p;
+        gchar     *s;
+
+        v = pn_vault_new_for_path (path);
+        s = pn_vault_dup_problem (v);
+        PN_CHECK (s == NULL);
+        g_free (s);
+        check_field (v, "home", "port",   "8883");
+        check_field (v, "home", "tls",    "true");
+        check_field (v, "home", "retain", "false");
+        check_field (v, "home", "below",  "-5");
+        check_field (v, "home", "ratio",  "0.1");
+        check_field (v, "home", "big",    "9223372036854775807");
+
+        p = pn_vault_get_profile (v, "home");
+        PN_CHECK (p != NULL);
+        if (p != NULL)
+        {
+            PN_CHECK_CMPSTR (pn_profile_get_name (p), ==, "12");
+            PN_CHECK_CMPINT ((gint) pn_profile_get_int (p, "port"), ==, 8883);
+            PN_CHECK (pn_profile_get_bool (p, "tls"));
+            pn_profile_set_field (p, "url", "tcp://home");
+        }
+        g_object_unref (v);
+    }
+    PN_CHECK_FALSE (g_file_test (kept, G_FILE_TEST_EXISTS));
+
+    g_free (kept);
+    g_free (path);
+}
+
 /* No file and an empty file are both just an empty store. */
 static void
 test_empty_file (void)
@@ -598,6 +755,9 @@ main (int argc, char **argv)
     pn_test_add ("cut_off_file", test_cut_off_file);
     pn_test_add ("broken_file_twice", test_broken_file_twice);
     pn_test_add ("broken_file_stuck", test_broken_file_stuck);
+    pn_test_add ("malformed_part", test_malformed_part);
+    pn_test_add ("malformed_parts", test_malformed_parts);
+    pn_test_add ("scalar_fields", test_scalar_fields);
     pn_test_add ("empty_file", test_empty_file);
     pn_test_add ("node_ref_resolution", test_node_ref_resolution);
     pn_test_add ("node_ref_allow_none", test_node_ref_allow_none);

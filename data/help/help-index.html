@@ -848,6 +848,16 @@ credentials are changed before that, the damaged file is first renamed to
 on), so nothing in it is lost.
 </p>
 
+<p>
+If the file can be read but a part of it is malformed, such as a profile that
+is not an object or a field value that is a list, the rest is loaded and the
+message names the parts that were left out. The file is kept in the same way
+before the first change. Write field values as strings. A plain number or
+<code>true</code> / <code>false</code> is also accepted, but a number that
+would not keep its exact form, such as <code>0123</code> or one with more than
+18 digits, is left out.
+</p>
+
 <h2 id="plugins">Plugins</h2>
 
 <p>

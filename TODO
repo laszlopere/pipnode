@@ -1443,20 +1443,6 @@
                nodes do, and test that the worker leaves the work to the main
                thread, without a real device.
 
-[ ] 116. A malformed part of a credentials file that is valid JSON otherwise is
-         dropped without a report, and the next edit of a profile saves the
-         file without it: a profile that is not an object, "fields" that is
-         not an object, a field value or primary that is not a string. Seen
-         in a run: "port": 1883 and "tls": true are saved back as "".
-    [ ] 116.1.  Load the good profiles, but keep the file under another name
-               before the first save and tell the user which parts were left
-               out, as for a file that cannot be loaded at all. Do not quote
-               values: they may be secret. A field value that is a plain
-               number or boolean is converted to text and is not reported.
-    [ ] 116.2.  Test it in test-pn-vault: one malformed part of each kind next
-               to a good profile, and number and boolean field values that
-               are kept as text.
-
 [ ] 117. A GUI companion module of a plugin that returns NULL or has the wrong
          ABI version is closed after its entry point has run. By then it may
          have put its drawing and dialog functions on the node class, so the
