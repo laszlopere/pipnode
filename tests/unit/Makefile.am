@@ -206,6 +206,7 @@ check_PROGRAMS = \
 	test-pn-shell-remote \
 	test-pn-tmux-delta \
 	test-pn-image-unsharp-mask \
+	test-pn-image-rotate \
 	test-pn-shell-run \
 	test-pn-tmux-monitor \
 	test-pn-sci-fi-sound \
@@ -638,6 +639,10 @@ test_pn_image_unsharp_mask_SOURCES = test-pn-image-unsharp-mask.c \
 	pntest.c pntest.h \
 	$(top_srcdir)/plugins/image/pn-image-unsharp-mask.c \
 	$(top_srcdir)/plugins/image/pn-image-crop.c \
+	$(top_srcdir)/plugins/image/pn-image-ops.c
+test_pn_image_rotate_SOURCES = test-pn-image-rotate.c \
+	pntest.c pntest.h \
+	$(top_srcdir)/plugins/image/pn-image-rotate.c \
 	$(top_srcdir)/plugins/image/pn-image-ops.c
 
 # core display / sink / source nodes (in libpipnode-core; no extra .c).

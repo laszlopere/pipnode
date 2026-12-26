@@ -19,10 +19,11 @@ Geometry node. It turns the incoming image by an arbitrary
 <code>angle</code> (degrees, counter-clockwise) and emits the result as a
 new <code>PnImageMessage</code>. The canvas grows so the whole rotated
 picture fits, so the output dimensions are generally larger than the input
-and depend on the angle. The source is sampled with bilinear interpolation,
-and the new corners that fall outside the original are filled with black
-(transparent when the image has an alpha channel). Any alpha channel is
-preserved.
+and depend on the angle; at right angles they are exactly those of the
+input, or the same two swapped. The source is sampled with bilinear
+interpolation, and the new corners that fall outside the original are filled
+with black (transparent when the image has an alpha channel). Any alpha
+channel is preserved.
 </p>
 <p>
 The pixels are processed in plain C against the raw image buffer; no

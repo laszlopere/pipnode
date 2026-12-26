@@ -1408,7 +1408,7 @@
                accepted but its content is lost.
     [x] 104.4.  Unsharp Mask reads the blurred image with the row size of the
                source: wrong picture and invalid memory reads after a Crop.
-    [ ] 104.5.  Rotate adds a row or column at right angles: 640x480 by 90
+    [x] 104.5.  Rotate adds a row or column at right angles: 640x480 by 90
                degrees gives 481x640.
     [x] 104.6.  The remote script of the temperature and ambient nodes is not
                quoted for ssh; it runs by luck, and the remote environment

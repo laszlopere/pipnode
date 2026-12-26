@@ -46,6 +46,14 @@ enum {
 
 static GParamSpec *props[N_PROPS];
 
+/* The whole pixels needed for @extent.  At right angles the sine or cosine
+ * that should be 0 is about 1e-16, which must not add a row or column. */
+static gint
+canvas_size (gdouble extent)
+{
+    return MAX (1, (gint) ceil (extent - 1e-6));
+}
+
 static GdkPixbuf *
 rotate_transform (GdkPixbuf *src, PnNode *node)
 {
@@ -54,17 +62,14 @@ rotate_transform (GdkPixbuf *src, PnNode *node)
     gint sw = gdk_pixbuf_get_width (src), sh = gdk_pixbuf_get_height (src);
     gboolean alpha = gdk_pixbuf_get_has_alpha (src);
     gint snch = gdk_pixbuf_get_n_channels (src);
-    gint dw = (gint) ceil (fabs (sw * cs) + fabs (sh * sn));
-    gint dh = (gint) ceil (fabs (sw * sn) + fabs (sh * cs));
+    gint dw = canvas_size (fabs (sw * cs) + fabs (sh * sn));
+    gint dh = canvas_size (fabs (sw * sn) + fabs (sh * cs));
     GdkPixbuf *dst;
     gint srs, drs, dnch;
     const guchar *sp;
     guchar *dp;
     gdouble scx, scy, dcx, dcy;
     gint dy, dx;
-
-    if (dw < 1) dw = 1;
-    if (dh < 1) dh = 1;
 
     dst = gdk_pixbuf_new (GDK_COLORSPACE_RGB, alpha, 8, dw, dh);
     if (!dst) return NULL;
