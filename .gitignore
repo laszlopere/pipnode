@@ -56,6 +56,7 @@ Makefile.in
 tests/__pycache__/
 /tests/test-pn-palette-add
 /tests/test-pn-examples
+/tests/test-pn-plugin-companion
 /tests/test-pn-recovery
 /tests/test-pn-window-save
 /tests/test-pn-window-sheets

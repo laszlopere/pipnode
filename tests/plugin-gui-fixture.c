@@ -13,11 +13,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* The GUI companion of a plugin built from plugin-fixture.c.  Built several
- * times, each with the FIXTURE_TYPE of its plugin.  The entry point puts
- * drawing and dialog functions on that node class and on a built-in one, and
- * returns a descriptor of FIXTURE_ABI, or %NULL with FIXTURE_NULL_INFO; with
- * FIXTURE_NO_ENTRY there is none.  Loaded by test-pn-plugin-companion. */
+/* The GUI companion of a plugin built from unit/plugin-fixture.c.  Built
+ * several times, each with the FIXTURE_TYPE of its plugin.  The entry point
+ * puts drawing and dialog functions on that node class and on a built-in one,
+ * and returns a descriptor of FIXTURE_ABI, or %NULL with FIXTURE_NULL_INFO;
+ * with FIXTURE_NO_ENTRY there is none.  Loaded by test-pn-plugin-companion. */
 
 #include <gmodule.h>
 

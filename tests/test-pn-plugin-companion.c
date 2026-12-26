@@ -13,16 +13,16 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* Unit tests for pn_gui_load_plugin_companions(): a GUI companion that it
+/* Tests for pn_gui_load_plugin_companions(): a GUI companion that it
  * refuses must leave the node classes as they were, also when its entry point
  * has put functions on them already.  The plugins are built from
- * plugin-fixture.c and their companions from plugin-gui-fixture.c. */
+ * unit/plugin-fixture.c and their companions from plugin-gui-fixture.c. */
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
 
-#include "pntest.h"
+#include "unit/pntest.h"
 #include "pn-gui.h"
 #include "pn-node.h"
 #include "pn-node-factory.h"

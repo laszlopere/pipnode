@@ -50,10 +50,13 @@ TESTS = $(PYTHON_TESTS) $(check_PROGRAMS)
 # wants a display for all, so they are not among the unit tests; without a
 # display they report themselves as skipped.  test-pn-recovery
 # needs none, and could be a unit test too.  test-pn-examples needs none
-# either; it is here because it loads the bundled plugins.
+# either; it is here because it loads the bundled plugins.  Nor does
+# test-pn-plugin-companion, which is here because the loader it tests is in
+# the gui library: the unit tests link the core library only.
 check_PROGRAMS = \
 	test-pn-examples \
 	test-pn-palette-add \
+	test-pn-plugin-companion \
 	test-pn-recovery \
 	test-pn-window-save \
 	test-pn-window-sheets \
@@ -84,6 +87,88 @@ test_pn_palette_add_SOURCES = \
 	pnisolate.h \
 	unit/pntest.c \
 	unit/pntest.h
+
+# Plugins that load, each with a GUI companion: three that are refused, once
+# per reason, a good one, and one that is refused after it.
+# The plugins themselves come from the source of those of the unit tests.
+# -rpath makes libtool build a loadable module; they are never installed.
+check_LTLIBRARIES = \
+	fixture_gui_null_info.la \
+	fixture_gui_null_info-gui.la \
+	fixture_gui_wrong_abi.la \
+	fixture_gui_wrong_abi-gui.la \
+	fixture_gui_no_entry.la \
+	fixture_gui_no_entry-gui.la \
+	fixture_gui_good.la \
+	fixture_gui_good-gui.la \
+	fixture_gui_late.la \
+	fixture_gui_late-gui.la
+
+FIXTURE_CPPFLAGS = $(AM_CPPFLAGS) $(GMODULE_CFLAGS)
+FIXTURE_LDFLAGS  = -module -avoid-version -shared -rpath $(libdir)
+FIXTURE_LIBADD   = $(top_builddir)/lib/libpipnode-core.la
+
+fixture_gui_null_info_la_SOURCES  = unit/plugin-fixture.c
+fixture_gui_null_info_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureGuiNullInfo"'
+fixture_gui_null_info_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_gui_null_info_la_LIBADD   = $(FIXTURE_LIBADD)
+fixture_gui_null_info_gui_la_SOURCES  = plugin-gui-fixture.c
+fixture_gui_null_info_gui_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureGuiNullInfo"' -DFIXTURE_NULL_INFO
+fixture_gui_null_info_gui_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_gui_null_info_gui_la_LIBADD   = $(FIXTURE_LIBADD)
+
+fixture_gui_wrong_abi_la_SOURCES  = unit/plugin-fixture.c
+fixture_gui_wrong_abi_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureGuiWrongAbi"'
+fixture_gui_wrong_abi_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_gui_wrong_abi_la_LIBADD   = $(FIXTURE_LIBADD)
+fixture_gui_wrong_abi_gui_la_SOURCES  = plugin-gui-fixture.c
+fixture_gui_wrong_abi_gui_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureGuiWrongAbi"' -DFIXTURE_ABI=1
+fixture_gui_wrong_abi_gui_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_gui_wrong_abi_gui_la_LIBADD   = $(FIXTURE_LIBADD)
+
+fixture_gui_no_entry_la_SOURCES  = unit/plugin-fixture.c
+fixture_gui_no_entry_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureGuiNoEntry"'
+fixture_gui_no_entry_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_gui_no_entry_la_LIBADD   = $(FIXTURE_LIBADD)
+fixture_gui_no_entry_gui_la_SOURCES  = plugin-gui-fixture.c
+fixture_gui_no_entry_gui_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureGuiNoEntry"' -DFIXTURE_NO_ENTRY
+fixture_gui_no_entry_gui_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_gui_no_entry_gui_la_LIBADD   = $(FIXTURE_LIBADD)
+
+fixture_gui_good_la_SOURCES  = unit/plugin-fixture.c
+fixture_gui_good_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureGuiGood"'
+fixture_gui_good_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_gui_good_la_LIBADD   = $(FIXTURE_LIBADD)
+fixture_gui_good_gui_la_SOURCES  = plugin-gui-fixture.c
+fixture_gui_good_gui_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureGuiGood"'
+fixture_gui_good_gui_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_gui_good_gui_la_LIBADD   = $(FIXTURE_LIBADD)
+
+fixture_gui_late_la_SOURCES  = unit/plugin-fixture.c
+fixture_gui_late_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureGuiLate"'
+fixture_gui_late_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_gui_late_la_LIBADD   = $(FIXTURE_LIBADD)
+fixture_gui_late_gui_la_SOURCES  = plugin-gui-fixture.c
+fixture_gui_late_gui_la_CPPFLAGS = $(FIXTURE_CPPFLAGS) \
+	-DFIXTURE_TYPE='"PnFixtureGuiLate"' -DFIXTURE_NULL_INFO
+fixture_gui_late_gui_la_LDFLAGS  = $(FIXTURE_LDFLAGS)
+fixture_gui_late_gui_la_LIBADD   = $(FIXTURE_LIBADD)
+
+test_pn_plugin_companion_SOURCES = \
+	test-pn-plugin-companion.c \
+	unit/pntest.c \
+	unit/pntest.h
+test_pn_plugin_companion_CPPFLAGS = $(AM_CPPFLAGS) $(GMODULE_CFLAGS) \
+	-DFIXTURE_DIR='"$(abs_builddir)/.libs"'
 
 test_pn_recovery_SOURCES = \
 	test-pn-recovery.c \
