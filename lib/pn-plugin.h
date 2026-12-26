@@ -316,8 +316,9 @@ typedef const PnPluginInfo *(*PnPluginInitFunc) (PnNodeFactory *factory);
  * and return a borrowed pointer to a static #PnPluginInfo describing
  * the companion.  The editor checks the returned @abi_version against
  * #PN_PLUGIN_ABI_VERSION and refuses the companion on mismatch;
- * returning %NULL is treated as a failed companion load.  As with the
- * logic entry point the host pins the module resident on success.
+ * returning %NULL is treated as a failed companion load.  The slots of a
+ * refused companion are taken off the node classes again.  As with the
+ * logic entry point the host pins the module resident, refused or not.
  */
 typedef const PnPluginInfo *(*PnPluginGuiInitFunc) (PnNodeFactory *factory);
 

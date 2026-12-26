@@ -46,7 +46,9 @@ void pn_gui_install_builtin_nodes (void);
  * PN_PLUGIN_GUI_INFIX) next to it, dlopen it, and call its
  * pn_plugin_gui_init() so it installs the cairo painter / settings-
  * dialog vfunc slots onto the classes the logic .so registered.  A
- * missing companion is not an error.  Call once at editor startup,
+ * missing companion is not an error.  One that returns NULL or has the
+ * wrong ABI version is refused with a warning: the node classes get back
+ * the slots they had before, and the module stays in memory.  Call once at editor startup,
  * after pn_node_factory_load_plugins_default(); the headless runtime
  * (pipnode-run) never calls this, so a server-installed plugin pulls no
  * GTK (TODO #23, Phase 6).  This is the per-plugin counterpart of

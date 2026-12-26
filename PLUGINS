@@ -1491,6 +1491,10 @@ How the host wires it up:
     `pn_plugin_gui_init()`.  A missing companion is not an error -- the
     node simply renders with the host's default painter and the
     auto-generated settings tab.
+  - A companion that returns NULL or has another `abi_version` is
+    refused with a warning.  The node classes get back the slots they
+    had before its entry point ran, so its nodes render as if there
+    were no companion, but the module stays in memory.
   - `pipnode-run` never looks for a companion, so the GTK half never
     loads on a server.
 

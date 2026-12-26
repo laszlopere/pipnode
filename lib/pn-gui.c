@@ -18,6 +18,7 @@
 #endif
 
 #include "pn-gui.h"
+#include "pn-node.h"
 #include "pn-plugin.h"
 
 #include <gmodule.h>
@@ -158,6 +159,73 @@ companion_path_for (const gchar *logic_path)
     return companion;
 }
 
+/** The slots of one node class as they were before a companion ran. */
+typedef struct
+{
+    GTypeClass *klass;   /* a reference */
+    gsize       size;    /* of @slots */
+    gpointer    slots;   /* all that follows the GObjectClass */
+} SavedClass;
+
+static void
+saved_class_clear (gpointer data)
+{
+    SavedClass *saved = data;
+
+    g_type_class_unref (saved->klass);
+    g_free (saved->slots);
+}
+
+/** Append the slots of the class of @type and of all types derived from it
+ *  to @classes, an array of #SavedClass.
+ *
+ *  The part of #GObjectClass is left out: GObject keeps lists of its own
+ *  there, and an old copy of them must not be put back. */
+static void
+save_classes (GArray *classes, GType type)
+{
+    GTypeQuery  query;
+    SavedClass  saved;
+    GType      *children;
+    guint       n_children, i;
+
+    g_type_query (type, &query);
+    saved.klass = g_type_class_ref (type);
+    saved.size  = query.class_size - sizeof (GObjectClass);
+    saved.slots = g_memdup2 ((const guint8 *) saved.klass
+                             + sizeof (GObjectClass), saved.size);
+    g_array_append_val (classes, saved);
+
+    children = g_type_children (type, &n_children);
+    for (i = 0; i < n_children; i++)
+        save_classes (classes, children[i]);
+    g_free (children);
+}
+
+/** Undo what the entry point of a refused companion did to the node classes:
+ *  put back the slots in @classes, so that the nodes get the look and the
+ *  dialog that they had without it.  A companion may write to any node class,
+ *  not only to those of its own plugin, so all of them are restored.
+ *
+ *  The module stays in memory all the same.  Its entry point has run, and
+ *  may have handed out other pointers into it, as a device provider or a
+ *  signal handler. */
+static void
+refuse_companion (GModule *module, GArray *classes)
+{
+    guint i;
+
+    for (i = 0; i < classes->len; i++)
+    {
+        const SavedClass *saved = &g_array_index (classes, SavedClass, i);
+
+        memcpy ((guint8 *) saved->klass + sizeof (GObjectClass),
+                saved->slots, saved->size);
+    }
+
+    g_module_make_resident (module);
+}
+
 /** dlopen @gui_path, look up pn_plugin_gui_init, run it, ABI-check the
  *  returned descriptor and pin the module resident.  Warns (does not
  *  abort) on every failure mode — a broken companion must not take down
@@ -169,6 +237,7 @@ load_companion (PnNodeFactory *factory, const gchar *gui_path)
     gpointer             symbol = NULL;
     PnPluginGuiInitFunc  gui_init;
     const PnPluginInfo  *info;
+    GArray              *classes;
 
     module = g_module_open (gui_path, G_MODULE_BIND_LAZY | G_MODULE_BIND_LOCAL);
     if (module == NULL)
@@ -187,6 +256,10 @@ load_companion (PnNodeFactory *factory, const gchar *gui_path)
         return;
     }
 
+    classes = g_array_new (FALSE, FALSE, sizeof (SavedClass));
+    g_array_set_clear_func (classes, saved_class_clear);
+    save_classes (classes, PN_TYPE_NODE);
+
     gui_init = (PnPluginGuiInitFunc) symbol;
     info     = gui_init (factory);
 
@@ -194,7 +267,8 @@ load_companion (PnNodeFactory *factory, const gchar *gui_path)
     {
         g_warning ("pipnode: plugin GUI companion \"%s\": %s returned NULL",
                    gui_path, PN_PLUGIN_GUI_INIT_SYMBOL);
-        g_module_close (module);
+        refuse_companion (module, classes);
+        g_array_unref (classes);
         return;
     }
 
@@ -203,7 +277,8 @@ load_companion (PnNodeFactory *factory, const gchar *gui_path)
         g_warning ("pipnode: plugin GUI companion \"%s\": ABI version %d does "
                    "not match host ABI %d",
                    gui_path, info->abi_version, PN_PLUGIN_ABI_VERSION);
-        g_module_close (module);
+        refuse_companion (module, classes);
+        g_array_unref (classes);
         return;
     }
 
@@ -211,6 +286,7 @@ load_companion (PnNodeFactory *factory, const gchar *gui_path)
      * its .text, and that painter/dialog code must outlive every node it
      * draws (same rationale as the logic .so; see pn-plugin.h). */
     g_module_make_resident (module);
+    g_array_unref (classes);
 
     g_message ("pipnode: loaded plugin GUI companion \"%s\" %s from %s",
                info->name != NULL ? info->name : "(unnamed)",
