@@ -17,6 +17,7 @@
 #define PN_NET_IO_H
 
 #include "pn-auto-trigger.h"
+#include "pn-message.h"
 
 G_BEGIN_DECLS
 
@@ -77,6 +78,26 @@ GType pn_net_io_unit_get_type (void) G_GNUC_CONST;
 G_DECLARE_FINAL_TYPE (PnNetIo, pn_net_io, PN, NET_IO, PnAutoTrigger)
 
 PnNetIo *pn_net_io_new (void);
+
+/* The cumulative counters of /proc/net/dev at one time. */
+typedef struct
+{
+    guint64 bytes_rx;
+    guint64 bytes_tx;
+    gint64  time_us;            /* monotonic */
+} PnNetIoSample;
+
+/* What the node sends for one sample; not static only for the unit tests. */
+PnMessage *
+pn_net_io_sample_to_message (
+        PnNode              *node,
+        const gchar         *host,
+        const gchar         *interface,
+        const gchar         *matched,
+        PnNetIoUnit          unit,
+        const PnNetIoSample *now,
+        const PnNetIoSample *prev,
+        const gchar         *error);
 
 G_END_DECLS
 

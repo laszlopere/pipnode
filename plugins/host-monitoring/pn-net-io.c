@@ -68,10 +68,8 @@ struct _PnNetIo
      * on the very first tick and after any hostname / interface
      * change, so the trigger emits a zero-throughput "warming up"
      * sample rather than fabricating a delta against bogus state. */
-    guint64      prev_bytes_rx;
-    guint64      prev_bytes_tx;
-    gint64       prev_time_us;
-    gboolean     have_prev;
+    PnNetIoSample prev;
+    gboolean      have_prev;
 
     /* Optional SSH Login credential (item 47.4): @auth_profile is the
      * picked profile id (main thread only); @ssh_login is the value
@@ -457,43 +455,124 @@ sample_ssh (
 }
 
 /* ------------------------------------------------------------------ */
+/*  Message                                                            */
+/* ------------------------------------------------------------------ */
+
+/* Counters of 64 bits do not wrap around.  One that went down was reset, as
+ * by a restart of the host, and what was added since is not known. */
+static gdouble
+counter_delta (guint64 now, guint64 prev)
+{
+    return now >= prev ? (gdouble) (now - prev) : 0.0;
+}
+
+/* The message for one sample, which the caller owns.  @interface is what the
+ * node is set to measure and @matched what was found of it, NULL when
+ * nothing was; only with it is @now valid.  @prev is NULL when there is
+ * nothing to compare with yet.  @error tells why nothing could be read, NULL
+ * when something was. */
+PnMessage *
+pn_net_io_sample_to_message (
+        PnNode              *node,
+        const gchar         *host,
+        const gchar         *interface,
+        const gchar         *matched,
+        PnNetIoUnit          unit,
+        const PnNetIoSample *now,
+        const PnNetIoSample *prev,
+        const gchar         *error)
+{
+    PnMessage   *msg    = pn_message_new (node, NULL);
+    const gchar *reason = NULL;
+    gchar       *output;
+
+    if (error != NULL)
+        reason = error;
+    else if (matched == NULL)
+        reason = (interface != NULL && *interface != '\0')
+                 ? "interface not present in /proc/net/dev"
+                 : "no non-loopback interfaces in /proc/net/dev";
+    else if (prev != NULL && now->time_us <= prev->time_us)
+        reason = "no time has passed since the previous sample";
+
+    pn_message_set_string  (msg, "host", host);
+    pn_message_set_string  (msg, "interface",
+                            matched != NULL ? matched
+                            : interface != NULL ? interface : "");
+    pn_message_set_boolean (msg, "success", reason == NULL);
+
+    if (reason != NULL)
+    {
+        output = g_strdup_printf ("Failed to read network I/O from %s: %s",
+                                  host, reason);
+    }
+    else if (prev == NULL)
+    {
+        /* Zero, so that a graph has no gap. */
+        pn_message_set_double (msg, "value", 0.0);
+        pn_message_set_double (msg, "rx", 0.0);
+        pn_message_set_double (msg, "tx", 0.0);
+        pn_message_set_string (msg, "unit", unit_label (unit));
+        output = g_strdup_printf ("Network I/O on %s [%s]: warming up "
+                                  "(next tick has the first delta).",
+                                  host, matched);
+    }
+    else
+    {
+        const gdouble seconds = (now->time_us - prev->time_us) / 1.0e6;
+        const gdouble factor  = 1.0 / seconds / unit_divisor (unit);
+        const gdouble rx = factor * counter_delta (now->bytes_rx,
+                                                   prev->bytes_rx);
+        const gdouble tx = factor * counter_delta (now->bytes_tx,
+                                                   prev->bytes_tx);
+
+        pn_message_set_double (msg, "value", rx + tx);
+        pn_message_set_double (msg, "rx", rx);
+        pn_message_set_double (msg, "tx", tx);
+        pn_message_set_string (msg, "unit", unit_label (unit));
+
+        /* A fraction of a byte is noise; of the multiples three digits
+         * keep a small rate readable. */
+        output = g_strdup_printf (unit == PN_NET_IO_UNIT_BYTE
+                                  ? "Network I/O on %s [%s]: %.0f %s "
+                                    "(rx %.0f, tx %.0f)."
+                                  : "Network I/O on %s [%s]: %.3f %s "
+                                    "(rx %.3f, tx %.3f).",
+                                  host, matched, rx + tx,
+                                  unit_label (unit), rx, tx);
+    }
+
+    pn_message_set_string (msg, "output", output);
+    g_free (output);
+    return msg;
+}
+
+/* ------------------------------------------------------------------ */
 /*  Trigger                                                            */
 /* ------------------------------------------------------------------ */
 
 static void
 pn_net_io_trigger (PnAutoTrigger *trigger)
 {
-    PnNetIo     *self      = PN_NET_IO (trigger);
-    PnNode      *node      = PN_NODE (self);
-    gchar       *hostname  = net_io_dup_hostname_locked (self);
-    gchar       *interface = net_io_dup_interface_locked (self);
-    PnNetIoUnit  unit      = net_io_get_unit_locked (self);
-    gchar       *raw       = NULL;
-    gchar       *errbuf    = NULL;
-    gchar       *matched   = NULL;
-    GError      *error     = NULL;
-    PnMessage   *msg;
-    gboolean     success   = FALSE;
-    const gchar *effective;
-    gboolean     local;
-    /* Empty / "localhost" both resolve to the actual machine name on
-     * the wire and in the summary -- same convention as #PnLoad. */
-    const gchar *display;
-    guint        period;
-    guint        timeout;
-    guint64      bytes_rx  = 0;
-    guint64      bytes_tx  = 0;
-    gint64       now_us;
-    gdouble      divisor   = unit_divisor (unit);
-    const gchar *unit_str  = unit_label   (unit);
-    gdouble      rate_rx   = 0.0;
-    gdouble      rate_tx   = 0.0;
-    gdouble      rate_total = 0.0;
-    gboolean     have_prev = FALSE;
-    guint64      prev_rx   = 0;
-    guint64      prev_tx   = 0;
-    gint64       prev_us   = 0;
-    PnSshLogin   login     = { 0 };
+    PnNetIo       *self      = PN_NET_IO (trigger);
+    gchar         *hostname  = net_io_dup_hostname_locked (self);
+    gchar         *interface = net_io_dup_interface_locked (self);
+    PnNetIoUnit    unit          = net_io_get_unit_locked (self);
+    gchar         *raw       = NULL;
+    gchar         *errbuf    = NULL;
+    gchar         *matched   = NULL;
+    GError        *error     = NULL;
+    const gchar   *reason    = NULL;
+    const gchar   *effective;
+    gboolean       success;
+    gboolean       local;
+    guint          period;
+    guint          timeout;
+    PnNetIoSample  now       = { 0 };
+    PnNetIoSample  prev      = { 0 };
+    gboolean       have_prev;
+    PnSshLogin     login     = { 0 };
+    PnMessage     *msg;
 
     /* Resolve the SSH-Login snapshot up front: a profile carrying its own
      * host pins WHERE we sample (mirroring pn_ssh_build_argv), so a node
@@ -502,7 +581,6 @@ pn_net_io_trigger (PnAutoTrigger *trigger)
     pn_ssh_login_dup_locked (&self->mutex, &self->ssh_login, &login);
     effective = pn_ssh_login_effective_host (&login, hostname);
     local     = hostname_is_local (effective);
-    display   = local ? g_get_host_name () : effective;
 
     period  = pn_auto_trigger_get_period (trigger);
     timeout = (period > 1u) ? period - 1u : 1u;
@@ -510,125 +588,44 @@ pn_net_io_trigger (PnAutoTrigger *trigger)
     if (local)
         success = sample_local (&raw, &error);
     else
-        success = sample_ssh (effective, &login, timeout, &raw, &errbuf, &error);
+        success = sample_ssh (effective, &login, timeout,
+                              &raw, &errbuf, &error);
 
-    if (success)
+    /* What ssh says tells more than its exit status, but only when it
+     * failed: it may also just remark on something. */
+    if (!success)
+    {
+        if (errbuf != NULL && *g_strchomp (errbuf) != '\0')
+            reason = errbuf;
+        else
+            reason = (error != NULL) ? error->message : "unknown error";
+    }
+    else
         success = pn_net_io_parse_net_dev (raw, interface,
-                                           &bytes_rx, &bytes_tx, &matched);
+                                           &now.bytes_rx, &now.bytes_tx,
+                                           &matched);
 
-    now_us = g_get_monotonic_time ();
+    now.time_us = g_get_monotonic_time ();
 
+    /* A sample that failed leaves the last good one in place. */
     g_mutex_lock (&self->mutex);
     have_prev = self->have_prev;
-    if (have_prev)
-    {
-        prev_rx = self->prev_bytes_rx;
-        prev_tx = self->prev_bytes_tx;
-        prev_us = self->prev_time_us;
-    }
+    prev      = self->prev;
     if (success)
     {
-        self->prev_bytes_rx = bytes_rx;
-        self->prev_bytes_tx = bytes_tx;
-        self->prev_time_us  = now_us;
-        self->have_prev     = TRUE;
+        self->prev      = now;
+        self->have_prev = TRUE;
     }
     g_mutex_unlock (&self->mutex);
 
-    msg = pn_message_new (node, NULL);
-    pn_message_set_string  (msg, "host",
-                            display);
-    pn_message_set_string  (msg, "interface",
-                            (matched != NULL) ? matched
-                                              : (interface != NULL ? interface : ""));
-    pn_message_set_boolean (msg, "success", success);
-
-    if (success && have_prev && now_us > prev_us)
-    {
-        gdouble elapsed_s;
-        guint64 delta_rx;
-        guint64 delta_tx;
-
-        elapsed_s = (gdouble) (now_us - prev_us) / 1.0e6;
-
-        /* /proc/net/dev's byte counters are 64-bit on every kernel
-         * the host is plausibly running, so wraparound is effectively
-         * impossible.  A negative delta therefore implies the remote
-         * machine rebooted or the interface was torn down and
-         * recreated between samples; clamp to zero rather than emit
-         * a garbage spike. */
-        delta_rx = (bytes_rx >= prev_rx) ? (bytes_rx - prev_rx) : 0;
-        delta_tx = (bytes_tx >= prev_tx) ? (bytes_tx - prev_tx) : 0;
-
-        rate_rx = (gdouble) delta_rx / elapsed_s / divisor;
-        rate_tx = (gdouble) delta_tx / elapsed_s / divisor;
-        rate_total = rate_rx + rate_tx;
-
-        pn_message_set_double (msg, "value", rate_total);
-        pn_message_set_double (msg, "rx",    rate_rx);
-        pn_message_set_double (msg, "tx",    rate_tx);
-        pn_message_set_string (msg, "unit",  unit_str);
-
-        {
-            const gchar *fmt = (unit == PN_NET_IO_UNIT_BYTE)
-                ? "Network I/O on %s [%s]: %.0f %s "
-                  "(rx %.0f, tx %.0f)."
-                : "Network I/O on %s [%s]: %.3f %s "
-                  "(rx %.3f, tx %.3f).";
-            gchar *summary = g_strdup_printf (
-                    fmt,
-                    display,
-                    (matched != NULL) ? matched : "all",
-                    rate_total, unit_str, rate_rx, rate_tx);
-            pn_message_set_string (msg, "output", summary);
-            g_free (summary);
-        }
-    }
-    else if (success && !have_prev)
-    {
-        pn_message_set_double (msg, "value", 0.0);
-        pn_message_set_double (msg, "rx",    0.0);
-        pn_message_set_double (msg, "tx",    0.0);
-        pn_message_set_string (msg, "unit",  unit_str);
-
-        {
-            gchar *summary = g_strdup_printf (
-                    "Network I/O on %s [%s]: warming up "
-                    "(next tick has the first delta).",
-                    display,
-                    (matched != NULL) ? matched : "all");
-            pn_message_set_string (msg, "output", summary);
-            g_free (summary);
-        }
-    }
-    else
-    {
-        const gchar *reason = NULL;
-        gchar       *summary;
-
-        if (errbuf != NULL && *errbuf != '\0')
-            reason = g_strchomp (errbuf);
-        else if (error != NULL)
-            reason = error->message;
-        else if (raw != NULL && matched == NULL && interface != NULL && *interface != '\0')
-            reason = "interface not present in /proc/net/dev";
-        else if (raw != NULL && matched == NULL)
-            reason = "no non-loopback interfaces in /proc/net/dev";
-
-        if (reason != NULL)
-            summary = g_strdup_printf (
-                    "Failed to read network I/O from %s: %s",
-                    display, reason);
-        else
-            summary = g_strdup_printf (
-                    "Failed to read network I/O from %s.",
-                    display);
-
-        pn_message_set_boolean (msg, "success", FALSE);
-        pn_message_set_string  (msg, "output",  summary);
-        g_free (summary);
-    }
-
+    /* Empty / "localhost" both resolve to the actual machine name on
+     * the wire and in the summary -- same convention as #PnLoad. */
+    msg = pn_net_io_sample_to_message (PN_NODE (self),
+                                       local ? g_get_host_name ()
+                                             : effective,
+                                       interface, matched, unit,
+                                       &now, have_prev ? &prev : NULL,
+                                       reason);
     pn_auto_trigger_emit_on_main (trigger, msg);
 
     g_clear_error (&error);

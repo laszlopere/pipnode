@@ -17,6 +17,7 @@
 #define PN_CPU_H
 
 #include "pn-auto-trigger.h"
+#include "pn-message.h"
 
 G_BEGIN_DECLS
 
@@ -51,6 +52,26 @@ G_BEGIN_DECLS
 G_DECLARE_FINAL_TYPE (PnCpu, pn_cpu, PN, CPU, PnAutoTrigger)
 
 PnCpu *pn_cpu_new (void);
+
+/* The cumulative counters of one row of /proc/stat, in jiffies. */
+typedef struct
+{
+    guint64 busy;
+    guint64 idle;      /* with iowait */
+    guint64 iowait;
+    guint64 total;
+} PnCpuSample;
+
+/* What the node sends for one sample; not static only for the unit tests. */
+PnMessage *
+pn_cpu_sample_to_message (
+        PnNode            *node,
+        const gchar       *host,
+        const gchar       *core,
+        const gchar       *matched,
+        const PnCpuSample *now,
+        const PnCpuSample *prev,
+        const gchar       *error);
 
 G_END_DECLS
 

@@ -17,6 +17,7 @@
 #define PN_DISK_IO_H
 
 #include "pn-auto-trigger.h"
+#include "pn-message.h"
 
 G_BEGIN_DECLS
 
@@ -78,6 +79,26 @@ GType pn_disk_io_unit_get_type (void) G_GNUC_CONST;
 G_DECLARE_FINAL_TYPE (PnDiskIo, pn_disk_io, PN, DISK_IO, PnAutoTrigger)
 
 PnDiskIo *pn_disk_io_new (void);
+
+/* The cumulative counters of /proc/diskstats at one time. */
+typedef struct
+{
+    guint64 sectors_read;       /* of 512 bytes */
+    guint64 sectors_written;
+    gint64  time_us;            /* monotonic */
+} PnDiskIoSample;
+
+/* What the node sends for one sample; not static only for the unit tests. */
+PnMessage *
+pn_disk_io_sample_to_message (
+        PnNode               *node,
+        const gchar          *host,
+        const gchar          *device,
+        const gchar          *matched,
+        PnDiskIoUnit          unit,
+        const PnDiskIoSample *now,
+        const PnDiskIoSample *prev,
+        const gchar          *error);
 
 G_END_DECLS
 

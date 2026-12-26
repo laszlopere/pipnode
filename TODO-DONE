@@ -5082,3 +5082,45 @@
     [x] 111.1.  Use pn_node_invoke_on_main in all six places, as the automatic
                nodes do, and test that the worker leaves the work to the main
                thread, without a real device.
+
+[x] 104. Bundled plugins: wrong target host, an open receiver, image errors, and
+         hardly any test of what the nodes do. From the unit test review of
+         2026-12-24.
+    [x] 104.1.  Shell nodes run on the local machine when only the SSH Login
+               credential names a host and the node's own host is empty. The
+               dialog shows the credential's host, and the host monitoring
+               nodes do use it (pn_ssh_login_effective_host). Until fixed,
+               fill in the host of every remote shell node.
+    [x] 104.2.  The HTTPS receiver accepts requests from anyone when a user name
+               but no password is set, without a warning.
+    [x] 104.3.  Deeply nested JSON sent to the HTTPS receiver crashes the
+               process (100,000 levels). Limit the depth and the body size,
+               which may be 64 MB today. A body of {"data": [1,2]} is
+               accepted but its content is lost.
+    [x] 104.4.  Unsharp Mask reads the blurred image with the row size of the
+               source: wrong picture and invalid memory reads after a Crop.
+    [x] 104.5.  Rotate adds a row or column at right angles: 640x480 by 90
+               degrees gives 481x640.
+    [x] 104.6.  The remote script of the temperature and ambient nodes is not
+               quoted for ssh; it runs by luck, and the remote environment
+               gets into its output.
+    [x] 104.7.  tmux monitor sends the whole pane again when the last line grew,
+               which is what typing does.
+    [x] 104.8.  Disk I/O "all" counts dm-* and md* devices on top of the disks
+               below them, about 3 times the real figure.
+    [x] 104.9.  CPU reports a failure without a reason when the counters were
+               reset or did not advance.
+    [x] 104.10. One unit test for all 55 image filters, looping over the
+               registered types: tiny sizes, with and without alpha, padded
+               rows, properties at their limits; the source unchanged, the
+               file name kept, exact values for the simple filters.
+    [x] 104.11. Unit tests of the shell nodes: local or remote, quoting of the
+               remote command, tmux differences.
+    [x] 104.12. Unit tests of the HTTPS tunnel: login, partial login, empty,
+               cut-off and deep bodies, sender to receiver round trip.
+    [x] 104.13. Unit tests of the host monitoring rates: split "sample, previous
+               sample, time -> message" out of each node; first sample,
+               counter reset, missing device.
+    [x] 104.14. Unit tests of the ping, dns and ollama reply parsers. Also check
+               host names that start with "-": they reach ping and dig as
+               options.

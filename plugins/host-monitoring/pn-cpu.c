@@ -63,14 +63,8 @@ struct _PnCpu
      * counted: they are already included in "user" / "nice" by
      * the kernel's accounting (see Documentation/filesystems/
      * proc.rst), and tools like top / htop follow the same rule. */
-    guint64  prev_busy;
-    guint64  prev_idle;
-    guint64  prev_total;
-    /* iowait split out separately so a downstream graph can show it
-     * as its own series; emitted on data.iowait. */
-    guint64  prev_iowait;
-    gint64   prev_time_us;
-    gboolean have_prev;
+    PnCpuSample prev;
+    gboolean    have_prev;
 
     /* Optional SSH Login credential (item 47.4): @auth_profile is the
      * picked profile id (main thread only); @ssh_login is the value
@@ -325,6 +319,100 @@ sample_ssh (
 }
 
 /* ------------------------------------------------------------------ */
+/*  Message                                                            */
+/* ------------------------------------------------------------------ */
+
+/* Counters only go down when they were reset, except for iowait, which the
+ * kernel may also correct.  Either way nothing is counted. */
+static gdouble
+counter_delta (guint64 now, guint64 prev)
+{
+    return now >= prev ? (gdouble) (now - prev) : 0.0;
+}
+
+/* The message for one sample, which the caller owns.  @core is what the
+ * node is set to measure and @matched what was found of it, NULL when
+ * nothing was; only with it is @now valid.  @prev is NULL when there is
+ * nothing to compare with yet.  @error tells why nothing could be read, NULL
+ * when something was. */
+PnMessage *
+pn_cpu_sample_to_message (
+        PnNode            *node,
+        const gchar       *host,
+        const gchar       *core,
+        const gchar       *matched,
+        const PnCpuSample *now,
+        const PnCpuSample *prev,
+        const gchar       *error)
+{
+    PnMessage   *msg    = pn_message_new (node, NULL);
+    const gchar *reason = NULL;
+    gchar       *output;
+
+    if (error != NULL)
+        reason = error;
+    else if (matched == NULL)
+        reason = (core != NULL && *core != '\0')
+                 ? "core not present in /proc/stat"
+                 : "no cpu row in /proc/stat";
+    else if (prev != NULL)
+    {
+        if (now->total < prev->total)
+            reason = "the counters were reset since the previous sample";
+        else if (now->total == prev->total)
+            reason = "the counters did not advance since the previous sample";
+    }
+
+    pn_message_set_string  (msg, "host", host);
+    pn_message_set_string  (msg, "core",
+                            matched != NULL ? matched
+                            : core != NULL ? core : "");
+    pn_message_set_boolean (msg, "success", reason == NULL);
+
+    if (reason != NULL)
+    {
+        output = g_strdup_printf ("Failed to read CPU from %s: %s",
+                                  host, reason);
+    }
+    else if (prev == NULL)
+    {
+        /* Zero, so that a graph has no gap. */
+        pn_message_set_double (msg, "value",  0.0);
+        pn_message_set_double (msg, "idle",   0.0);
+        pn_message_set_double (msg, "iowait", 0.0);
+        pn_message_set_string (msg, "unit",   "%");
+        output = g_strdup_printf ("CPU on %s [%s]: warming up "
+                                  "(next tick has the first delta).",
+                                  host, matched);
+    }
+    else
+    {
+        const gdouble delta_total = (gdouble) (now->total - prev->total);
+        const gdouble busy   = 100.0 * counter_delta (now->busy, prev->busy)
+                               / delta_total;
+        const gdouble idle   = 100.0 * counter_delta (now->idle, prev->idle)
+                               / delta_total;
+        const gdouble iowait = 100.0 * counter_delta (now->iowait,
+                                                      prev->iowait)
+                               / delta_total;
+
+        /* The time that passed is the one the kernel counted, so the clock
+         * of this machine does not matter. */
+        pn_message_set_double (msg, "value",  busy);
+        pn_message_set_double (msg, "idle",   idle);
+        pn_message_set_double (msg, "iowait", iowait);
+        pn_message_set_string (msg, "unit",   "%");
+        output = g_strdup_printf ("CPU on %s [%s]: %.1f%% busy "
+                                  "(idle %.1f%%, iowait %.1f%%).",
+                                  host, matched, busy, idle, iowait);
+    }
+
+    pn_message_set_string (msg, "output", output);
+    g_free (output);
+    return msg;
+}
+
+/* ------------------------------------------------------------------ */
 /*  Trigger                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -332,31 +420,23 @@ static void
 pn_cpu_trigger (PnAutoTrigger *trigger)
 {
     PnCpu       *self     = PN_CPU (trigger);
-    PnNode      *node     = PN_NODE (self);
     gchar       *hostname = cpu_dup_hostname_locked (self);
-    gchar       *core     = cpu_dup_core_locked     (self);
+    gchar       *core     = cpu_dup_core_locked (self);
     gchar       *raw      = NULL;
     gchar       *errbuf   = NULL;
     gchar       *matched  = NULL;
     GError      *error    = NULL;
-    PnMessage   *msg;
-    gboolean     success  = FALSE;
+    const gchar *reason   = NULL;
     const gchar *effective;
+    gboolean     success;
     gboolean     local;
-    /* Empty / "localhost" both resolve to the actual machine name on
-     * the wire and in the summary -- same convention as #PnLoad. */
-    const gchar *display;
     guint        period;
     guint        timeout;
-    guint64      busy = 0, idle = 0, iowait = 0, total = 0;
-    gint64       now_us;
-    gdouble      pct_busy   = 0.0;
-    gdouble      pct_idle   = 0.0;
-    gdouble      pct_iowait = 0.0;
-    gboolean     have_prev = FALSE;
-    guint64      prev_busy = 0, prev_idle = 0, prev_total = 0, prev_iowait = 0;
-    gint64       prev_us = 0;
-    PnSshLogin   login   = { 0 };
+    PnCpuSample  now      = { 0 };
+    PnCpuSample  prev     = { 0 };
+    gboolean     have_prev;
+    PnSshLogin   login    = { 0 };
+    PnMessage   *msg;
 
     /* Resolve the SSH-Login snapshot up front: a profile carrying its own
      * host pins WHERE we sample (mirroring pn_ssh_build_argv), so a node
@@ -365,7 +445,6 @@ pn_cpu_trigger (PnAutoTrigger *trigger)
     pn_ssh_login_dup_locked (&self->mutex, &self->ssh_login, &login);
     effective = pn_ssh_login_effective_host (&login, hostname);
     local     = hostname_is_local (effective);
-    display   = local ? g_get_host_name () : effective;
 
     period  = pn_auto_trigger_get_period (trigger);
     timeout = (period > 1u) ? period - 1u : 1u;
@@ -373,127 +452,42 @@ pn_cpu_trigger (PnAutoTrigger *trigger)
     if (local)
         success = sample_local (&raw, &error);
     else
-        success = sample_ssh (effective, &login, timeout, &raw, &errbuf, &error);
+        success = sample_ssh (effective, &login, timeout,
+                              &raw, &errbuf, &error);
 
-    if (success)
+    /* What ssh says tells more than its exit status, but only when it
+     * failed: it may also just remark on something. */
+    if (!success)
+    {
+        if (errbuf != NULL && *g_strchomp (errbuf) != '\0')
+            reason = errbuf;
+        else
+            reason = (error != NULL) ? error->message : "unknown error";
+    }
+    else
         success = pn_cpu_parse_proc_stat (raw, core,
-                                          &busy, &idle, &iowait, &total, &matched);
+                                          &now.busy, &now.idle, &now.iowait,
+                                          &now.total, &matched);
 
-    now_us = g_get_monotonic_time ();
-
+    /* A sample that failed leaves the last good one in place. */
     g_mutex_lock (&self->mutex);
     have_prev = self->have_prev;
-    if (have_prev)
-    {
-        prev_busy   = self->prev_busy;
-        prev_idle   = self->prev_idle;
-        prev_total  = self->prev_total;
-        prev_iowait = self->prev_iowait;
-        prev_us     = self->prev_time_us;
-    }
+    prev      = self->prev;
     if (success)
     {
-        self->prev_busy    = busy;
-        self->prev_idle    = idle;
-        self->prev_total   = total;
-        self->prev_iowait  = iowait;
-        self->prev_time_us = now_us;
-        self->have_prev    = TRUE;
+        self->prev      = now;
+        self->have_prev = TRUE;
     }
     g_mutex_unlock (&self->mutex);
 
-    msg = pn_message_new (node, NULL);
-    pn_message_set_string  (msg, "host",
-                            display);
-    pn_message_set_string  (msg, "core",
-                            (matched != NULL) ? matched
-                                              : (core != NULL ? core : ""));
-    pn_message_set_boolean (msg, "success", success);
-
-    if (success && have_prev && total > prev_total)
-    {
-        guint64 delta_busy   = (busy   >= prev_busy)   ? (busy   - prev_busy)   : 0;
-        guint64 delta_idle   = (idle   >= prev_idle)   ? (idle   - prev_idle)   : 0;
-        guint64 delta_iowait = (iowait >= prev_iowait) ? (iowait - prev_iowait) : 0;
-        guint64 delta_total  = total - prev_total;
-
-        pct_busy   = 100.0 * (gdouble) delta_busy   / (gdouble) delta_total;
-        pct_idle   = 100.0 * (gdouble) delta_idle   / (gdouble) delta_total;
-        pct_iowait = 100.0 * (gdouble) delta_iowait / (gdouble) delta_total;
-
-        pn_message_set_double (msg, "value",  pct_busy);
-        pn_message_set_double (msg, "idle",   pct_idle);
-        pn_message_set_double (msg, "iowait", pct_iowait);
-        pn_message_set_string (msg, "unit",   "%");
-
-        (void) prev_us;  /* prev_us is staged for future use; the
-                          * delta is anchored on the kernel's own
-                          * jiffy counters rather than wall clock so
-                          * the per-tick math is intentionally
-                          * independent of monotonic time. */
-
-        {
-            gchar *summary = g_strdup_printf (
-                    "CPU on %s [%s]: %.1f%% busy "
-                    "(idle %.1f%%, iowait %.1f%%).",
-                    display,
-                    (matched != NULL) ? matched : "cpu",
-                    pct_busy, pct_idle, pct_iowait);
-            pn_message_set_string (msg, "output", summary);
-            g_free (summary);
-        }
-    }
-    else if (success && !have_prev)
-    {
-        pn_message_set_double (msg, "value",  0.0);
-        pn_message_set_double (msg, "idle",   0.0);
-        pn_message_set_double (msg, "iowait", 0.0);
-        pn_message_set_string (msg, "unit",   "%");
-
-        {
-            gchar *summary = g_strdup_printf (
-                    "CPU on %s [%s]: warming up "
-                    "(next tick has the first delta).",
-                    display,
-                    (matched != NULL) ? matched : "cpu");
-            pn_message_set_string (msg, "output", summary);
-            g_free (summary);
-        }
-    }
-    else
-    {
-        const gchar *reason = NULL;
-        gchar       *summary;
-
-        /* Read without a problem, but there is no difference to take a
-         * percentage of.  What ssh may have said is not the reason. */
-        if (success && total < prev_total)
-            reason = "the counters were reset since the previous sample";
-        else if (success)
-            reason = "the counters did not advance since the previous sample";
-        else if (errbuf != NULL && *errbuf != '\0')
-            reason = g_strchomp (errbuf);
-        else if (error != NULL)
-            reason = error->message;
-        else if (raw != NULL && matched == NULL && core != NULL && *core != '\0')
-            reason = "core not present in /proc/stat";
-        else if (raw != NULL && matched == NULL)
-            reason = "no cpu row in /proc/stat";
-
-        if (reason != NULL)
-            summary = g_strdup_printf (
-                    "Failed to read CPU from %s: %s",
-                    display, reason);
-        else
-            summary = g_strdup_printf (
-                    "Failed to read CPU from %s.",
-                    display);
-
-        pn_message_set_boolean (msg, "success", FALSE);
-        pn_message_set_string  (msg, "output",  summary);
-        g_free (summary);
-    }
-
+    /* Empty / "localhost" both resolve to the actual machine name on
+     * the wire and in the summary -- same convention as #PnLoad. */
+    msg = pn_cpu_sample_to_message (PN_NODE (self),
+                                    local ? g_get_host_name ()
+                                          : effective,
+                                    core, matched,
+                                    &now, have_prev ? &prev : NULL,
+                                    reason);
     pn_auto_trigger_emit_on_main (trigger, msg);
 
     g_clear_error (&error);

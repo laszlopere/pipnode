@@ -134,6 +134,7 @@ check_PROGRAMS = \
 	test-pn-tts \
 	test-pn-net-io \
 	test-pn-disk-io \
+	test-pn-host-rates \
 	test-pn-var-store \
 	test-pn-expr-parser \
 	test-pn-json-path \
@@ -431,6 +432,10 @@ test_pn_net_io_SOURCES        = test-pn-net-io.c        pntest.c pntest.h \
 	$(top_srcdir)/plugins/host-monitoring/pn-net-io.c
 test_pn_disk_io_SOURCES       = test-pn-disk-io.c        pntest.c pntest.h \
 	$(top_srcdir)/plugins/host-monitoring/pn-disk-io.c
+test_pn_host_rates_SOURCES    = test-pn-host-rates.c     pntest.c pntest.h \
+	$(top_srcdir)/plugins/host-monitoring/pn-cpu.c \
+	$(top_srcdir)/plugins/host-monitoring/pn-disk-io.c \
+	$(top_srcdir)/plugins/host-monitoring/pn-net-io.c
 test_pn_var_store_SOURCES     = test-pn-var-store.c     pntest.c pntest.h
 test_pn_expr_parser_SOURCES   = test-pn-expr-parser.c   pntest.c pntest.h
 test_pn_json_path_SOURCES     = test-pn-json-path.c     pntest.c pntest.h
