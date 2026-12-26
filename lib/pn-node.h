@@ -656,6 +656,15 @@ const gchar    *pn_node_get_icon       (PnNode *self);
 void            pn_node_set_icon       (PnNode *self, const gchar *icon);
 
 const PnPoint  *pn_node_get_position   (PnNode *self);
+
+/**
+ * pn_node_set_position:
+ * @self: the node
+ * @position: the new place on the worksheet
+ *
+ * Moves the node.  When a coordinate is NaN or infinite, the node keeps
+ * its old position.
+ */
 void            pn_node_set_position   (PnNode *self, const PnPoint *position);
 
 gboolean        pn_node_get_has_input  (PnNode *self);

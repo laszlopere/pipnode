@@ -69,9 +69,9 @@ session-only (not serialized).
 
 | Method | Signature | Notes |
 |--------|-----------|-------|
-| `AddNodeReturningUuid` | `(s type, d x, d y) → (s uuid)` | `type` is the GType name, e.g. `PnKnob`. The node goes on the active sheet; `SelectSheet` first for another one. |
+| `AddNodeReturningUuid` | `(s type, d x, d y) → (s uuid)` | `type` is the GType name, e.g. `PnKnob`. The node goes on the active sheet; `SelectSheet` first for another one. Non-finite coordinate → `BadPropertyValue`. |
 | `DeleteNode` | `(s uuid)` | Also drops every wire touching the node. |
-| `MoveNode` | `(s uuid, d x, d y)` | |
+| `MoveNode` | `(s uuid, d x, d y)` | Non-finite coordinate → `BadPropertyValue`. |
 | `RenameNode` | `(s uuid, s name)` | |
 | `SetNodeInputCount` | `(s uuid, i count)` | Multi-input nodes (Calculator, …). `count < 1` → `BadPropertyValue`. Nodes with an `inputs` property (Calculator 2, Figure) are resized through it, so the count is saved; out of the property's range → `BadPropertyValue`. |
 | `SetNodeInputName` | `(s uuid, i index, s name)` | `index` outside `[0,count)` → `BadPropertyValue`. |

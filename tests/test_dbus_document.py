@@ -146,6 +146,33 @@ def check_added_nodes(bus, sheet: str) -> None:
         fail(f"sheet {sheet!r} does not hold just the two nodes added to it")
 
 
+def check_not_finite_positions(bus, path: str) -> None:
+    """NaN and infinity are refused as coordinates, change nothing, and
+    leave a document that can be saved and opened again."""
+    bad = ERR + "BadPropertyValue"
+    ed(bus, "New")
+    node = add_node(bus, "PnKnob", 100.0, 120.0)
+
+    for number in (float("nan"), float("inf"), float("-inf")):
+        for x, y in ((number, 5.0), (5.0, number)):
+            expect(bus, WS_IFACE, "MoveNode",
+                   GLib.Variant("(sdd)", (node, x, y)), None, bad)
+            expect(bus, WS_IFACE, "AddNode",
+                   GLib.Variant("(sdd)", ("PnDebug", x, y)), "(i)", bad)
+            expect(bus, WS_IFACE, "AddNodeReturningUuid",
+                   GLib.Variant("(sdd)", ("PnDebug", x, y)), "(s)", bad)
+    if node_count(bus) != 1:
+        fail("a refused AddNode still added a node")
+
+    ed(bus, "SaveAs", GLib.Variant("(s)", (path,)))
+    ed(bus, "New")
+    ed(bus, "Open", GLib.Variant("(s)", (path,)))
+    info = ws(bus, "GetNodeByUuid",
+              GLib.Variant("(s)", (node,)), "(sssddbb)").unpack()
+    if info[3:5] != (100.0, 120.0):
+        fail(f"the refused moves left the node at {info[3:5]}")
+
+
 def node_count(bus) -> int:
     return ws(bus, "GetNodeCount", None, "(u)").unpack()[0]
 
@@ -345,6 +372,8 @@ def run_test() -> None:
         expect(bus, ED_IFACE, "Open",
                GLib.Variant("(s)", (os.path.join(tmpdir, "missing.json"),)),
                None, ERR + "Failed")
+
+        check_not_finite_positions(bus, os.path.join(tmpdir, "finite.json"))
 
         # A node is added to the active sheet: a second one, and the
         # default one after a rename, when no sheet has its old name.

@@ -184,9 +184,9 @@ which makes it useless across a multi-step edit.
 
 | Method | Signature | Notes |
 |--------|-----------|-------|
-| `AddNodeReturningUuid` | `(s type, d x, d y) → (s uuid)` | `type` is the GType name, e.g. `PnKnob`. `UnknownNodeType` if unknown. The node goes on the active sheet (`GetActiveSheet`); to add it to another one, call `SelectSheet` first. |
+| `AddNodeReturningUuid` | `(s type, d x, d y) → (s uuid)` | `type` is the GType name, e.g. `PnKnob`. `UnknownNodeType` if unknown. The node goes on the active sheet (`GetActiveSheet`); to add it to another one, call `SelectSheet` first. A coordinate that is NaN or infinite → `BadPropertyValue`. |
 | `DeleteNode` | `(s uuid)` | Also drops every wire touching the node. |
-| `MoveNode` | `(s uuid, d x, d y)` | |
+| `MoveNode` | `(s uuid, d x, d y)` | A coordinate that is NaN or infinite → `BadPropertyValue`. |
 | `RenameNode` | `(s uuid, s name)` | |
 | `SetNodeInputCount` | `(s uuid, i count)` | For multi-input nodes (Calculator, etc.). `count < 1` → `BadPropertyValue`. A node whose count is a property (Calculator 2's and Figure's `inputs`) is resized **through that property**, so the saved count follows; a count outside the property's range → `BadPropertyValue`. |
 | `SetNodeInputName` | `(s uuid, i index, s name)` | `index` outside `[0, count)` → `BadPropertyValue`. |

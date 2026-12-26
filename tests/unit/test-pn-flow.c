@@ -111,6 +111,115 @@ test_position_change_marks_dirty (void)
     g_object_unref (flow);
 }
 
+/* JSON has no NaN and no infinity, so one in a coordinate would make the
+ * saved document unreadable.  Neither the node nor the layouts take them,
+ * not even together with a coordinate that is good. */
+static void
+test_position_not_finite (void)
+{
+    static const gdouble bad[] = { NAN, INFINITY, -INFINITY };
+    PnNode      *node;
+    PnFlow      *flow = make_clean_flow (&node);
+    PnPoint      p    = { 12.0, 34.0 };
+    const gchar *uuid = pn_node_get_uuid (node);
+    gchar       *copy;
+    gchar       *text;
+    GError      *error = NULL;
+    gdouble      x, y, w, h;
+    guint        i;
+
+    pn_node_set_position (node, &p);
+    pn_flow_set_panel_position   (flow, uuid, 1.0, 2.0);
+    pn_flow_set_desktop_position (flow, uuid, 3.0, 4.0);
+    pn_flow_set_desktop_size     (flow, uuid, 300.0, 200.0);
+    pn_flow_set_modified (flow, FALSE);
+
+    for (i = 0; i < G_N_ELEMENTS (bad); i++)
+    {
+        PnPoint bad_x = { bad[i], 5.0 };
+        PnPoint bad_y = { 5.0, bad[i] };
+
+        pn_node_set_position (node, &bad_x);
+        pn_node_set_position (node, &bad_y);
+        pn_flow_set_panel_position   (flow, uuid, bad[i], 5.0);
+        pn_flow_set_panel_position   (flow, uuid, 5.0, bad[i]);
+        pn_flow_set_desktop_position (flow, uuid, bad[i], 5.0);
+        pn_flow_set_desktop_position (flow, uuid, 5.0, bad[i]);
+        pn_flow_set_desktop_size     (flow, uuid, bad[i], 5.0);
+        pn_flow_set_desktop_size     (flow, uuid, 5.0, bad[i]);
+        /* One that has no placement yet gets none. */
+        pn_flow_set_panel_position   (flow, "other", bad[i], 5.0);
+        pn_flow_set_desktop_size     (flow, "other", 5.0, bad[i]);
+    }
+    PN_CHECK_FALSE (pn_flow_is_modified (flow));
+    PN_CHECK_FALSE (pn_flow_get_panel_position (flow, "other", NULL, NULL));
+    PN_CHECK_FALSE (pn_flow_get_desktop_position (flow, "other", NULL, NULL));
+
+    copy = g_strdup (uuid);
+    text = pn_flow_to_string (flow);
+    g_object_unref (flow);
+
+    flow = pn_flow_new ();
+    PN_CHECK (pn_flow_load_from_data (flow, text, &error));
+    PN_CHECK (error == NULL);
+    g_clear_error (&error);
+    PN_CHECK (pn_flow_get_load_problems (flow)[0] == NULL);
+
+    PN_CHECK_CMPINT (pn_node_store_get_length (pn_flow_get_nodes (flow)),
+                     ==, 1);
+    node = pn_node_store_get_node (pn_flow_get_nodes (flow), 0);
+    if (node != NULL)
+    {
+        PN_CHECK (pn_node_get_position (node)->x == 12.0);
+        PN_CHECK (pn_node_get_position (node)->y == 34.0);
+    }
+    PN_CHECK (pn_flow_get_panel_position (flow, copy, &x, &y)
+              && x == 1.0 && y == 2.0);
+    PN_CHECK (pn_flow_get_desktop_position (flow, copy, &x, &y)
+              && x == 3.0 && y == 4.0);
+    PN_CHECK (pn_flow_get_desktop_size (flow, copy, &w, &h)
+              && w == 300.0 && h == 200.0);
+
+    g_free (copy);
+    g_free (text);
+    g_object_unref (flow);
+}
+
+/* A number too large for a double is read as infinity by the JSON parser:
+ * the coordinate is dropped and reported, and the document can be saved
+ * and loaded again. */
+static void
+test_position_overflow_in_file (void)
+{
+    static const gchar *document =
+        "{ \"format\": \"pipnode\", \"version\": 1, \"nodes\": ["
+        "  { \"type\": \"PnInject\", \"name\": \"A\", \"uuid\": \"u-1\","
+        "    \"position\": { \"x\": 1e999, \"y\": 7.0 } } ],"
+        "  \"connections\": [],"
+        "  \"panel_layout\":   { \"u-1\": { \"x\": 1e999, \"y\": 1.0 } },"
+        "  \"desktop_layout\": { \"u-1\": { \"x\": 1.0, \"y\": 2.0,"
+        "                                 \"w\": 1e999, \"h\": 50.0 } } }";
+    PnFlow *flow  = pn_flow_new ();
+    GError *error = NULL;
+    gchar  *text;
+
+    PN_CHECK (pn_flow_load_from_data (flow, document, &error));
+    PN_CHECK (error == NULL);
+    g_clear_error (&error);
+    PN_CHECK_CMPINT (g_strv_length (
+            (gchar **) pn_flow_get_load_problems (flow)), ==, 3);
+    PN_CHECK_FALSE (pn_flow_get_panel_position (flow, "u-1", NULL, NULL));
+    PN_CHECK_FALSE (pn_flow_get_desktop_position (flow, "u-1", NULL, NULL));
+
+    text = pn_flow_to_string (flow);
+    PN_CHECK (pn_flow_load_from_data (flow, text, &error));
+    PN_CHECK (error == NULL);
+    g_clear_error (&error);
+
+    g_free (text);
+    g_object_unref (flow);
+}
+
 static void
 test_disabled_change_marks_dirty (void)
 {
@@ -2799,6 +2908,8 @@ main (int argc, char **argv)
     pn_test_add ("cosmetic_stays_clean",  test_cosmetic_change_stays_clean);
     pn_test_add ("name_marks_dirty",      test_name_change_marks_dirty);
     pn_test_add ("position_marks_dirty",  test_position_change_marks_dirty);
+    pn_test_add ("position_not_finite",   test_position_not_finite);
+    pn_test_add ("position_overflow",     test_position_overflow_in_file);
     pn_test_add ("disabled_marks_dirty",  test_disabled_change_marks_dirty);
     pn_test_add ("subclass_marks_dirty",  test_subclass_property_marks_dirty);
     pn_test_add ("global_roundtrip",      test_global_typed_roundtrip);

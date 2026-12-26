@@ -276,6 +276,7 @@ gboolean     pn_flow_get_panel_position (PnFlow      *self,
  * the stored value actually changes (so re-clicking a widget without
  * moving it leaves the document clean).  Emits #PnFlow::panel-layout-changed
  * on a real change so the headless engine can re-publish the panel layout.
+ * NaN and infinity are ignored.
  */
 void         pn_flow_set_panel_position (PnFlow      *self,
                                          const gchar *uuid,
@@ -355,6 +356,7 @@ gboolean     pn_flow_get_desktop_position (PnFlow      *self,
  * the stored value actually changes (so re-clicking a widget without
  * moving it leaves the document clean).  Emits
  * #PnFlow::desktop-layout-changed on a real change.
+ * NaN and infinity are ignored.
  */
 void         pn_flow_set_desktop_position (PnFlow      *self,
                                            const gchar *uuid,
@@ -404,6 +406,7 @@ gboolean     pn_flow_get_desktop_size (PnFlow      *self,
  * Stores @uuid's desktop-widget size, marking the flow modified and
  * emitting #PnFlow::desktop-layout-changed on a real change.  Creates the
  * layout entry when the widget is resized before it is ever dragged.
+ * NaN and infinity are ignored.
  */
 void         pn_flow_set_desktop_size (PnFlow      *self,
                                        const gchar *uuid,

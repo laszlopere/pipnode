@@ -23,6 +23,8 @@
 #include "pn-subst.h"
 #include "pn-flow.h"
 
+#include <math.h>
+
 /* ------------------------------------------------------------------ */
 /*  PnPoint                                                            */
 /* ------------------------------------------------------------------ */
@@ -1379,6 +1381,11 @@ pn_node_set_position (
 
     g_return_if_fail (PN_IS_NODE (self));
     g_return_if_fail (position != NULL);
+
+    /* JSON has no NaN and no infinity: a document saved with one could not
+     * be loaded again. */
+    if (!isfinite (position->x) || !isfinite (position->y))
+        return;
 
     priv = pn_node_get_instance_private (self);
     if (priv->position.x == position->x && priv->position.y == position->y)

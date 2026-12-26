@@ -1015,14 +1015,30 @@ out:
     g_array_free (values, TRUE);
 }
 
+/** Whether (@x,@y) is a place a node can have.  If not, the invocation is
+ *  completed with a BadPropertyValue error. */
+static gboolean
+worksheet_check_position (GDBusMethodInvocation *invocation,
+                          gdouble x, gdouble y)
+{
+    if (isfinite (x) && isfinite (y))
+        return TRUE;
+
+    g_dbus_method_invocation_return_error (
+            invocation, PN_WORKSHEET_ERROR,
+            PN_WORKSHEET_ERROR_BAD_PROPERTY_VALUE,
+            "Node coordinates must be finite numbers");
+    return FALSE;
+}
+
 /** Shared by AddNode (index form) and AddNodeReturningUuid (TODO #40.4):
  *  create a node of @type_name, place it at (@x,@y) on the sheet that
  *  @worksheet shows, and add it to the active flow via the same path a
  *  palette drop takes, so every view stays in sync.  On success the
  *  node is owned by the flow/store and a borrowed pointer is returned
  *  (still alive); on failure the invocation is completed with an
- *  UnknownNodeType / Failed error and %NULL is returned, so the caller
- *  need only `if (!node) return;`. */
+ *  UnknownNodeType / BadPropertyValue / Failed error and %NULL is
+ *  returned, so the caller need only `if (!node) return;`. */
 static PnNode *
 worksheet_add_node (GDBusMethodInvocation *invocation,
                     PnWorksheet *worksheet,
@@ -1042,6 +1058,9 @@ worksheet_add_node (GDBusMethodInvocation *invocation,
                 "Unknown node type '%s'", type_name);
         return NULL;
     }
+
+    if (!worksheet_check_position (invocation, x, y))
+        return NULL;
 
     node = pn_node_factory_create_for_type (
             pn_node_factory_get_default (), type);
@@ -1726,6 +1745,9 @@ handle_worksheet_method_call (
                     "No node with uuid '%s'", uuid ? uuid : "");
             return;
         }
+
+        if (!worksheet_check_position (invocation, x, y))
+            return;
 
         pos.x = x;
         pos.y = y;

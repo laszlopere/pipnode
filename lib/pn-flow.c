@@ -621,7 +621,9 @@ layout_get_position (GHashTable  *layout,
 
 /* Store @uuid at (@x, @y).  Returns whether that actually changed
  * anything, so the caller only signals and dirties the document on a real
- * move (re-clicking a widget without moving it leaves the file clean). */
+ * move (re-clicking a widget without moving it leaves the file clean).
+ * NaN and infinity change nothing: JSON has neither, and a document saved
+ * with one could not be loaded again. */
 static gboolean
 layout_set_position (GHashTable  *layout,
                      const gchar *uuid,
@@ -629,6 +631,9 @@ layout_set_position (GHashTable  *layout,
                      gdouble      y)
 {
     PnLayoutPos *pos = g_hash_table_lookup (layout, uuid);
+
+    if (!isfinite (x) || !isfinite (y))
+        return FALSE;
 
     if (pos != NULL && pos->x == x && pos->y == y)
         return FALSE;
@@ -667,7 +672,8 @@ layout_get_size (GHashTable  *layout,
 /* Store @uuid's widget size, creating the entry (at the origin) when the
  * widget has been resized before it was ever moved.  Returns whether that
  * changed anything, so a resize that ended where it began leaves the
- * document clean, exactly like layout_set_position. */
+ * document clean, exactly like layout_set_position, and refuses NaN and
+ * infinity like it. */
 static gboolean
 layout_set_size (GHashTable  *layout,
                  const gchar *uuid,
@@ -675,6 +681,9 @@ layout_set_size (GHashTable  *layout,
                  gdouble      h)
 {
     PnLayoutPos *pos = g_hash_table_lookup (layout, uuid);
+
+    if (!isfinite (w) || !isfinite (h))
+        return FALSE;
 
     if (pos != NULL && pos->w == w && pos->h == h)
         return FALSE;
@@ -1614,8 +1623,9 @@ json_to_double (JsonNode *json, gdouble *out)
         type != G_TYPE_BOOLEAN)
         return FALSE;
 
+    /* The parser reads a number too large for a double as infinity. */
     *out = json_node_get_double (json);
-    return TRUE;
+    return isfinite (*out);
 }
 
 /** Read a boolean: true or false, also as a string, or the number 0 or 1. */

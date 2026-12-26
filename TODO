@@ -1443,17 +1443,6 @@
                nodes do, and test that the worker leaves the work to the main
                thread, without a real device.
 
-[ ] 115. A node position of NaN or infinity is saved as something the loader
-         cannot parse, so the file does not open again. MoveNode, AddNode and
-         AddNodeReturningUuid over D-Bus take such numbers unchecked. Seen in
-         the code only, not yet in a run.
-    [ ] 115.1.  Refuse them over D-Bus with BadPropertyValue, as
-               SetControlValue does, and keep the old position when
-               pn_node_set_position gets one. Check the positions and sizes
-               of the panel and desktop layouts as well.
-    [ ] 115.2.  Test both: the D-Bus error, and that the document can be
-               loaded again.
-
 [ ] 116. A malformed part of a credentials file that is valid JSON otherwise is
          dropped without a report, and the next edit of a profile saves the
          file without it: a profile that is not an object, "fields" that is
