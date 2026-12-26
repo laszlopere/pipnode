@@ -930,11 +930,7 @@ emit_message_on_main (PnMeshtastic *self, PnMessage *message)
     PnEmitClosure *c = g_new0 (PnEmitClosure, 1);
     c->node    = g_object_ref (PN_NODE (self));
     c->message = message;  /* transfer */
-    g_main_context_invoke_full (NULL,
-                                G_PRIORITY_DEFAULT,
-                                emit_on_main_trampoline,
-                                c,
-                                emit_closure_free);
+    pn_node_invoke_on_main (emit_on_main_trampoline, c, emit_closure_free);
 }
 
 typedef struct
@@ -976,11 +972,8 @@ clear_device_on_main (PnMeshtastic *self)
     PnClearDeviceClosure *c = g_new0 (PnClearDeviceClosure, 1);
     c->self = g_object_ref (self);
     c->path = g_strdup (self->device != NULL ? self->device : "");
-    g_main_context_invoke_full (NULL,
-                                G_PRIORITY_DEFAULT,
-                                clear_device_trampoline,
-                                c,
-                                clear_device_closure_free);
+    pn_node_invoke_on_main (clear_device_trampoline, c,
+                            clear_device_closure_free);
 }
 
 typedef struct
@@ -1009,22 +1002,17 @@ busy_closure_free (gpointer data)
     g_free (c);
 }
 
-/** Toggle the `busy` notification flag from any thread.  When called
- *  on the main thread the change runs synchronously inline (g_main_
- *  context_invoke's documented short-circuit); from the worker
- *  thread it dispatches through the default main context so the
- *  dialog's notify handler always runs in the GTK thread. */
+/** Toggle the `busy` notification flag from any thread.  Inside the
+ *  main loop the change is made at once; from the worker thread, or
+ *  while no main loop runs, it is queued, so the dialog's notify
+ *  handler always runs in the GTK thread. */
 static void
 set_busy_on_main (PnMeshtastic *self, gboolean value)
 {
     PnBusyClosure *c = g_new0 (PnBusyClosure, 1);
     c->self  = g_object_ref (self);
     c->value = value;
-    g_main_context_invoke_full (NULL,
-                                G_PRIORITY_DEFAULT,
-                                set_busy_trampoline,
-                                c,
-                                busy_closure_free);
+    pn_node_invoke_on_main (set_busy_trampoline, c, busy_closure_free);
 }
 
 typedef struct
@@ -1063,11 +1051,7 @@ set_hw_model_on_main (PnMeshtastic *self, guint32 value)
     PnHwModelClosure *c = g_new0 (PnHwModelClosure, 1);
     c->self  = g_object_ref (self);
     c->value = value;
-    g_main_context_invoke_full (NULL,
-                                G_PRIORITY_DEFAULT,
-                                set_hw_model_trampoline,
-                                c,
-                                hw_model_closure_free);
+    pn_node_invoke_on_main (set_hw_model_trampoline, c, hw_model_closure_free);
 }
 
 typedef struct
@@ -1110,11 +1094,8 @@ set_last_busy_path_on_main (PnMeshtastic *self, const gchar *path)
     PnLastBusyPathClosure *c = g_new0 (PnLastBusyPathClosure, 1);
     c->self  = g_object_ref (self);
     c->value = path != NULL ? g_strdup (path) : NULL;
-    g_main_context_invoke_full (NULL,
-                                G_PRIORITY_DEFAULT,
-                                set_last_busy_path_trampoline,
-                                c,
-                                last_busy_path_closure_free);
+    pn_node_invoke_on_main (set_last_busy_path_trampoline, c,
+                            last_busy_path_closure_free);
 }
 
 typedef struct
@@ -1162,11 +1143,8 @@ set_last_error_on_main (PnMeshtastic *self, const gchar *reason)
     PnLastErrorClosure *c = g_new0 (PnLastErrorClosure, 1);
     c->self  = g_object_ref (self);
     c->value = reason != NULL ? g_strdup (reason) : NULL;
-    g_main_context_invoke_full (NULL,
-                                G_PRIORITY_DEFAULT,
-                                set_last_error_trampoline,
-                                c,
-                                last_error_closure_free);
+    pn_node_invoke_on_main (set_last_error_trampoline, c,
+                            last_error_closure_free);
 }
 
 /** Look up a node-num's display name in @session, or fall back to a
@@ -1589,11 +1567,16 @@ worker_start_if_ready (PnMeshtastic *self)
     self->worker = g_thread_new ("pn-meshtastic", worker_main, self);
 }
 
-static void
-worker_stop_and_join (PnMeshtastic *self)
+/** End the worker and drop what belongs to its session, without
+ *  reporting it through the properties.  On its own only for dispose:
+ *  while no main loop runs, a report would be queued with a new
+ *  reference to the node that is going away.  Returns FALSE if there
+ *  was no worker. */
+static gboolean
+worker_join (PnMeshtastic *self)
 {
     if (self->worker == NULL)
-        return;
+        return FALSE;
 
     g_atomic_int_set (&self->stop, 1);
     if (self->wake_pipe[1] >= 0)
@@ -1604,12 +1587,6 @@ worker_stop_and_join (PnMeshtastic *self)
     }
     g_thread_join (self->worker);
     self->worker = NULL;
-
-    /* Cleared synchronously here too: covers the "user disabled the
-     * node while the handshake was still running" case where the
-     * worker exits before its own done-handshake set_busy(FALSE) had
-     * a chance to dispatch. */
-    set_busy_on_main (self, FALSE);
 
     if (self->wake_pipe[0] >= 0) { close (self->wake_pipe[0]); self->wake_pipe[0] = -1; }
     if (self->wake_pipe[1] >= 0) { close (self->wake_pipe[1]); self->wake_pipe[1] = -1; }
@@ -1625,9 +1602,24 @@ worker_stop_and_join (PnMeshtastic *self)
     g_clear_pointer (&self->channels_cache, g_strfreev);
     g_mutex_unlock (&self->cache_mutex);
 
-    /* Clear the cached hw_model for the same reason: the next worker
-     * spin-up runs a fresh handshake against the (possibly different)
-     * device, so a stale value would mis-label the status row. */
+    return TRUE;
+}
+
+static void
+worker_stop_and_join (PnMeshtastic *self)
+{
+    if (!worker_join (self))
+        return;
+
+    /* Cleared here too: covers the "user disabled the node while the
+     * handshake was still running" case where the worker exits before
+     * its own done-handshake set_busy(FALSE) had a chance to
+     * dispatch. */
+    set_busy_on_main (self, FALSE);
+
+    /* Clear the cached hw_model as well: the next worker spin-up runs
+     * a fresh handshake against the (possibly different) device, so a
+     * stale value would mis-label the status row. */
     set_hw_model_on_main (self, 0);
 }
 
@@ -1807,7 +1799,7 @@ static void
 pn_meshtastic_dispose (GObject *object)
 {
     PnMeshtastic *self = PN_MESHTASTIC (object);
-    worker_stop_and_join (self);
+    worker_join (self);
     G_OBJECT_CLASS (pn_meshtastic_parent_class)->dispose (object);
 }
 

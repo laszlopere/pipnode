@@ -39,6 +39,8 @@
  *     non-text packet is dropped;
  *   - the message of a connection failure: the reason in both `output`
  *     and `error`;
+ *   - the threads: what the worker reports waits for the main thread
+ *     while no main loop runs, and dispose leaves nothing queued;
  *   - malformed input: length prefixes that run past the frame, up to
  *     ones that would wrap the read position, end the parse of both the
  *     live and the handshake frame handler at every nesting level.
@@ -590,6 +592,167 @@ test_failure_message_bag (void)
     g_object_unref (self);
 }
 
+/* ------------------------------------------------------------------ */
+/*  Worker thread -> main thread                                       */
+/* ------------------------------------------------------------------ */
+
+/* Where the reports of the worker arrived. */
+typedef struct
+{
+    guint    here;         /* on the thread of the test, the main one */
+    guint    elsewhere;
+    GThread *main_thread;
+} Deliveries;
+
+static void
+note_delivery (Deliveries *d)
+{
+    if (g_thread_self () == d->main_thread)
+        d->here++;
+    else
+        d->elsewhere++;
+}
+
+static void
+on_message_note_thread (PnNode *node, PnMessage *message, gpointer ud)
+{
+    (void) node;
+    (void) message;
+    note_delivery (ud);
+}
+
+static void
+on_notify_note_thread (GObject *object, GParamSpec *pspec, gpointer ud)
+{
+    (void) object;
+    (void) pspec;
+    note_delivery (ud);
+}
+
+/* Calls every function the worker reports through, each with a change. */
+static gpointer
+report_everything (gpointer data)
+{
+    PnMeshtastic *self = data;
+
+    emit_message_on_main       (self, pn_message_new (PN_NODE (self), NULL));
+    set_busy_on_main           (self, TRUE);
+    set_hw_model_on_main       (self, 43);
+    set_last_busy_path_on_main (self, "/dev/pn-mesh-test-xyz");
+    set_last_error_on_main     (self, "broken");
+    clear_device_on_main       (self);
+    return NULL;
+}
+
+/* While no main loop runs (a worksheet still loading, or closing) another
+ * thread must leave each of the six kinds of report to the main thread. */
+static void
+test_reports_wait_for_main (void)
+{
+    PnMeshtastic *self = pn_meshtastic_new ();
+    Deliveries    d    = { 0, 0, g_thread_self () };
+
+    /* Set directly, for the property would start a worker. */
+    g_free (self->device);
+    self->device = g_strdup ("/dev/pn-mesh-test-xyz");
+
+    g_signal_connect (self, "message",
+                      G_CALLBACK (on_message_note_thread), &d);
+    g_signal_connect (self, "notify::busy",
+                      G_CALLBACK (on_notify_note_thread), &d);
+    g_signal_connect (self, "notify::hw-model",
+                      G_CALLBACK (on_notify_note_thread), &d);
+    g_signal_connect (self, "notify::last-busy-path",
+                      G_CALLBACK (on_notify_note_thread), &d);
+    g_signal_connect (self, "notify::last-error",
+                      G_CALLBACK (on_notify_note_thread), &d);
+    g_signal_connect (self, "notify::device",
+                      G_CALLBACK (on_notify_note_thread), &d);
+
+    g_thread_join (g_thread_new ("reporter", report_everything, self));
+
+    PN_CHECK_CMPINT (d.here, ==, 0);
+    PN_CHECK_CMPINT (d.elsewhere, ==, 0);
+    PN_CHECK_FALSE  (self->busy);
+    PN_CHECK_CMPINT (self->hw_model, ==, 0);
+    PN_CHECK        (self->last_busy_path == NULL);
+    PN_CHECK        (self->last_error == NULL);
+    PN_CHECK_CMPSTR (self->device, ==, "/dev/pn-mesh-test-xyz");
+
+    drain_main ();
+
+    PN_CHECK_CMPINT (d.here, ==, 6);
+    PN_CHECK_CMPINT (d.elsewhere, ==, 0);
+    PN_CHECK        (self->busy);
+    PN_CHECK_CMPINT (self->hw_model, ==, 43);
+    PN_CHECK_CMPSTR (self->last_busy_path, ==, "/dev/pn-mesh-test-xyz");
+    PN_CHECK_CMPSTR (self->last_error, ==, "broken");
+    PN_CHECK_CMPSTR (self->device, ==, "");
+
+    g_object_unref (self);
+}
+
+/* The real worker, on a device that is not there, while the last other
+ * reference to the node goes away: what it reported keeps the node, and the
+ * main thread, not the worker, lets it go. */
+static void
+test_worker_leaves_node_to_main (void)
+{
+    PnMeshtastic *self = pn_meshtastic_new ();
+    gpointer      weak = self;
+    Deliveries    d    = { 0, 0, g_thread_self () };
+
+    g_object_add_weak_pointer (G_OBJECT (self), &weak);
+    g_signal_connect (self, "message",
+                      G_CALLBACK (on_message_note_thread), &d);
+    g_signal_connect (self, "notify::last-error",
+                      G_CALLBACK (on_notify_note_thread), &d);
+
+    g_free (self->device);
+    self->device = g_strdup ("/nonexistent/pn-mesh-test-xyz");
+    /* Joined here, so that all its reports are out before the checks. */
+    g_thread_join (g_thread_new ("pn-meshtastic", worker_main, self));
+
+    PN_CHECK_CMPINT (d.here, ==, 0);
+    PN_CHECK_CMPINT (d.elsewhere, ==, 0);
+
+    g_object_unref (self);
+    PN_CHECK (weak != NULL);
+
+    /* The processing glow may hold the node a little longer. */
+    for (int i = 0; i < 3000 && weak != NULL; i++)
+    {
+        drain_main ();
+        g_usleep (1000);
+    }
+    PN_CHECK (weak == NULL);
+    PN_CHECK_CMPINT (d.here, ==, 2);
+    PN_CHECK_CMPINT (d.elsewhere, ==, 0);
+}
+
+static gpointer
+return_at_once (gpointer data)
+{
+    return data;
+}
+
+/* Disposing a node that has a worker queues nothing: that would take a new
+ * reference to the node, and keep it until a main loop runs again. */
+static void
+test_dispose_queues_nothing (void)
+{
+    PnMeshtastic *self = pn_meshtastic_new ();
+
+    drain_main ();
+    self->busy     = TRUE;
+    self->hw_model = 43;
+    self->worker   = g_thread_new ("pn-meshtastic", return_at_once, NULL);
+
+    g_object_unref (self);
+    PN_CHECK_FALSE (g_main_context_pending (NULL));
+    drain_main ();
+}
+
 int
 main (int argc, char **argv)
 {
@@ -610,6 +773,12 @@ main (int argc, char **argv)
 
     /* Connection failure -> PnMessage bag */
     pn_test_add ("failure_message_bag",    test_failure_message_bag);
+
+    /* Worker thread -> main thread */
+    pn_test_add ("reports_wait_for_main",  test_reports_wait_for_main);
+    pn_test_add ("worker_leaves_node_to_main",
+                 test_worker_leaves_node_to_main);
+    pn_test_add ("dispose_queues_nothing", test_dispose_queues_nothing);
 
     /* Handshake frames + malformed length prefixes */
     pn_test_add ("handshake_collects",     test_handshake_collects);
