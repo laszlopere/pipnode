@@ -207,6 +207,7 @@ check_PROGRAMS = \
 	test-pn-tmux-delta \
 	test-pn-image-unsharp-mask \
 	test-pn-image-rotate \
+	test-pn-image-filters \
 	test-pn-shell-run \
 	test-pn-tmux-monitor \
 	test-pn-sci-fi-sound \
@@ -644,6 +645,66 @@ test_pn_image_rotate_SOURCES = test-pn-image-rotate.c \
 	pntest.c pntest.h \
 	$(top_srcdir)/plugins/image/pn-image-rotate.c \
 	$(top_srcdir)/plugins/image/pn-image-ops.c
+# All of them with the entry point of the plugin, which registers them.
+test_pn_image_filters_SOURCES = test-pn-image-filters.c \
+	pntest.c pntest.h \
+	$(top_srcdir)/plugins/image/pn-image-add.c \
+	$(top_srcdir)/plugins/image/pn-image-bilateral.c \
+	$(top_srcdir)/plugins/image/pn-image-black-white.c \
+	$(top_srcdir)/plugins/image/pn-image-blend.c \
+	$(top_srcdir)/plugins/image/pn-image-box-blur.c \
+	$(top_srcdir)/plugins/image/pn-image-brightness.c \
+	$(top_srcdir)/plugins/image/pn-image-color-burn.c \
+	$(top_srcdir)/plugins/image/pn-image-color-dodge.c \
+	$(top_srcdir)/plugins/image/pn-image-contrast.c \
+	$(top_srcdir)/plugins/image/pn-image-crop.c \
+	$(top_srcdir)/plugins/image/pn-image-crosshatch.c \
+	$(top_srcdir)/plugins/image/pn-image-darken.c \
+	$(top_srcdir)/plugins/image/pn-image-difference.c \
+	$(top_srcdir)/plugins/image/pn-image-dither.c \
+	$(top_srcdir)/plugins/image/pn-image-edge-enhance.c \
+	$(top_srcdir)/plugins/image/pn-image-emboss.c \
+	$(top_srcdir)/plugins/image/pn-image-exclusion.c \
+	$(top_srcdir)/plugins/image/pn-image-find-edges.c \
+	$(top_srcdir)/plugins/image/pn-image-flip-h.c \
+	$(top_srcdir)/plugins/image/pn-image-flip-v.c \
+	$(top_srcdir)/plugins/image/pn-image-gamma.c \
+	$(top_srcdir)/plugins/image/pn-image-gaussian-blur.c \
+	$(top_srcdir)/plugins/image/pn-image-grayscale.c \
+	$(top_srcdir)/plugins/image/pn-image-hard-light.c \
+	$(top_srcdir)/plugins/image/pn-image-hist-equalize.c \
+	$(top_srcdir)/plugins/image/pn-image-hue-rotate.c \
+	$(top_srcdir)/plugins/image/pn-image-invert.c \
+	$(top_srcdir)/plugins/image/pn-image-laplacian.c \
+	$(top_srcdir)/plugins/image/pn-image-levels.c \
+	$(top_srcdir)/plugins/image/pn-image-lighten.c \
+	$(top_srcdir)/plugins/image/pn-image-median.c \
+	$(top_srcdir)/plugins/image/pn-image-motion-blur.c \
+	$(top_srcdir)/plugins/image/pn-image-multiply.c \
+	$(top_srcdir)/plugins/image/pn-image-noise.c \
+	$(top_srcdir)/plugins/image/pn-image-oil-paint.c \
+	$(top_srcdir)/plugins/image/pn-image-ops.c \
+	$(top_srcdir)/plugins/image/pn-image-overlay.c \
+	$(top_srcdir)/plugins/image/pn-image-pixelate.c \
+	$(top_srcdir)/plugins/image/pn-image-plugin.c \
+	$(top_srcdir)/plugins/image/pn-image-posterize.c \
+	$(top_srcdir)/plugins/image/pn-image-prewitt.c \
+	$(top_srcdir)/plugins/image/pn-image-resize.c \
+	$(top_srcdir)/plugins/image/pn-image-rotate-180.c \
+	$(top_srcdir)/plugins/image/pn-image-rotate-270.c \
+	$(top_srcdir)/plugins/image/pn-image-rotate-90.c \
+	$(top_srcdir)/plugins/image/pn-image-rotate.c \
+	$(top_srcdir)/plugins/image/pn-image-saturation.c \
+	$(top_srcdir)/plugins/image/pn-image-screen.c \
+	$(top_srcdir)/plugins/image/pn-image-sepia.c \
+	$(top_srcdir)/plugins/image/pn-image-sharpen.c \
+	$(top_srcdir)/plugins/image/pn-image-sobel.c \
+	$(top_srcdir)/plugins/image/pn-image-soft-light.c \
+	$(top_srcdir)/plugins/image/pn-image-solarize.c \
+	$(top_srcdir)/plugins/image/pn-image-threshold.c \
+	$(top_srcdir)/plugins/image/pn-image-unsharp-mask.c \
+	$(top_srcdir)/plugins/image/pn-image-vibrance.c \
+	$(top_srcdir)/plugins/image/pn-image-vignette.c
 
 # core display / sink / source nodes (in libpipnode-core; no extra .c).
 test_pn_matrix57_SOURCES      = test-pn-matrix57.c      pntest.c pntest.h

@@ -1419,7 +1419,7 @@
                below them, about 3 times the real figure.
     [x] 104.9.  CPU reports a failure without a reason when the counters were
                reset or did not advance.
-    [ ] 104.10. One unit test for all 55 image filters, looping over the
+    [x] 104.10. One unit test for all 55 image filters, looping over the
                registered types: tiny sizes, with and without alpha, padded
                rows, properties at their limits; the source unchanged, the
                file name kept, exact values for the simple filters.
