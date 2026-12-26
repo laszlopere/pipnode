@@ -1391,3 +1391,8 @@
     [ ] 103.16. Figure: a number format with a non-ASCII letter, such as "%é",
                puts half a character into the error text of the node
                ("unsupported conversion").
+    [ ] 103.17. Rate: a price from CoinGecko that is null, 0 or a text is taken
+               as 0, so the rate becomes 0 with the status "OK" and every
+               converted value is 0. It should be a failed update that keeps
+               the old rate, as when the price is missing. Check a price of
+               0 from GeckoTerminal too.
